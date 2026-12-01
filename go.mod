@@ -5,8 +5,8 @@ go 1.27.0
 require (
 	github.com/google/uuid v1.6.0
 	github.com/mutablelogic/go-client v1.4.13
-	github.com/mutablelogic/go-pg v1.4.7
-	github.com/mutablelogic/go-server v1.7.20
+	github.com/mutablelogic/go-pg v1.5.1
+	github.com/mutablelogic/go-server v1.8.6
 	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
