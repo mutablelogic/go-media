@@ -93,6 +93,8 @@ apt install libvulkan-dev
 dnf install vulkan-loader-devel
 ```
 
+FFmpeg 8.1 needs Vulkan 1.3.277 or later. An older one, such as Ubuntu 24.04's 1.3.275, is compiled out.
+
 ## Building
 
 ```bash
@@ -124,8 +126,7 @@ go build -o build/gomedia ./cmd/gomedia
 ### Testing
 
 ```bash
-make test           # Build all C deps and run the full Go test suite
-make test-sys        # sys/<ffmpeg version> bindings only
+make test             # Build all C deps and run the full Go test suite
 make test-ffmpeg      # sys/<ffmpeg version>, reader, writer, frame
 make test-chromaprint # sys/chromaprint
 make test-exif        # sys/libexif
@@ -141,8 +142,8 @@ make test-gomedia     # task/..., profile/..., gomedia/...
 ### Command-Line Tool
 
 ```bash
-# Run the server
-gomedia run
+# Run the server, which keeps its profiles and tasks in PostgreSQL
+gomedia run --url postgres://user@localhost/gomedia   # or set PG_URL
 
 # Probe a media file, or a URL or device, for its container format, streams and metadata
 gomedia probe-media <file>
@@ -227,11 +228,12 @@ import (
 	"os"
 
 	manager "github.com/mutablelogic/go-media/gomedia/manager"
-	schema "github.com/mutablelogic/go-media/gomedia/schema"
+	task "github.com/mutablelogic/go-media/gomedia/task"
 )
 
 func main() {
-	m, err := manager.New(context.Background())
+	ctx := context.Background()
+	m, err := manager.New(ctx)
 	if err != nil {
 		panic(err)
 	}
@@ -242,15 +244,15 @@ func main() {
 	}
 	defer f.Close()
 
-	resp, err := m.Probe(context.Background(), schema.ProbeRequest{Reader: f})
+	resp, err := m.ProbeMedia(ctx, task.ProbeMediaRequest{Reader: f})
 	if err != nil {
 		panic(err)
 	}
 
-	fmt.Printf("Format: %s\n", resp.Format)
-	fmt.Printf("Duration: %.3fs\n", resp.Duration)
+	fmt.Println("Format:", resp.Format.Name)
+	fmt.Println("Duration:", resp.Duration)
 	for _, stream := range resp.Streams {
-		fmt.Printf("Stream %d\n", stream.Id())
+		fmt.Println("Stream", stream.Index(), stream.Type())
 	}
 }
 ```
@@ -280,9 +282,14 @@ reader/, writer/, frame/   # Reading and decoding, encoding and writing, and fra
 segmenter/           # Segmenting and classifying audio, using reader/ (see its README)
 thumbnailer/         # Finding the scenes and thumbnails of a video, using reader/
 
+profile/             # Codecs, formats and devices, and audio profiles kept in PostgreSQL
+task/                # Running and tracking tasks, such as probes and encodes
+
 gomedia/
   manager/           # Orchestrates reader, writer, profiles and tasks
-  cmd/                # kong-based CLI command definitions
+  task/              # The probe and encode tasks
+  httphandler/, httpclient/   # The server's API, and its client
+  cmd/               # kong-based CLI command definitions
 
 cmd/gomedia/          # main() entrypoint, wraps gomedia/cmd via go-server's cmd.Main
 cmd/segmenter/        # Segments and classifies audio and streams locally (segment, stream, classify)
@@ -315,7 +322,7 @@ The runtime images are built again each week, for Debian's security updates. A p
 with its own version of Go on the dev image, and runs on the runtime image:
 
 ```dockerfile
-ARG GO_MEDIA_VERSION=v1.12.0
+ARG GO_MEDIA_VERSION=v1.11.6
 
 FROM golang:1.27-trixie AS go
 FROM ghcr.io/mutablelogic/go-media:${GO_MEDIA_VERSION}-lgpl-dev AS builder
@@ -357,7 +364,7 @@ build with them:
 
 ```bash
 mkdir -p build/install
-tar -xzf go-media-1.12.0-lgpl-darwin-arm64.tar.gz -C build/install
+tar -xzf go-media-1.11.6-lgpl-darwin-arm64.tar.gz -C build/install
 brew bundle --file build/install/Brewfile    # or on Debian: apt install $(cat build/install/debian-packages.txt)
 
 export PKG_CONFIG_PATH="$PWD/build/install/lib/pkgconfig"
@@ -446,4 +453,3 @@ Please file feature requests and bugs at [github.com/mutablelogic/go-media/issue
 - [libfvad](https://github.com/dpirch/libfvad), the WebRTC voice activity detector
 - [MUSAN](https://www.openslr.org/17/), the corpus of speech, music and noise the segmenter is tuned with
 - [Go Package Documentation](https://pkg.go.dev/github.com/mutablelogic/go-media)
-- [AcoustID API](https://acoustid.org/webservice)
