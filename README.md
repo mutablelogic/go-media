@@ -116,7 +116,7 @@ CGO environment variables the Makefile uses:
 
 ```bash
 export PKG_CONFIG_PATH="${PWD}/build/install/lib/pkgconfig"
-export CGO_LDFLAGS_ALLOW="-(W|D).*"
+export CGO_LDFLAGS_ALLOW="-(W|D|l:).*"
 export CGO_LDFLAGS="-lstdc++ -Wl,-no_warn_duplicate_libraries"  # drop the -Wl,... flag on Linux
 go build -o build/gomedia ./cmd/gomedia
 ```
@@ -361,7 +361,7 @@ tar -xzf go-media-1.12.0-lgpl-darwin-arm64.tar.gz -C build/install
 brew bundle --file build/install/Brewfile    # or on Debian: apt install $(cat build/install/debian-packages.txt)
 
 export PKG_CONFIG_PATH="$PWD/build/install/lib/pkgconfig"
-export CGO_LDFLAGS_ALLOW="-(W|D).*" CGO_LDFLAGS="-lstdc++"
+export CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
 go build ./...
 ```
 
