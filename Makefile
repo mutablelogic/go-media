@@ -22,7 +22,7 @@ PREFIX ?= ${BUILD_DIR}/install
 
 # Source version
 # libfvad's only release, v1.0, predates its CMake build, so use a commit
-FFMPEG_VERSION ?= ffmpeg-8.1.3
+FFMPEG_VERSION ?= ffmpeg-8.1.4
 SYS_VERSION ?= ffmpeg80
 CHROMAPRINT_VERSION ?= chromaprint-1.6.2
 LIBEXIF_VERSION ?= 0.6.26
@@ -140,7 +140,7 @@ $(CMD_DIR): go-dep go-tidy chromaprint-dep mkdir
 
 # Download ffmpeg sources, from ffmpeg.org, or when it can't be reached,
 # from FFmpeg's mirror on GitHub, whose release tag is the version with an
-# "n", such as n8.1.3, and which is unpacked into FFmpeg-<tag>
+# "n", such as n8.1.4, and which is unpacked into FFmpeg-<tag>
 FFMPEG_TAG = $(patsubst ffmpeg-%,n%,$(FFMPEG_VERSION))
 ${BUILD_DIR}/${FFMPEG_VERSION}:
 	@if [ ! -d "$(BUILD_DIR)/$(FFMPEG_VERSION)" ]; then \

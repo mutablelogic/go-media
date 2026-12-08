@@ -435,7 +435,7 @@ libheif, which is [v3](https://www.gnu.org/licenses/lgpl-3.0.html) (LibRaw is al
 1. Include the [NOTICE](NOTICE) file, the LGPL licenses, and a copy of the
    [GNU GPL v3](https://www.gnu.org/licenses/gpl-3.0.html), which LGPL v3 (libheif) requires
    alongside it
-2. Provide access to the source code of the libraries used (available in `build/` after building, such as `build/ffmpeg-8.1.3/` - check the Makefile's `*_VERSION` variables for the exact versions), and, as FFmpeg is GPL, of the whole binary
+2. Provide access to the source code of the libraries used (available in `build/` after building, such as `build/ffmpeg-8.1.4/` - check the Makefile's `*_VERSION` variables for the exact versions), and, as FFmpeg is GPL, of the whole binary
 3. Allow users to relink the application with modified versions of the libraries
 
 The source code of the libraries is automatically downloaded during the build process. See `Makefile` for details.
