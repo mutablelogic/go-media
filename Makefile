@@ -262,12 +262,14 @@ ${BUILD_DIR}/libraw-${LIBRAW_VERSION}:
 		mv $(BUILD_DIR)/libraw-${LIBRAW_VERSION}.tmp $(BUILD_DIR)/libraw-${LIBRAW_VERSION}; \
 	fi
 
+# Without OpenMP: its -fopenmp makes Go scan the working directory for GCC
+# spec files, and libexif's sources in the build folder have one
 .PHONY: libraw-configure
 libraw-configure: mkdir ${BUILD_DIR}/libraw-${LIBRAW_VERSION}
 	@echo "Configuring ${LIBRAW_VERSION} => ${PREFIX}"
 	@cd ${BUILD_DIR}/libraw-${LIBRAW_VERSION} && ./configure \
 		--prefix="$(shell realpath ${PREFIX})" \
-		--enable-static --disable-shared \
+		--enable-static --disable-shared --disable-openmp \
 		LIBS="$(if $(filter darwin,$(OS)),-lc++,-lstdc++)"
 
 # Build libraw
