@@ -96,7 +96,7 @@ func AVFormat_new_chapters(ctx *AVFormatContext, n int) ([]*AVChapter, error) {
 	}
 
 	result := make([]*AVChapter, n)
-	ptr := uintptr(arr)
+	chapters := unsafe.Slice((**C.struct_AVChapter)(arr), n)
 	for i := 0; i < n; i++ {
 		chapter := (*C.struct_AVChapter)(C.av_mallocz(C.size_t(unsafe.Sizeof(C.struct_AVChapter{}))))
 		if chapter == nil {
@@ -106,9 +106,8 @@ func AVFormat_new_chapters(ctx *AVFormatContext, n int) ([]*AVChapter, error) {
 			C.av_free(arr)
 			return nil, errors.New("failed to allocate chapter")
 		}
-		*(**C.struct_AVChapter)(unsafe.Pointer(ptr)) = chapter
+		chapters[i] = chapter
 		result[i] = (*AVChapter)(chapter)
-		ptr += unsafe.Sizeof(uintptr(0))
 	}
 
 	ctx.chapters = (**C.struct_AVChapter)(arr)

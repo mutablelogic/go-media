@@ -481,3 +481,23 @@ func Test_avformat_mux_formats(t *testing.T) {
 		})
 	}
 }
+
+func Test_avformat_mux_new_chapters(t *testing.T) {
+	// Chapters are allocated in the context's array, which it frees
+	assert := assert.New(t)
+	format := AVFormat_guess_format("mp4", "", "")
+	if !assert.NotNil(format) {
+		t.SkipNow()
+	}
+	output, err := AVFormat_create_file(filepath.Join(t.TempDir(), "test.mp4"), format)
+	if !assert.NoError(err) {
+		t.SkipNow()
+	}
+	defer AVFormat_close_writer(output)
+
+	chapters, err := AVFormat_new_chapters(output, 3)
+	assert.NoError(err)
+	assert.Len(chapters, 3)
+	assert.Equal(uint(3), output.NumChapters())
+	assert.Equal(chapters, output.Chapters())
+}

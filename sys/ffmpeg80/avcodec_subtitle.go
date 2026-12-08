@@ -156,11 +156,8 @@ func (sub *AVSubtitle) Rects() []*AVSubtitleRect {
 	}
 	// Create a slice from the C array of pointers
 	rects := make([]*AVSubtitleRect, sub.num_rects)
-	ptr := uintptr(unsafe.Pointer(sub.rects))
-	for i := range rects {
-		rectPtr := *(**C.struct_AVSubtitleRect)(unsafe.Pointer(ptr))
-		rects[i] = (*AVSubtitleRect)(rectPtr)
-		ptr += unsafe.Sizeof(uintptr(0))
+	for i, rect := range unsafe.Slice(sub.rects, sub.num_rects) {
+		rects[i] = (*AVSubtitleRect)(rect)
 	}
 	return rects
 }

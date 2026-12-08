@@ -106,17 +106,17 @@ func (ctx *AVOutputFormat) PrivClass() *AVClass {
 // Each returned table is opaque; use its ID and Tag methods to query it.
 func (ctx *AVOutputFormat) CodecTags() []*AVCodecTag {
 	var tables []*AVCodecTag
-	ptr := uintptr(unsafe.Pointer(ctx.codec_tag))
-	if ptr == 0 {
+	ptr := unsafe.Pointer(ctx.codec_tag)
+	if ptr == nil {
 		return nil
 	}
 	for {
-		table := *(**C.struct_AVCodecTag)(unsafe.Pointer(ptr))
+		table := *(**C.struct_AVCodecTag)(ptr)
 		if table == nil {
 			break
 		}
 		tables = append(tables, (*AVCodecTag)(table))
-		ptr += unsafe.Sizeof(uintptr(0))
+		ptr = unsafe.Add(ptr, unsafe.Sizeof(table))
 	}
 	return tables
 }

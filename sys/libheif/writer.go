@@ -20,11 +20,11 @@ static heif_error go_heif_writer_write_callback_c(heif_context* ctx, const void*
 	return heif_go_writer_write_callback(ctx, (void*)data, size, userdata);
 }
 
-static heif_error go_heif_context_write(heif_context* ctx, void* userdata) {
+static heif_error go_heif_context_write(heif_context* ctx, uintptr_t handle) {
 	heif_writer writer;
 	writer.writer_api_version = 1;
 	writer.write = go_heif_writer_write_callback_c;
-	return heif_context_write(ctx, &writer, userdata);
+	return heif_context_write(ctx, &writer, (void*)handle);
 }
 
 static heif_error go_heif_success(void) {
@@ -57,7 +57,7 @@ func Libheif_context_write(ctx *Context, writer WriterFunc) error {
 	handle := cgo.NewHandle(writer)
 	defer handle.Delete()
 
-	cerr := C.go_heif_context_write((*C.heif_context)(ctx), unsafe.Pointer(handle))
+	cerr := C.go_heif_context_write((*C.heif_context)(ctx), C.uintptr_t(handle))
 	err := fromCError(cerr)
 	if err.Code == HEIF_ERROR_OK {
 		return nil

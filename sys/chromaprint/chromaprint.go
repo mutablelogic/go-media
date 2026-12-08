@@ -96,8 +96,8 @@ func (context *Context) Write(data []byte) error {
 	return nil
 }
 
-func (context *Context) WritePtr(data uintptr, size int) error {
-	ptr := (*C.int16_t)(unsafe.Pointer(data))
+func (context *Context) WritePtr(data unsafe.Pointer, size int) error {
+	ptr := (*C.int16_t)(data)
 	if res := C.chromaprint_feed((*C.ChromaprintContext)(context), ptr, C.int(size)); res < 1 {
 		return errFeed
 	}
