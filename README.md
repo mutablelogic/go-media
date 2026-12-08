@@ -70,8 +70,10 @@ brew install homebrew-ffmpeg/ffmpeg/ffmpeg \
 apt install pkg-config cmake nasm curl build-essential \
   libfreetype-dev libmp3lame-dev libopus-dev libvorbis-dev libvpx-dev \
   libx264-dev libx265-dev libnuma-dev libzvbi-dev \
-  libde265-dev libaom-dev libdav1d-dev
+  libde265-dev libaom-dev aom-tools libdav1d-dev
 ```
+
+On Ubuntu 26.04, `libaom-dev` needs `aom-tools` too, or libheif's configure stops at `AOM::aomdec`.
 
 **Fedora:**
 

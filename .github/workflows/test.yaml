@@ -42,9 +42,11 @@ jobs:
         with:
           go-version: "1.27.x"
 
+      # aom-tools, as libaom-dev's CMake config on Ubuntu 26.04 needs its
+      # aomdec and aomenc, or libheif's configure stops
       - name: Install build tools (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt -y update && sudo apt -y install nasm cmake libde265-dev libaom-dev libdav1d-dev libxml2-dev liblzma-dev
+        run: sudo apt -y update && sudo apt -y install nasm cmake libde265-dev libaom-dev aom-tools libdav1d-dev libxml2-dev liblzma-dev
 
       - name: Install build tools (macOS)
         if: runner.os == 'macOS'
