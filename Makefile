@@ -250,14 +250,16 @@ ${CHROMAPRINT_STAMP}: ${FFMPEG_STAMP}
 ###############################################################################
 # LIBRAW
 
-# Download libraw sources
+# Download libraw sources. The archive's LibRaw folder is renamed through
+# another name, as on Windows, whose names ignore case, it's the same folder
 ${BUILD_DIR}/libraw-${LIBRAW_VERSION}:
 	if [ ! -d "$(BUILD_DIR)/libraw-$(LIBRAW_VERSION)" ]; then \
 		echo "Downloading $(LIBRAW_VERSION)"; \
 		$(CURL) $(CURL_RETRY_FLAGS) -o $(BUILD_DIR)/libraw.tar.gz https://www.libraw.org/data/LibRaw-${LIBRAW_VERSION}.tar.gz; \
 		tar -xzf $(BUILD_DIR)/libraw.tar.gz -C $(BUILD_DIR); \
 		rm -f $(BUILD_DIR)/libraw.tar.gz; \
-		mv $(BUILD_DIR)/LibRaw-${LIBRAW_VERSION} $(BUILD_DIR)/libraw-${LIBRAW_VERSION}; \
+		mv $(BUILD_DIR)/LibRaw-${LIBRAW_VERSION} $(BUILD_DIR)/libraw-${LIBRAW_VERSION}.tmp; \
+		mv $(BUILD_DIR)/libraw-${LIBRAW_VERSION}.tmp $(BUILD_DIR)/libraw-${LIBRAW_VERSION}; \
 	fi
 
 .PHONY: libraw-configure
