@@ -69,6 +69,18 @@ func Open(url string, opt ...Opt) (*Reader, error) {
 	return self.open()
 }
 
+// seekable returns whether a reader can seek. A file which is a pipe, such
+// as redirected standard input, is an io.Seeker, whose seeks fail, so a
+// seek which doesn't move is tried.
+func seekable(r io.Reader) bool {
+	seeker, ok := r.(io.Seeker)
+	if !ok {
+		return false
+	}
+	_, err := seeker.Seek(0, io.SeekCurrent)
+	return err == nil
+}
+
 // Create a new reader from an io.Reader
 func NewReader(r io.Reader, opt ...Opt) (*Reader, error) {
 	self := new(Reader)
@@ -95,7 +107,7 @@ func NewReader(r io.Reader, opt ...Opt) (*Reader, error) {
 
 	// A reader which can't seek says so, or a demuxer which seeks, such as
 	// WAV's, loses the start of the stream
-	if _, ok := r.(io.Seeker); !ok {
+	if !seekable(r) {
 		self.avio.SetSeekable(false)
 	}
 

@@ -702,4 +702,14 @@ func TestSegmenter_NewReader_NotSeekable(t *testing.T) {
 	seekable := samples(bytes.NewReader(data))
 	assert.Greater(t, seekable, 10*16000)
 	assert.Equal(t, seekable, samples(struct{ io.Reader }{bytes.NewReader(data)}))
+
+	// A pipe is a file, which is an io.Seeker, whose seeks fail
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer r.Close()
+	go func() {
+		defer w.Close()
+		w.Write(data)
+	}()
+	assert.Equal(t, seekable, samples(r))
 }
