@@ -127,14 +127,14 @@ go build -o build/gomedia ./cmd/gomedia
 
 ```bash
 make test             # Build all C deps and run the full Go test suite
-make test-ffmpeg      # sys/<ffmpeg version>, reader, writer, frame
+make test-ffmpeg      # sys/<ffmpeg version>, reader, writer, frame, thumbnailer
 make test-chromaprint # sys/chromaprint
 make test-exif        # sys/libexif
 make test-raw         # sys/libraw
 make test-heif        # sys/libheif
 make test-libfvad     # sys/libfvad, segmenter
 make test-musan       # Classify the MUSAN corpus with the segmenter (downloads 11GB)
-make test-gomedia     # task/..., profile/..., gomedia/...
+make test-gomedia     # the go-media package, task/..., profile/..., gomedia/...
 ```
 
 ## Usage
