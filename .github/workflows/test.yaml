@@ -115,8 +115,11 @@ jobs:
         if: runner.os == 'macOS'
         run: echo "hash=-$(brew list --formula --versions | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
-      - name: Cache libraries
-        uses: actions/cache@v6
+      # Restored here, and saved once they're built, before the tests, so a
+      # failing test doesn't build them again on the next run
+      - name: Restore libraries
+        id: libraries
+        uses: actions/cache/restore@v6
         with:
           path: build/install
           key: ${{ runner.os }}-libraries-${{ hashFiles('Makefile') }}${{ steps.homebrew.outputs.hash }}
@@ -143,6 +146,23 @@ jobs:
             mingw-w64-x86_64-libde265
             mingw-w64-x86_64-aom
             mingw-w64-x86_64-dav1d
+
+      - name: Build libraries (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: make ffmpeg chromaprint libexif libraw libheif libfvad
+
+      - name: Build libraries (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: make ffmpeg chromaprint libexif libraw libheif libfvad
+
+      - name: Save libraries
+        if: steps.libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/install
+          key: ${{ steps.libraries.outputs.cache-primary-key }}
 
       - name: Run tests (Unix)
         if: runner.os != 'Windows'
