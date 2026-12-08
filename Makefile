@@ -22,7 +22,7 @@ PREFIX ?= ${BUILD_DIR}/install
 
 # Source version
 # libfvad's only release, v1.0, predates its CMake build, so use a commit
-FFMPEG_VERSION ?= ffmpeg-8.1.3
+FFMPEG_VERSION ?= ffmpeg-8.1.4
 SYS_VERSION ?= ffmpeg80
 CHROMAPRINT_VERSION ?= chromaprint-1.6.2
 LIBEXIF_VERSION ?= 0.6.26
@@ -71,10 +71,10 @@ BREW_PREFIX = $(if $(BREW),$(shell $(BREW) --prefix 2>/dev/null))
 brew_dirs = $(if $(BREW),$(wildcard $(foreach f,$(1),$(shell $(BREW) --prefix $(f) 2>/dev/null)/$(2))))
 EXTRA_LIB_DIRS=$(call brew_dirs,gettext libpng lame,lib)
 EXTRA_INCLUDE_DIRS=$(call brew_dirs,lame librsvg,include)
-CGO_ENV=PKG_CONFIG_PATH="$(shell realpath ${PREFIX})/lib/pkgconfig" CGO_LDFLAGS_ALLOW="-(W|D).*" CGO_LDFLAGS="-lstdc++ -Wl,-no_warn_duplicate_libraries $(foreach d,${EXTRA_LIB_DIRS},-L${d})"
+CGO_ENV=PKG_CONFIG_PATH="$(shell realpath ${PREFIX})/lib/pkgconfig" CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++ -Wl,-no_warn_duplicate_libraries $(foreach d,${EXTRA_LIB_DIRS},-L${d})"
 FFMPEG_EXTRA_LDFLAGS=--extra-ldflags="$(foreach d,${EXTRA_LIB_DIRS},-L${d})" --extra-cflags="$(foreach d,${EXTRA_INCLUDE_DIRS},-I${d})"
 else
-CGO_ENV=PKG_CONFIG_PATH="$(shell realpath ${PREFIX})/lib/pkgconfig" CGO_LDFLAGS_ALLOW="-(W|D).*" CGO_LDFLAGS="-lstdc++"
+CGO_ENV=PKG_CONFIG_PATH="$(shell realpath ${PREFIX})/lib/pkgconfig" CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
 FFMPEG_EXTRA_LDFLAGS=
 endif
 
@@ -140,7 +140,7 @@ $(CMD_DIR): go-dep go-tidy chromaprint-dep mkdir
 
 # Download ffmpeg sources, from ffmpeg.org, or when it can't be reached,
 # from FFmpeg's mirror on GitHub, whose release tag is the version with an
-# "n", such as n8.1.3, and which is unpacked into FFmpeg-<tag>
+# "n", such as n8.1.4, and which is unpacked into FFmpeg-<tag>
 FFMPEG_TAG = $(patsubst ffmpeg-%,n%,$(FFMPEG_VERSION))
 ${BUILD_DIR}/${FFMPEG_VERSION}:
 	@if [ ! -d "$(BUILD_DIR)/$(FFMPEG_VERSION)" ]; then \
@@ -250,22 +250,26 @@ ${CHROMAPRINT_STAMP}: ${FFMPEG_STAMP}
 ###############################################################################
 # LIBRAW
 
-# Download libraw sources
+# Download libraw sources. The archive's LibRaw folder is renamed through
+# another name, as on Windows, whose names ignore case, it's the same folder
 ${BUILD_DIR}/libraw-${LIBRAW_VERSION}:
 	if [ ! -d "$(BUILD_DIR)/libraw-$(LIBRAW_VERSION)" ]; then \
 		echo "Downloading $(LIBRAW_VERSION)"; \
 		$(CURL) $(CURL_RETRY_FLAGS) -o $(BUILD_DIR)/libraw.tar.gz https://www.libraw.org/data/LibRaw-${LIBRAW_VERSION}.tar.gz; \
 		tar -xzf $(BUILD_DIR)/libraw.tar.gz -C $(BUILD_DIR); \
 		rm -f $(BUILD_DIR)/libraw.tar.gz; \
-		mv $(BUILD_DIR)/LibRaw-${LIBRAW_VERSION} $(BUILD_DIR)/libraw-${LIBRAW_VERSION}; \
+		mv $(BUILD_DIR)/LibRaw-${LIBRAW_VERSION} $(BUILD_DIR)/libraw-${LIBRAW_VERSION}.tmp; \
+		mv $(BUILD_DIR)/libraw-${LIBRAW_VERSION}.tmp $(BUILD_DIR)/libraw-${LIBRAW_VERSION}; \
 	fi
 
+# Without OpenMP: its -fopenmp makes Go scan the working directory for GCC
+# spec files, and libexif's sources in the build folder have one
 .PHONY: libraw-configure
 libraw-configure: mkdir ${BUILD_DIR}/libraw-${LIBRAW_VERSION}
 	@echo "Configuring ${LIBRAW_VERSION} => ${PREFIX}"
 	@cd ${BUILD_DIR}/libraw-${LIBRAW_VERSION} && ./configure \
 		--prefix="$(shell realpath ${PREFIX})" \
-		--enable-static --disable-shared \
+		--enable-static --disable-shared --disable-openmp \
 		LIBS="$(if $(filter darwin,$(OS)),-lc++,-lstdc++)"
 
 # Build libraw
@@ -508,15 +512,17 @@ test-heif: libheif
 
 .PHONY: test-ffmpeg
 test-ffmpeg: go-dep go-tidy ffmpeg
-	@echo ... test sys/${SYS_VERSION} reader writer frame
+	@echo ... test sys/${SYS_VERSION} reader writer frame thumbnailer
 	@${CGO_ENV} ${GO} test ${ARGS} ./sys/${SYS_VERSION}
 	@${CGO_ENV} ${GO} test ${ARGS} ./reader/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./writer/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./frame/...
+	@${CGO_ENV} ${GO} test ${ARGS} ./thumbnailer/...
 
 .PHONY: test-gomedia
 test-gomedia: ffmpeg
-	@echo ... test task profile gomedia
+	@echo ... test go-media task profile gomedia
+	@${CGO_ENV} ${GO} test ${ARGS} .
 	@${CGO_ENV} ${GO} test ${ARGS} ./task/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./profile/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./gomedia/...
@@ -648,7 +654,8 @@ ffmpeg-dep:
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists aom && echo "--enable-libaom"))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists libbluray && echo "--enable-libbluray"))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=1.0.0 dav1d && echo "--enable-libdav1d"))
-	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists vulkan && echo "--enable-vulkan"))
+# Not Vulkan older than FFmpeg 8.1 accepts, such as Ubuntu 24.04's 1.3.275
+	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=1.3.277 vulkan && echo "--enable-vulkan"))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists zvbi-0.2 && echo "--enable-libzvbi"))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists soxr && echo "--enable-libsoxr"))
 # Not with Homebrew's openjpeg, which fails to link statically

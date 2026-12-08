@@ -282,3 +282,17 @@ func Test_avformat_output_pattern_004(t *testing.T) {
 		}
 	}
 }
+
+func Test_avformat_output_codec_tags(t *testing.T) {
+	// The AVI muxer has codec tag tables, which end with a nil table
+	assert := assert.New(t)
+	format := AVFormat_guess_format("avi", "", "")
+	if !assert.NotNil(format) {
+		t.SkipNow()
+	}
+	tables := format.CodecTags()
+	assert.NotEmpty(tables)
+	for _, table := range tables {
+		assert.NotNil(table)
+	}
+}

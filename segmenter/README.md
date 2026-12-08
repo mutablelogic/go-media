@@ -49,7 +49,7 @@ the Makefile does, so cgo finds the libraries:
 
 ```bash
 export PKG_CONFIG_PATH="${PWD}/build/install/lib/pkgconfig"
-export CGO_LDFLAGS_ALLOW="-(W|D).*"
+export CGO_LDFLAGS_ALLOW="-(W|D|l:).*"
 export CGO_LDFLAGS="-lstdc++ -Wl,-no_warn_duplicate_libraries"  # drop the -Wl,... flag on Linux
 go test ./segmenter
 ```

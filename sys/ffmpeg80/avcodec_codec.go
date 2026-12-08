@@ -305,102 +305,102 @@ func (c *AVCodec) Capabilities() AVCodecCap {
 
 func (c *AVCodec) SupportedFramerates() []AVRational {
 	var result []AVRational
-	ptr := uintptr(unsafe.Pointer(c.supported_framerates))
-	if ptr == 0 {
+	ptr := unsafe.Pointer(c.supported_framerates)
+	if ptr == nil {
 		return nil
 	}
 	for {
-		v := AVRational(*(*C.struct_AVRational)(unsafe.Pointer(ptr)))
+		v := AVRational(*(*C.struct_AVRational)(ptr))
 		if v.IsZero() {
 			break
 		}
 		result = append(result, v)
-		ptr += unsafe.Sizeof(AVRational{})
+		ptr = unsafe.Add(ptr, unsafe.Sizeof(AVRational{}))
 	}
 	return result
 }
 
 func (c *AVCodec) SampleFormats() []AVSampleFormat {
 	var result []AVSampleFormat
-	ptr := uintptr(unsafe.Pointer(c.sample_fmts))
-	if ptr == 0 {
+	ptr := unsafe.Pointer(c.sample_fmts)
+	if ptr == nil {
 		return nil
 	}
 	for {
-		v := AVSampleFormat(*(*C.enum_AVSampleFormat)(unsafe.Pointer(ptr)))
+		v := AVSampleFormat(*(*C.enum_AVSampleFormat)(ptr))
 		if v == AV_SAMPLE_FMT_NONE {
 			break
 		}
 		result = append(result, v)
-		ptr += unsafe.Sizeof(AV_SAMPLE_FMT_NONE)
+		ptr = unsafe.Add(ptr, unsafe.Sizeof(AV_SAMPLE_FMT_NONE))
 	}
 	return result
 }
 
 func (c *AVCodec) PixelFormats() []AVPixelFormat {
 	var result []AVPixelFormat
-	ptr := uintptr(unsafe.Pointer(c.pix_fmts))
-	if ptr == 0 {
+	ptr := unsafe.Pointer(c.pix_fmts)
+	if ptr == nil {
 		return nil
 	}
 	for {
-		v := AVPixelFormat(*(*C.enum_AVPixelFormat)(unsafe.Pointer(ptr)))
+		v := AVPixelFormat(*(*C.enum_AVPixelFormat)(ptr))
 		if v == AV_PIX_FMT_NONE {
 			break
 		}
 		result = append(result, v)
-		ptr += unsafe.Sizeof(AV_PIX_FMT_NONE)
+		ptr = unsafe.Add(ptr, unsafe.Sizeof(AV_PIX_FMT_NONE))
 	}
 	return result
 }
 
 func (c *AVCodec) SupportedSamplerates() []int {
 	var result []int
-	ptr := uintptr(unsafe.Pointer(c.supported_samplerates))
-	if ptr == 0 {
+	ptr := unsafe.Pointer(c.supported_samplerates)
+	if ptr == nil {
 		return nil
 	}
 	for {
-		v := int(*(*C.int)(unsafe.Pointer(ptr)))
+		v := int(*(*C.int)(ptr))
 		if v == 0 {
 			break
 		}
 		result = append(result, v)
-		ptr += unsafe.Sizeof(C.int(0))
+		ptr = unsafe.Add(ptr, unsafe.Sizeof(C.int(0)))
 	}
 	return result
 }
 
 func (c *AVCodec) Profiles() []AVProfile {
 	var result []AVProfile
-	ptr := uintptr(unsafe.Pointer(c.profiles))
-	if ptr == 0 {
+	ptr := unsafe.Pointer(c.profiles)
+	if ptr == nil {
 		return nil
 	}
 	for {
-		v := (AVProfile)(*(*C.struct_AVProfile)(unsafe.Pointer(ptr)))
+		v := (AVProfile)(*(*C.struct_AVProfile)(ptr))
 		if v.profile == C.AV_PROFILE_UNKNOWN {
 			break
 		}
 		result = append(result, v)
-		ptr += unsafe.Sizeof(AVProfile{})
+		ptr = unsafe.Add(ptr, unsafe.Sizeof(AVProfile{}))
 	}
 	return result
 }
 
 func (c *AVCodec) ChannelLayouts() []AVChannelLayout {
 	var result []AVChannelLayout
-	ptr := uintptr(unsafe.Pointer(c.ch_layouts))
-	if ptr == 0 {
+	ptr := unsafe.Pointer(c.ch_layouts)
+	if ptr == nil {
 		return nil
 	}
 	for {
-		v := (AVChannelLayout)(*(*C.struct_AVChannelLayout)(unsafe.Pointer(ptr)))
+		v := (AVChannelLayout)(*(*C.struct_AVChannelLayout)(ptr))
 		if v.nb_channels == 0 {
 			break
 		}
 		result = append(result, v)
-		ptr += unsafe.Sizeof(AVChannelLayout{})
+		ptr = unsafe.Add(ptr, unsafe.Sizeof(AVChannelLayout{}))
 	}
 	return result
 }

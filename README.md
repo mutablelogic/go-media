@@ -70,8 +70,10 @@ brew install homebrew-ffmpeg/ffmpeg/ffmpeg \
 apt install pkg-config cmake nasm curl build-essential \
   libfreetype-dev libmp3lame-dev libopus-dev libvorbis-dev libvpx-dev \
   libx264-dev libx265-dev libnuma-dev libzvbi-dev \
-  libde265-dev libaom-dev libdav1d-dev
+  libde265-dev libaom-dev aom-tools libdav1d-dev
 ```
+
+On Ubuntu 26.04, `libaom-dev` needs `aom-tools` too, or libheif's configure stops at `AOM::aomdec`.
 
 **Fedora:**
 
@@ -90,6 +92,8 @@ apt install libvulkan-dev
 # Fedora
 dnf install vulkan-loader-devel
 ```
+
+FFmpeg 8.1 needs Vulkan 1.3.277 or later. An older one, such as Ubuntu 24.04's 1.3.275, is compiled out.
 
 ## Building
 
@@ -114,7 +118,7 @@ CGO environment variables the Makefile uses:
 
 ```bash
 export PKG_CONFIG_PATH="${PWD}/build/install/lib/pkgconfig"
-export CGO_LDFLAGS_ALLOW="-(W|D).*"
+export CGO_LDFLAGS_ALLOW="-(W|D|l:).*"
 export CGO_LDFLAGS="-lstdc++ -Wl,-no_warn_duplicate_libraries"  # drop the -Wl,... flag on Linux
 go build -o build/gomedia ./cmd/gomedia
 ```
@@ -122,16 +126,15 @@ go build -o build/gomedia ./cmd/gomedia
 ### Testing
 
 ```bash
-make test           # Build all C deps and run the full Go test suite
-make test-sys        # sys/<ffmpeg version> bindings only
-make test-ffmpeg      # sys/<ffmpeg version>, reader, writer, frame
+make test             # Build all C deps and run the full Go test suite
+make test-ffmpeg      # sys/<ffmpeg version>, reader, writer, frame, thumbnailer
 make test-chromaprint # sys/chromaprint
 make test-exif        # sys/libexif
 make test-raw         # sys/libraw
 make test-heif        # sys/libheif
 make test-libfvad     # sys/libfvad, segmenter
 make test-musan       # Classify the MUSAN corpus with the segmenter (downloads 11GB)
-make test-gomedia     # task/..., profile/..., gomedia/...
+make test-gomedia     # the go-media package, task/..., profile/..., gomedia/...
 ```
 
 ## Usage
@@ -139,8 +142,8 @@ make test-gomedia     # task/..., profile/..., gomedia/...
 ### Command-Line Tool
 
 ```bash
-# Run the server
-gomedia run
+# Run the server, which keeps its profiles and tasks in PostgreSQL
+gomedia run --url postgres://user@localhost/gomedia   # or set PG_URL
 
 # Probe a media file, or a URL or device, for its container format, streams and metadata
 gomedia probe-media <file>
@@ -225,11 +228,12 @@ import (
 	"os"
 
 	manager "github.com/mutablelogic/go-media/gomedia/manager"
-	schema "github.com/mutablelogic/go-media/gomedia/schema"
+	task "github.com/mutablelogic/go-media/gomedia/task"
 )
 
 func main() {
-	m, err := manager.New(context.Background())
+	ctx := context.Background()
+	m, err := manager.New(ctx)
 	if err != nil {
 		panic(err)
 	}
@@ -240,15 +244,15 @@ func main() {
 	}
 	defer f.Close()
 
-	resp, err := m.Probe(context.Background(), schema.ProbeRequest{Reader: f})
+	resp, err := m.ProbeMedia(ctx, task.ProbeMediaRequest{Reader: f})
 	if err != nil {
 		panic(err)
 	}
 
-	fmt.Printf("Format: %s\n", resp.Format)
-	fmt.Printf("Duration: %.3fs\n", resp.Duration)
+	fmt.Println("Format:", resp.Format.Name)
+	fmt.Println("Duration:", resp.Duration)
 	for _, stream := range resp.Streams {
-		fmt.Printf("Stream %d\n", stream.Id())
+		fmt.Println("Stream", stream.Index(), stream.Type())
 	}
 }
 ```
@@ -278,9 +282,14 @@ reader/, writer/, frame/   # Reading and decoding, encoding and writing, and fra
 segmenter/           # Segmenting and classifying audio, using reader/ (see its README)
 thumbnailer/         # Finding the scenes and thumbnails of a video, using reader/
 
+profile/             # Codecs, formats and devices, and audio profiles kept in PostgreSQL
+task/                # Running and tracking tasks, such as probes and encodes
+
 gomedia/
   manager/           # Orchestrates reader, writer, profiles and tasks
-  cmd/                # kong-based CLI command definitions
+  task/              # The probe and encode tasks
+  httphandler/, httpclient/   # The server's API, and its client
+  cmd/               # kong-based CLI command definitions
 
 cmd/gomedia/          # main() entrypoint, wraps gomedia/cmd via go-server's cmd.Main
 cmd/segmenter/        # Segments and classifies audio and streams locally (segment, stream, classify)
@@ -313,7 +322,7 @@ The runtime images are built again each week, for Debian's security updates. A p
 with its own version of Go on the dev image, and runs on the runtime image:
 
 ```dockerfile
-ARG GO_MEDIA_VERSION=v1.12.0
+ARG GO_MEDIA_VERSION=v1.11.6
 
 FROM golang:1.27-trixie AS go
 FROM ghcr.io/mutablelogic/go-media:${GO_MEDIA_VERSION}-lgpl-dev AS builder
@@ -355,11 +364,11 @@ build with them:
 
 ```bash
 mkdir -p build/install
-tar -xzf go-media-1.12.0-lgpl-darwin-arm64.tar.gz -C build/install
+tar -xzf go-media-1.11.6-lgpl-darwin-arm64.tar.gz -C build/install
 brew bundle --file build/install/Brewfile    # or on Debian: apt install $(cat build/install/debian-packages.txt)
 
 export PKG_CONFIG_PATH="$PWD/build/install/lib/pkgconfig"
-export CGO_LDFLAGS_ALLOW="-(W|D).*" CGO_LDFLAGS="-lstdc++"
+export CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
 go build ./...
 ```
 
@@ -426,7 +435,7 @@ libheif, which is [v3](https://www.gnu.org/licenses/lgpl-3.0.html) (LibRaw is al
 1. Include the [NOTICE](NOTICE) file, the LGPL licenses, and a copy of the
    [GNU GPL v3](https://www.gnu.org/licenses/gpl-3.0.html), which LGPL v3 (libheif) requires
    alongside it
-2. Provide access to the source code of the libraries used (available in `build/` after building, such as `build/ffmpeg-8.1.3/` - check the Makefile's `*_VERSION` variables for the exact versions), and, as FFmpeg is GPL, of the whole binary
+2. Provide access to the source code of the libraries used (available in `build/` after building, such as `build/ffmpeg-8.1.4/` - check the Makefile's `*_VERSION` variables for the exact versions), and, as FFmpeg is GPL, of the whole binary
 3. Allow users to relink the application with modified versions of the libraries
 
 The source code of the libraries is automatically downloaded during the build process. See `Makefile` for details.
@@ -444,4 +453,3 @@ Please file feature requests and bugs at [github.com/mutablelogic/go-media/issue
 - [libfvad](https://github.com/dpirch/libfvad), the WebRTC voice activity detector
 - [MUSAN](https://www.openslr.org/17/), the corpus of speech, music and noise the segmenter is tuned with
 - [Go Package Documentation](https://pkg.go.dev/github.com/mutablelogic/go-media)
-- [AcoustID API](https://acoustid.org/webservice)

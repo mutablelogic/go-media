@@ -41,7 +41,7 @@ The Makefile sets CGO env vars for every build/test target (`CGO_ENV`), and **th
 ```bash
 # common to both
 PKG_CONFIG_PATH="$(realpath build/install)/lib/pkgconfig"
-CGO_LDFLAGS_ALLOW="-(W|D).*"
+CGO_LDFLAGS_ALLOW="-(W|D|l:).*"
 # darwin adds -Wl,-no_warn_duplicate_libraries to CGO_LDFLAGS; linux does not
 CGO_LDFLAGS="-lstdc++ [-Wl,-no_warn_duplicate_libraries on darwin]"
 ```
