@@ -93,6 +93,12 @@ func NewReader(r io.Reader, opt ...Opt) (*Reader, error) {
 		return nil, gomedia.ErrInternalError.Withf("failed to allocate AVIO context")
 	}
 
+	// A reader which can't seek says so, or a demuxer which seeks, such as
+	// WAV's, loses the start of the stream
+	if _, ok := r.(io.Seeker); !ok {
+		self.avio.SetSeekable(false)
+	}
+
 	// Open the stream
 	if ctx, err := ff.AVFormat_open_reader(self.avio, self.opts.input, dict); err != nil {
 		ff.AVFormat_avio_context_free(self.avio)

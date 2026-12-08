@@ -683,3 +683,23 @@ func TestSegmenter_VAD_Boundaries(t *testing.T) {
 	assert.GreaterOrEqual(t, len(decode(t, seg)), len(segments))
 	seg.Close()
 }
+
+func TestSegmenter_NewReader_NotSeekable(t *testing.T) {
+	// A reader which can't seek, such as a pipe or a request's body, is
+	// decoded from its start, as one which can is
+	data, err := os.ReadFile(filepath.Join(testDataPath(t), "jfk.wav"))
+	require.NoError(t, err)
+	samples := func(r io.Reader) int {
+		seg, err := segmenter.NewReader(r, 16000)
+		require.NoError(t, err)
+		defer seg.Close()
+		n := 0
+		for _, s := range decode(t, seg) {
+			n += len(s.Samples)
+		}
+		return n
+	}
+	seekable := samples(bytes.NewReader(data))
+	assert.Greater(t, seekable, 10*16000)
+	assert.Equal(t, seekable, samples(struct{ io.Reader }{bytes.NewReader(data)}))
+}

@@ -79,6 +79,19 @@ func AVFormat_avio_alloc_context(sz int, writeable bool, callback AVIOContextCal
 	return ctx
 }
 
+// SetSeekable sets whether the context can seek. A context's callback has a
+// seek function, so FFmpeg takes it to seek, unless it's told otherwise:
+// a demuxer which seeks a context which can't, such as to look for a chunk
+// after the header, loses what it has read.
+func (ctx *AVIOContextEx) SetSeekable(seekable bool) {
+	c := (*C.struct_AVIOContext)(unsafe.Pointer(ctx.AVIOContext))
+	if seekable {
+		c.seekable = C.AVIO_SEEKABLE_NORMAL
+	} else {
+		c.seekable = 0
+	}
+}
+
 // Create and initialize a AVIOContext for accessing the resource indicated by url.
 func AVFormat_avio_open(url string, flags AVIOFlag) (*AVIOContextEx, error) {
 	ctx := new(AVIOContextEx)
