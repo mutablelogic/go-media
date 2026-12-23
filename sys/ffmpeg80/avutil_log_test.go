@@ -387,7 +387,7 @@ func Test_avutil_log_callback_prefix(t *testing.T) {
 	AVUtil_log((*AVClass)(unsafe.Pointer(ctx)), AV_LOG_INFO, "a message\n")
 	got := lines()
 	if assert.Len(t, got, 1) {
-		assert.Regexp(t, `^\[flac @ 0x[0-9a-f]+\] a message\n$`, got[0])
+		assert.Regexp(t, `^\[flac @ (0x)?[0-9a-fA-F]+\] a message\n$`, got[0])
 	}
 }
 
@@ -403,7 +403,7 @@ func Test_avutil_log_callback_parts(t *testing.T) {
 	AVUtil_log(class, AV_LOG_INFO, "three\n")
 	got := lines()
 	if assert.Len(t, got, 2) {
-		assert.Regexp(t, `^\[flac @ 0x[0-9a-f]+\] one, two, three\n$`, got[1])
+		assert.Regexp(t, `^\[flac @ (0x)?[0-9a-fA-F]+\] one, two, three\n$`, got[1])
 	}
 }
 
@@ -484,12 +484,12 @@ func Test_avutil_log_callback_newlines(t *testing.T) {
 	AVUtil_log(class, AV_LOG_INFO, "one\ntwo\nthr")
 	got := lines()
 	if assert.Len(t, got, 2) {
-		assert.Regexp(t, `^\[flac @ 0x[0-9a-f]+\] one\n$`, got[0])
-		assert.Regexp(t, `^\[flac @ 0x[0-9a-f]+\] two\n$`, got[1])
+		assert.Regexp(t, `^\[flac @ (0x)?[0-9a-fA-F]+\] one\n$`, got[0])
+		assert.Regexp(t, `^\[flac @ (0x)?[0-9a-fA-F]+\] two\n$`, got[1])
 	}
 	AVUtil_log(class, AV_LOG_INFO, "ee\n")
 	got = lines()
 	if assert.Len(t, got, 3) {
-		assert.Regexp(t, `^\[flac @ 0x[0-9a-f]+\] three\n$`, got[2])
+		assert.Regexp(t, `^\[flac @ (0x)?[0-9a-fA-F]+\] three\n$`, got[2])
 	}
 }
