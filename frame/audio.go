@@ -57,7 +57,6 @@ func (f *AudioFrame) alloc(format ff.AVSampleFormat, n, sampleRate, channels int
 	case n%channels != 0:
 		return nil, gomedia.ErrBadParameter.Withf("%d samples aren't a whole number of frames of %d channels", n, channels)
 	}
-	release := func() {}
 
 	var layout ff.AVChannelLayout
 	ff.AVUtil_channel_layout_default(&layout, channels)
@@ -65,21 +64,10 @@ func (f *AudioFrame) alloc(format ff.AVSampleFormat, n, sampleRate, channels int
 
 	current := f.ChannelLayout()
 	if f.SampleFormat() != format || f.SampleRate() != sampleRate || f.NumSamples() != n/channels || !ff.AVUtil_channel_layout_compare(&current, &layout) {
-		// Keep the old buffer until the samples are copied
-		if ff.AVUtil_frame_is_allocated(f.AVFrame) {
-			old := ff.AVUtil_frame_alloc()
-			if old == nil {
-				return nil, gomedia.ErrInternalError.With("failed to allocate frame")
-			}
-			if err := ff.AVUtil_frame_ref(old, f.AVFrame); err != nil {
-				ff.AVUtil_frame_free(old)
-				return nil, err
-			}
-			release = func() { ff.AVUtil_frame_free(old) }
+		release, err := f.realloc()
+		if err != nil {
+			return nil, err
 		}
-
-		timebase, pts := f.TimeBase(), f.Pts()
-		ff.AVUtil_frame_unref(f.AVFrame)
 		f.SetSampleFormat(format)
 		f.SetSampleRate(sampleRate)
 		if err := f.SetChannelLayout(layout); err != nil {
@@ -91,10 +79,9 @@ func (f *AudioFrame) alloc(format ff.AVSampleFormat, n, sampleRate, channels int
 			release()
 			return nil, err
 		}
-		f.SetTimeBase(timebase)
-		f.SetPts(pts)
+		return release, nil
 	} else if err := f.MakeWritable(); err != nil {
 		return nil, err
 	}
-	return release, nil
+	return func() {}, nil
 }
