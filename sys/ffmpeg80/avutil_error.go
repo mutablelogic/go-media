@@ -84,6 +84,11 @@ const (
 	AVERROR_HTTP_SERVER_ERROR  = C.AVERROR_HTTP_SERVER_ERROR  // HTTP & RTSP errors
 )
 
+// AVERROR_EIO is AVERROR(EIO), an I/O error, such as an AVIO callback
+// returns when its reader fails. It's made from C's EIO, not Go's, for the
+// reason given for av_error_is above.
+const AVERROR_EIO = -C.EIO
+
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 

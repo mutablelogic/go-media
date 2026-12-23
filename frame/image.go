@@ -232,31 +232,37 @@ func (f *VideoFrame) scale(width, height int) (*VideoFrame, error) {
 // PRIVATE METHODS
 
 // alloc makes the frame a pixel format and size, with buffers which can be
-// written to, keeping its timebase and pts
-func (f *VideoFrame) alloc(pixfmt ff.AVPixelFormat, w, h int) error {
+// written to, keeping its timebase and pts. It returns a function which
+// releases the frame's old buffers, which are kept until then, as the image
+// to copy may share the frame's pixels.
+func (f *VideoFrame) alloc(pixfmt ff.AVPixelFormat, w, h int) (func(), error) {
+	release := func() {}
 	if f.PixFmt() != pixfmt || f.Width() != w || f.Height() != h {
-		timebase, pts := f.TimeBase(), f.Pts()
-		ff.AVUtil_frame_unref(f.AVFrame)
+		var err error
+		if release, err = f.realloc(); err != nil {
+			return nil, err
+		}
 		f.SetPixFmt(pixfmt)
 		f.SetWidth(w)
 		f.SetHeight(h)
 		if err := f.AllocateBuffers(); err != nil {
-			return err
+			release()
+			return nil, err
 		}
-		f.SetTimeBase(timebase)
-		f.SetPts(pts)
 	} else if err := f.MakeWritable(); err != nil {
-		return err
+		return nil, err
 	}
 	f.SetSampleAspectRatio(ff.AVUtil_rational(1, 1))
-	return nil
+	return release, nil
 }
 
 // fromPacked copies a packed image, of rows of rowBytes bytes, into the frame
 func (f *VideoFrame) fromPacked(pixfmt ff.AVPixelFormat, w, h int, pix []byte, stride, rowBytes int) error {
-	if err := f.alloc(pixfmt, w, h); err != nil {
+	release, err := f.alloc(pixfmt, w, h)
+	if err != nil {
 		return err
 	}
+	defer release()
 	copyPlane(f.Bytes(0), f.Linesize(0), pix, stride, rowBytes, h)
 	return nil
 }
@@ -265,9 +271,11 @@ func (f *VideoFrame) fromPacked(pixfmt ff.AVPixelFormat, w, h int, pix []byte, s
 // alpha isn't premultiplied
 func (f *VideoFrame) fromRGBA(src *image.RGBA) error {
 	w, h := src.Rect.Dx(), src.Rect.Dy()
-	if err := f.alloc(ff.AV_PIX_FMT_RGBA, w, h); err != nil {
+	release, err := f.alloc(ff.AV_PIX_FMT_RGBA, w, h)
+	if err != nil {
 		return err
 	}
+	defer release()
 	dst, stride := f.Bytes(0), f.Linesize(0)
 	for y := range h {
 		s := src.Pix[src.PixOffset(src.Rect.Min.X, src.Rect.Min.Y+y):]
@@ -288,9 +296,11 @@ func (f *VideoFrame) fromRGBA(src *image.RGBA) error {
 // is taken from the one at the top left of the pixels it covers in the frame
 func (f *VideoFrame) fromYCbCr(pixfmt ff.AVPixelFormat, src *image.YCbCr) error {
 	w, h := src.Rect.Dx(), src.Rect.Dy()
-	if err := f.alloc(pixfmt, w, h); err != nil {
+	release, err := f.alloc(pixfmt, w, h)
+	if err != nil {
 		return err
 	}
+	defer release()
 	sx, sy := chromaSubsample(src.SubsampleRatio)
 	cw, ch := (w+sx-1)/sx, (h+sy-1)/sy
 	min := src.Rect.Min

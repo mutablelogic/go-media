@@ -159,6 +159,50 @@ func TestImage_SubImage(t *testing.T) {
 	}
 }
 
+func TestImage_FromImage_Self(t *testing.T) {
+	// A frame cropped to a sub-image of its own pixels isn't freed before
+	// they're copied. A large buffer is unmapped when it's freed, so
+	// reading it after would fault.
+	const size = 4096
+	crop := image.Rect(size-16, size-16, size, size)
+	for name, src := range map[string]image.Image{
+		"rgba": func() image.Image {
+			img := image.NewNRGBA(image.Rect(0, 0, size, size))
+			for i := range img.Pix {
+				img.Pix[i] = uint8(i * 7)
+			}
+			return img
+		}(),
+		"yuv": func() image.Image {
+			img := image.NewYCbCr(image.Rect(0, 0, size, size), image.YCbCrSubsampleRatio420)
+			for i := range img.Y {
+				img.Y[i] = uint8(i * 7)
+			}
+			for i := range img.Cb {
+				img.Cb[i], img.Cr[i] = uint8(i*3), uint8(i*5)
+			}
+			return img
+		}(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, err := frame.NewVideoFrame(0)
+			require.NoError(t, err)
+			defer f.Close()
+			require.NoError(t, f.FromImage(src))
+			view, err := f.Image()
+			require.NoError(t, err)
+			require.NoError(t, f.FromImage(view.(interface {
+				SubImage(image.Rectangle) image.Image
+			}).SubImage(crop)))
+			got, err := f.Image()
+			require.NoError(t, err)
+			assertSame(t, src.(interface {
+				SubImage(image.Rectangle) image.Image
+			}).SubImage(crop), got)
+		})
+	}
+}
+
 func TestImage_Reuse(t *testing.T) {
 	// A frame is reallocated for a different format or size, and keeps its pts
 	f, err := frame.NewVideoFrame(0)

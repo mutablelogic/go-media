@@ -2,9 +2,13 @@ package ffmpeg
 
 import (
 	"encoding/json"
+	"fmt"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 
 	// Package imports
 	"github.com/stretchr/testify/assert"
@@ -331,5 +335,161 @@ func Test_avutil_log_level_filtering(t *testing.T) {
 			// Reset callback for next test
 			AVUtil_log_set_callback(nil)
 		})
+	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// TEST LOG LINES
+
+// logLines sets a callback which keeps the lines it's called with, and
+// returns a function which returns them
+func logLines(t *testing.T, level AVLog) func() []string {
+	t.Helper()
+	originalLevel := AVUtil_log_get_level()
+	t.Cleanup(func() {
+		AVUtil_log_set_callback(nil)
+		AVUtil_log_set_level(originalLevel)
+	})
+	AVUtil_log_set_level(level)
+	var mu sync.Mutex
+	var lines []string
+	AVUtil_log_set_callback(func(_ AVLog, message string, _ any) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines = append(lines, message)
+	})
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(lines)
+	}
+}
+
+// codecContext returns an encoder's context, to log as
+func codecContext(t *testing.T) *AVCodecContext {
+	t.Helper()
+	codec := AVCodec_find_encoder_by_name("flac")
+	if codec == nil {
+		t.Skip("flac encoder not available")
+	}
+	ctx := AVCodec_alloc_context(codec)
+	if ctx == nil {
+		t.Fatal("AVCodec_alloc_context failed")
+	}
+	t.Cleanup(func() { AVCodec_free_context(ctx) })
+	return ctx
+}
+
+func Test_avutil_log_callback_prefix(t *testing.T) {
+	// A line is prefixed with the component which logged it
+	lines := logLines(t, AV_LOG_INFO)
+	ctx := codecContext(t)
+	AVUtil_log((*AVClass)(unsafe.Pointer(ctx)), AV_LOG_INFO, "a message\n")
+	got := lines()
+	if assert.Len(t, got, 1) {
+		assert.Regexp(t, `^\[flac @ (0x)?[0-9a-fA-F]+\] a message\n$`, got[0])
+	}
+}
+
+func Test_avutil_log_callback_parts(t *testing.T) {
+	// A line logged in parts is joined, with one prefix
+	lines := logLines(t, AV_LOG_INFO)
+	ctx := codecContext(t)
+	class := (*AVClass)(unsafe.Pointer(ctx))
+	AVUtil_log(class, AV_LOG_INFO, "one, ")
+	AVUtil_log(nil, AV_LOG_INFO, "another line\n") // Another context's
+	AVUtil_log(class, AV_LOG_INFO, "two, ")
+	assert.Equal(t, []string{"another line\n"}, lines())
+	AVUtil_log(class, AV_LOG_INFO, "three\n")
+	got := lines()
+	if assert.Len(t, got, 2) {
+		assert.Regexp(t, `^\[flac @ (0x)?[0-9a-fA-F]+\] one, two, three\n$`, got[1])
+	}
+}
+
+// logThreads logs each lines from threads at once, and returns the lines
+func logThreads(threads, each int) []string {
+	var wg sync.WaitGroup
+	var lines []string
+	for i := range threads {
+		for j := range each {
+			lines = append(lines, fmt.Sprintf("thread %d line %d %s\n", i, j, strings.Repeat("x", 500)))
+		}
+	}
+	for i := range threads {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			for j := range each {
+				AVUtil_log(nil, AV_LOG_INFO, "%s", lines[i*each+j])
+			}
+		}()
+	}
+	wg.Wait()
+	return lines
+}
+
+func Test_avutil_log_callback_concurrent(t *testing.T) {
+	// Lines logged from threads at once are each received once, whole: a
+	// line which another thread wrote over would be the other's
+	lines := logLines(t, AV_LOG_INFO)
+	want := logThreads(8, 200)
+	got := lines()
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(want, got) {
+		t.Fatalf("received %d lines, %d distinct, want %d distinct", len(got), len(slices.Compact(slices.Clone(got))), len(want))
+	}
+}
+
+func Test_avutil_log_callback_set_concurrent(t *testing.T) {
+	// Setting the callback while it's called is safe
+	originalLevel := AVUtil_log_get_level()
+	defer AVUtil_log_set_level(originalLevel)
+	defer AVUtil_log_set_callback(nil)
+	AVUtil_log_set_level(AV_LOG_INFO)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		logThreads(4, 100)
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+			AVUtil_log_set_callback(func(AVLog, string, any) {})
+			AVUtil_log_set_callback(func(AVLog, string, any) {})
+		}
+	}
+}
+
+func Test_avutil_log_callback_long(t *testing.T) {
+	// A line longer than the callback's buffer is whole, so ends
+	lines := logLines(t, AV_LOG_INFO)
+	long := strings.Repeat("x", 5000) + "\n"
+	AVUtil_log(nil, AV_LOG_INFO, "%s", long)
+	AVUtil_log(nil, AV_LOG_INFO, "next\n")
+	assert.Equal(t, []string{long, "next\n"}, lines())
+}
+
+func Test_avutil_log_callback_newlines(t *testing.T) {
+	// Each line in a message is its own, with its prefix, and a line which
+	// is ended is sent at once
+	lines := logLines(t, AV_LOG_INFO)
+	ctx := codecContext(t)
+	class := (*AVClass)(unsafe.Pointer(ctx))
+	AVUtil_log(class, AV_LOG_INFO, "one\ntwo\nthr")
+	got := lines()
+	if assert.Len(t, got, 2) {
+		assert.Regexp(t, `^\[flac @ (0x)?[0-9a-fA-F]+\] one\n$`, got[0])
+		assert.Regexp(t, `^\[flac @ (0x)?[0-9a-fA-F]+\] two\n$`, got[1])
+	}
+	AVUtil_log(class, AV_LOG_INFO, "ee\n")
+	got = lines()
+	if assert.Len(t, got, 3) {
+		assert.Regexp(t, `^\[flac @ (0x)?[0-9a-fA-F]+\] three\n$`, got[2])
 	}
 }

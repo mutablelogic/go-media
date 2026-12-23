@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"errors"
 	"io"
 
 	// Packages
@@ -11,7 +12,8 @@ import (
 // TYPES
 
 type io_callback struct {
-	r io.Reader
+	r   io.Reader
+	err error // The first error reading r, other than io.EOF
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -19,20 +21,56 @@ type io_callback struct {
 
 const (
 	ioBufferSize = 4096
+
+	// maxEmptyReads is how many reads in a row may return nothing and no
+	// error before the reader is taken to be stuck, as bufio does
+	maxEmptyReads = 100
 )
 
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - Reader
 
+// Reader reads into buf. The end of the reader is the end of the stream,
+// but any other error is an I/O error, which stops FFmpeg, and is kept, so
+// the reader's error is returned rather than FFmpeg's. A read which returns
+// nothing, and no error, is tried again, as FFmpeg takes it as the end.
 func (r *io_callback) Reader(buf []byte) int {
-	n, err := r.r.Read(buf)
-	if n > 0 {
-		return n
+	if r.err != nil {
+		return ff.AVERROR_EIO
 	}
-	if err != nil {
-		return ff.AVERROR_EOF
+	for range maxEmptyReads {
+		n, err := r.r.Read(buf)
+		if err != nil && !errors.Is(err, io.EOF) {
+			r.err = err
+		}
+		switch {
+		case n > 0:
+			return n
+		case r.err != nil:
+			return ff.AVERROR_EIO
+		case err != nil:
+			return ff.AVERROR_EOF
+		}
 	}
-	return n
+	r.err = io.ErrNoProgress
+	return ff.AVERROR_EIO
+}
+
+// Err returns the first error reading, other than io.EOF, or nil
+func (r *io_callback) Err() error {
+	if r == nil {
+		return nil
+	}
+	return r.err
+}
+
+// readErr returns the reader's error, when it has one, as FFmpeg's error,
+// err, is the result of it
+func (r *io_callback) readErr(err error) error {
+	if rerr := r.Err(); rerr != nil {
+		return rerr
+	}
+	return err
 }
 
 func (r *io_callback) Seeker(offset int64, whence int) int64 {

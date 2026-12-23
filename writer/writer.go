@@ -138,7 +138,16 @@ func NewWriter(w io.Writer, output *profile.Output, opts ...Opt) (*Writer, error
 	avio := ff.AVFormat_avio_alloc_context(ioBufferSize, true, &io_callback{w})
 	if avio == nil {
 		return nil, gomedia.ErrInternalError.With("failed to allocate avio context")
-	} else if ctx, err := ff.AVFormat_open_writer(avio, output.Context(), filename); err != nil {
+	}
+
+	// A writer which can't seek says so, or a muxer which rewrites its
+	// header in the trailer, such as FLAC's, appends it to the output
+	if !seekable(w) {
+		avio.SetSeekable(false)
+	}
+
+	// Open the output
+	if ctx, err := ff.AVFormat_open_writer(avio, output.Context(), filename); err != nil {
 		return nil, err
 	} else {
 		self.output = ctx

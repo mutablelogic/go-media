@@ -130,6 +130,30 @@ func (f *mediaFrame) MakeWritable() error {
 	return ff.AVUtil_frame_make_writable(f.AVFrame)
 }
 
+// realloc unreferences the frame's buffers, so it can be allocated again,
+// keeping its timebase and pts. It returns a function which releases the
+// old buffers, which are kept until then, as what's to be copied into the
+// frame may be its own, such as a sub-image of its image.
+func (f *mediaFrame) realloc() (func(), error) {
+	release := func() {}
+	if ff.AVUtil_frame_is_allocated(f.AVFrame) {
+		old := ff.AVUtil_frame_alloc()
+		if old == nil {
+			return nil, gomedia.ErrInternalError.With("failed to allocate frame")
+		}
+		if err := ff.AVUtil_frame_ref(old, f.AVFrame); err != nil {
+			ff.AVUtil_frame_free(old)
+			return nil, err
+		}
+		release = func() { ff.AVUtil_frame_free(old) }
+	}
+	timebase, pts := f.TimeBase(), f.Pts()
+	ff.AVUtil_frame_unref(f.AVFrame)
+	f.SetTimeBase(timebase)
+	f.SetPts(pts)
+	return release, nil
+}
+
 // IncPts advances the frame's Pts by v.
 func (f *mediaFrame) IncPts(v int64) {
 	f.SetPts(f.Pts() + v)

@@ -119,7 +119,10 @@ func AVFormat_write_header(ctx *AVFormatContext, options *AVDictionary) error {
 
 // Write the stream trailer to an output media file and free the file private data.
 func AVFormat_write_trailer(ctx *AVFormatContext) error {
-	if err := AVError(C.av_write_trailer((*C.struct_AVFormatContext)(ctx))); err != 0 {
+	// A muxer may return a positive value, such as fragmented MP4's, which
+	// returns the size of the index it writes at the end: only a negative
+	// value is an error
+	if err := AVError(C.av_write_trailer((*C.struct_AVFormatContext)(ctx))); err < 0 {
 		return err
 	}
 	return nil
