@@ -2,7 +2,6 @@ package test
 
 import (
 	"context"
-	"log/slog"
 	"os"
 	"sync"
 	"testing"
@@ -82,16 +81,7 @@ func Main(m *testing.M, setup func(*manager.Profile) (func(), error), opts ...ma
 			}
 		}
 
-		runCtx, cancel := context.WithCancel(context.Background())
-		runDone := make(chan error, 1)
-		go func() {
-			runDone <- profile.Run(runCtx, slog.Default())
-		}()
 		return func() {
-			cancel()
-			if err := <-runDone; err != nil {
-				panic(err)
-			}
 			shared = nil
 			teardown()
 		}, nil

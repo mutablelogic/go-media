@@ -187,8 +187,7 @@ func (r AudioProfileUUID) Select(bind *pg.Bind, op pg.Op) (string, error) {
 // PUBLIC METHODS - WRITER
 
 // Insert binds values and returns the insert (or, if Id is set, upsert)
-// query for an audio profile row. Id is set when seeding a profile with a
-// deterministic id (see profile/manager's seed loader and schema.SeedUUID);
+// query for an audio profile row. Id is set to give a profile a known id;
 // a normal create leaves the database to generate one.
 func (r AudioProfile) Insert(bind *pg.Bind) (string, error) {
 	bind.Set("name", r.Name)

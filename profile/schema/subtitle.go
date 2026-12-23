@@ -7,7 +7,6 @@ import (
 	uuid "github.com/google/uuid"
 	gomedia "github.com/mutablelogic/go-media"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	pg "github.com/mutablelogic/go-pg"
 	types "github.com/mutablelogic/go-server/pkg/types"
 )
 
@@ -35,8 +34,6 @@ type SubtitleProfile struct {
 	Id uuid.UUID `json:"id,omitempty"` // Unique identifier for the subtitle profile
 	SubtitleProfileMeta
 }
-
-type SubtitleProfileUUID uuid.UUID
 
 var _ Profile = (*SubtitleProfile)(nil)
 
@@ -137,83 +134,6 @@ func (r SubtitleProfile) TimeBase() *ff.AVRational {
 
 func (r SubtitleProfile) Options() json.RawMessage {
 	return r.Opts
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - READER
-
-// Expected column order: id, codec, opts.
-func (r *SubtitleProfile) Scan(row pg.Row) error {
-	if err := row.Scan(&r.Id, &r.Name, &r.Opts); err != nil {
-		return err
-	}
-
-	// Set context and options
-	encoder := ff.AVCodec_find_encoder_by_name(r.Name)
-	if encoder == nil {
-		return gomedia.ErrBadParameter.Withf("codec %q is not found", r.Name)
-	} else if encoder.Type() != ff.AVMEDIA_TYPE_SUBTITLE || encoder.IsEncoder() == false {
-		return gomedia.ErrBadParameter.Withf("codec %q is not a subtitle encoding codec", r.Name)
-	} else {
-		r.codec = encoder
-		r.opts = optionsForCodec(encoder)
-	}
-
-	// Set codec parameters
-	if err := r.setPar(); err != nil {
-		return err
-	}
-
-	// Return success
-	return nil
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - SELECTOR
-
-func (r SubtitleProfileUUID) Select(bind *pg.Bind, op pg.Op) (string, error) {
-	bind.Set("id", uuid.UUID(r))
-
-	switch op {
-	case pg.Get:
-		return bind.Query("profile.subtitle_get"), nil
-	case pg.Delete:
-		return bind.Query("profile.subtitle_delete"), nil
-	case pg.Update:
-		return bind.Query("profile.subtitle_update"), nil
-	default:
-		return "", gomedia.ErrInternalError.Withf("unsupported SubtitleProfileUUID operation %q", op)
-	}
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - WRITER
-
-// Insert binds values and returns the insert query for a subtitle profile row.
-func (r SubtitleProfileMeta) Insert(bind *pg.Bind) (string, error) {
-	bind.Set("codec", r.Name)
-	if r.Opts == nil {
-		bind.Set("opts", map[string]any{})
-	} else {
-		bind.Set("opts", r.Opts)
-	}
-	return bind.Query("profile.subtitle_insert"), nil
-}
-
-// Update binds patch values for a subtitle profile row update.
-func (r SubtitleProfileMeta) Update(bind *pg.Bind) error {
-	bind.Del("patch")
-
-	if r.Opts != nil {
-		bind.Append("patch", `"opts" = `+bind.Set("opts", r.Opts))
-	}
-	if patch := bind.Join("patch", ", "); patch == "" {
-		return gomedia.ErrBadParameter.With("no fields to update")
-	} else {
-		bind.Set("patch", patch)
-	}
-
-	return nil
 }
 
 ////////////////////////////////////////////////////////////////////////////////

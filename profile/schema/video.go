@@ -2,13 +2,11 @@ package schema
 
 import (
 	"encoding/json"
-	"strings"
 
 	// Packages
 	uuid "github.com/google/uuid"
 	gomedia "github.com/mutablelogic/go-media"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	pg "github.com/mutablelogic/go-pg"
 	types "github.com/mutablelogic/go-server/pkg/types"
 )
 
@@ -31,8 +29,6 @@ type VideoProfile struct {
 	Id uuid.UUID `json:"id,omitempty"` // Unique identifier for the video profile
 	VideoProfileMeta
 }
-
-type VideoProfileUUID uuid.UUID
 
 var _ Profile = (*VideoProfile)(nil)
 
@@ -134,124 +130,6 @@ func (r VideoProfile) TimeBase() *ff.AVRational {
 
 func (r VideoProfile) Options() json.RawMessage {
 	return r.Opts
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - READER
-
-// Expected column order: id, codec, bitrate, profile, width, height, pixel_format, frame_rate, opts.
-func (r *VideoProfile) Scan(row pg.Row) error {
-	if err := row.Scan(&r.Id, &r.Name, &r.Bitrate, &r.Profile, &r.Width, &r.Height, &r.PixelFormat, &r.FrameRate, &r.Opts); err != nil {
-		return err
-	}
-
-	// Set context and options
-	encoder := ff.AVCodec_find_encoder_by_name(r.Name)
-	if encoder == nil {
-		return gomedia.ErrBadParameter.Withf("codec %q is not found", r.Name)
-	} else if encoder.Type() != ff.AVMEDIA_TYPE_VIDEO || encoder.IsEncoder() == false {
-		return gomedia.ErrBadParameter.Withf("codec %q is not a video encoding codec", r.Name)
-	} else {
-		r.codec = encoder
-		r.opts = optionsForCodec(encoder)
-	}
-
-	// Set codec parameters and timebase
-	if err := r.setPar(); err != nil {
-		return err
-	}
-
-	// Return success
-	return nil
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - SELECTOR
-
-func (r VideoProfileUUID) Select(bind *pg.Bind, op pg.Op) (string, error) {
-	bind.Set("id", uuid.UUID(r))
-
-	switch op {
-	case pg.Get:
-		return bind.Query("profile.video_get"), nil
-	case pg.Delete:
-		return bind.Query("profile.video_delete"), nil
-	case pg.Update:
-		return bind.Query("profile.video_update"), nil
-	default:
-		return "", gomedia.ErrInternalError.Withf("unsupported VideoProfileUUID operation %q", op)
-	}
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - WRITER
-
-// Insert binds values and returns the insert (or, if Id is set, upsert)
-// query for a video profile row. Id is set when seeding a profile with a
-// deterministic id (see profile/manager's seed loader and schema.SeedUUID);
-// a normal create leaves the database to generate one. Defined on
-// VideoProfile (rather than relying on VideoProfileMeta.Insert below) since
-// only the outer type has access to Id.
-func (r VideoProfile) Insert(bind *pg.Bind) (string, error) {
-	if _, err := r.VideoProfileMeta.Insert(bind); err != nil {
-		return "", err
-	}
-	if r.Id != uuid.Nil {
-		bind.Set("id", r.Id)
-		return bind.Query("profile.video_upsert"), nil
-	}
-	return bind.Query("profile.video_insert"), nil
-}
-
-// Insert binds values and returns the insert query for a video profile row.
-func (r VideoProfileMeta) Insert(bind *pg.Bind) (string, error) {
-	bind.Set("codec", r.Name)
-	bind.Set("bitrate", r.Bitrate)
-	bind.Set("profile", r.Profile)
-	bind.Set(OptionWidth, r.Width)
-	bind.Set(OptionHeight, r.Height)
-	bind.Set(OptionPixelFormat, r.PixelFormat)
-	bind.Set(OptionFrameRate, r.FrameRate)
-	if r.Opts == nil {
-		bind.Set("opts", map[string]any{})
-	} else {
-		bind.Set("opts", r.Opts)
-	}
-	return bind.Query("profile.video_insert"), nil
-}
-
-// Update binds patch values for a video profile row update.
-func (r VideoProfileMeta) Update(bind *pg.Bind) error {
-	bind.Del("patch")
-
-	if bitrate := types.Value(r.Bitrate); bitrate > 0 {
-		bind.Append("patch", `"bitrate" = `+bind.Set("bitrate", bitrate))
-	}
-	if value := strings.TrimSpace(types.Value(r.Profile)); value != "" {
-		bind.Append("patch", `"profile" = `+bind.Set("profile", value))
-	}
-	if width := types.Value(r.Width); width > 0 {
-		bind.Append("patch", `"`+OptionWidth+`" = `+bind.Set(OptionWidth, width))
-	}
-	if height := types.Value(r.Height); height > 0 {
-		bind.Append("patch", `"`+OptionHeight+`" = `+bind.Set(OptionHeight, height))
-	}
-	if value := strings.TrimSpace(types.Value(r.PixelFormat)); value != "" {
-		bind.Append("patch", `"`+OptionPixelFormat+`" = `+bind.Set(OptionPixelFormat, value))
-	}
-	if framerate := types.Value(r.FrameRate); framerate > 0 {
-		bind.Append("patch", `"`+OptionFrameRate+`" = `+bind.Set(OptionFrameRate, framerate))
-	}
-	if r.Opts != nil {
-		bind.Append("patch", `"opts" = `+bind.Set("opts", r.Opts))
-	}
-	if patch := bind.Join("patch", ", "); patch == "" {
-		return gomedia.ErrBadParameter.With("no fields to update")
-	} else {
-		bind.Set("patch", patch)
-	}
-
-	return nil
 }
 
 ////////////////////////////////////////////////////////////////////////////////

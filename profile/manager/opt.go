@@ -1,12 +1,8 @@
 package manager
 
 import (
-	"strings"
-
 	// Packages
-	gomedia "github.com/mutablelogic/go-media"
 	schema "github.com/mutablelogic/go-media/profile/schema"
-	types "github.com/mutablelogic/go-server/pkg/types"
 	trace "go.opentelemetry.io/otel/trace"
 )
 
@@ -49,20 +45,6 @@ func (o *opt) defaults() {
 func WithTracer(tracer trace.Tracer) Opt {
 	return func(o *opt) error {
 		o.tracer = tracer
-		return nil
-	}
-}
-
-// WithSchema sets the database schema used for profile persistence
-func WithSchema(schema string) Opt {
-	return func(o *opt) error {
-		if schema = strings.TrimSpace(schema); !types.IsIdentifier(schema) {
-			return gomedia.ErrBadParameter.Withf("invalid schema name %q", schema)
-		} else {
-			o.schema = schema
-		}
-
-		// Return success
 		return nil
 	}
 }
