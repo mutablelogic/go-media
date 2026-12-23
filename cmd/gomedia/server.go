@@ -74,11 +74,6 @@ func (runner *RunServer) Run(ctx server.Cmd) error {
 					)
 				})
 
-				// Run the profile manager
-				//errgroup.Go(func() error {
-				//	return profiles.Run(errctx, ctx.Logger())
-				//})
-
 				// Run the media manager
 				errgroup.Go(func() error {
 					return media.Run(errctx, ctx.Logger())

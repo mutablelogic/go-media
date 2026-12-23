@@ -2,7 +2,6 @@ package schema
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"slices"
 
@@ -42,19 +41,6 @@ type Chapter struct {
 
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
-
-// NewMetadata builds a Metadata entry from a key and an arbitrary value.
-// Value is always a display-friendly string - the value itself, if it's
-// already a string, or its fmt.Sprint representation otherwise. Any
-// additionally carries the original value when it wasn't already a plain
-// string, so JSON-friendly types (numbers, bools, slices, objects) survive
-// round-tripping instead of being flattened to their string form.
-func NewMetadata(key string, value any) Metadata {
-	if s, ok := value.(string); ok {
-		return Metadata{Key: key, Value: s}
-	}
-	return Metadata{Key: key, Value: fmt.Sprint(value), Any: value}
-}
 
 ////////////////////////////////////////////////////////////////////////////////
 // MARSHALING
