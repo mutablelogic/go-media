@@ -31,12 +31,16 @@ static void av_log_prefix_(char* prefix, int size, void* userInfo, int level, co
 	va_end(args);
 }
 
-// av_log_cb is called from any thread, at once, so formats on its stack.
-// It sends the message, which may be part of a line, and the prefix of the
-// context's lines, to Go, which joins the parts.
+// av_log_cb is called from any thread, at once, so formats on its stack,
+// or the heap for a message which doesn't fit. It sends the message, which
+// may be part of a line, or more than one, and the prefix of the context's
+// lines, to Go, which joins the parts and splits the lines.
 static void av_log_cb(void* userInfo, int level, const char* fmt, va_list args) {
 	char prefix[MAX_LOG_PREFIX];
-	char message[MAX_LOG_BUFFER];
+	char buf[MAX_LOG_BUFFER];
+	char* message = buf;
+	va_list copy;
+	int n;
 	if (level >= 0) {
 		level &= 0xff; // Without a colour, as av_log_default_callback
 	}
@@ -44,8 +48,25 @@ static void av_log_cb(void* userInfo, int level, const char* fmt, va_list args) 
 		return;
 	}
 	av_log_prefix_(prefix, sizeof(prefix), userInfo, level, "%s", "");
-	vsnprintf(message, sizeof(message), fmt, args);
-	av_log_cb_(level, prefix, message, userInfo);
+	va_copy(copy, args);
+	n = vsnprintf(buf, sizeof(buf), fmt, args);
+	if (n >= (int)sizeof(buf)) {
+		// Format a long message whole, or it loses its end, and its newline
+		message = malloc(n + 1);
+		if (message != NULL) {
+			vsnprintf(message, n + 1, fmt, copy);
+		} else {
+			message = buf;
+			buf[sizeof(buf) - 2] = '\n'; // Truncated, but still a line
+		}
+	}
+	va_end(copy);
+	if (n >= 0) {
+		av_log_cb_(level, prefix, message, userInfo);
+	}
+	if (message != buf) {
+		free(message);
+	}
 }
 
 static void av_log_set_callback_(int def) {
@@ -188,28 +209,41 @@ func av_log_cb_(level C.int, prefix, message *C.char, userInfo unsafe.Pointer) {
 	if cb == nil {
 		return
 	}
-	text := C.GoString(message)
+	text, start := C.GoString(message), C.GoString(prefix)
 
-	// Join the parts of each context's line, until it ends
+	// Join the parts of each context's line, and split the message's lines:
+	// each line which ends is sent, with its prefix, and the rest is held
+	var ended []*logLine
 	logMu.Lock()
 	key := uintptr(userInfo)
-	line, exists := logPart[key]
-	if !exists {
-		line = &logLine{level: AVLog(level)}
-		line.text.WriteString(C.GoString(prefix))
+	line := logPart[key]
+	for text != "" {
+		if line == nil {
+			line = &logLine{level: AVLog(level)}
+			line.text.WriteString(start)
+		}
+		line.level = min(line.level, AVLog(level)) // The most severe of its parts
+		i := strings.IndexByte(text, '\n')
+		if i < 0 {
+			line.text.WriteString(text)
+			if line.text.Len() >= maxLogLine {
+				ended, line = append(ended, line), nil
+			}
+			break
+		}
+		line.text.WriteString(text[:i+1])
+		text = text[i+1:]
+		ended, line = append(ended, line), nil
 	}
-	line.level = min(line.level, AVLog(level)) // The most severe of its parts
-	line.text.WriteString(text)
-	ended := strings.HasSuffix(text, "\n") || line.text.Len() >= maxLogLine
-	if ended {
-		delete(logPart, key)
-	} else {
+	if line != nil {
 		logPart[key] = line
+	} else {
+		delete(logPart, key)
 	}
 	logMu.Unlock()
 
 	// Call the callback outside the lock, so it can log
-	if ended {
+	for _, line := range ended {
 		(*cb)(line.level, line.text.String(), userInfo)
 	}
 }

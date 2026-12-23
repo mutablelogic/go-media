@@ -465,3 +465,31 @@ func Test_avutil_log_callback_set_concurrent(t *testing.T) {
 		}
 	}
 }
+
+func Test_avutil_log_callback_long(t *testing.T) {
+	// A line longer than the callback's buffer is whole, so ends
+	lines := logLines(t, AV_LOG_INFO)
+	long := strings.Repeat("x", 5000) + "\n"
+	AVUtil_log(nil, AV_LOG_INFO, "%s", long)
+	AVUtil_log(nil, AV_LOG_INFO, "next\n")
+	assert.Equal(t, []string{long, "next\n"}, lines())
+}
+
+func Test_avutil_log_callback_newlines(t *testing.T) {
+	// Each line in a message is its own, with its prefix, and a line which
+	// is ended is sent at once
+	lines := logLines(t, AV_LOG_INFO)
+	ctx := codecContext(t)
+	class := (*AVClass)(unsafe.Pointer(ctx))
+	AVUtil_log(class, AV_LOG_INFO, "one\ntwo\nthr")
+	got := lines()
+	if assert.Len(t, got, 2) {
+		assert.Regexp(t, `^\[flac @ 0x[0-9a-f]+\] one\n$`, got[0])
+		assert.Regexp(t, `^\[flac @ 0x[0-9a-f]+\] two\n$`, got[1])
+	}
+	AVUtil_log(class, AV_LOG_INFO, "ee\n")
+	got = lines()
+	if assert.Len(t, got, 3) {
+		assert.Regexp(t, `^\[flac @ 0x[0-9a-f]+\] three\n$`, got[2])
+	}
+}
