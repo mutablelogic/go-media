@@ -3,6 +3,9 @@ package ffmpeg
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -11,17 +14,38 @@ import (
 
 /*
 #cgo pkg-config: libavutil
+#include <stdlib.h>
 #include <libavutil/avutil.h>
 #define MAX_LOG_BUFFER 1024
+#define MAX_LOG_PREFIX 256
 
-extern void av_log_cb_(int level,char* message,void* userInfo);
+extern void av_log_cb_(int level, char* prefix, char* message, void* userInfo);
 
-static inline void av_log_cb(void* userInfo,int level,const char* fmt,va_list args) {
-	static char buf[MAX_LOG_BUFFER];
-	if (level <= av_log_get_level()) {
-		vsnprintf(buf, MAX_LOG_BUFFER, fmt, args);
-		av_log_cb_(level, buf, userInfo);
+// av_log_prefix_ formats the prefix of a line which the context logs, such
+// as "[mp3 @ 0x...] ", with its parent's, as the default callback does
+static void av_log_prefix_(char* prefix, int size, void* userInfo, int level, const char* fmt, ...) {
+	va_list args;
+	int print_prefix = 1;
+	va_start(args, fmt);
+	av_log_format_line2(userInfo, level, fmt, args, prefix, size, &print_prefix);
+	va_end(args);
+}
+
+// av_log_cb is called from any thread, at once, so formats on its stack.
+// It sends the message, which may be part of a line, and the prefix of the
+// context's lines, to Go, which joins the parts.
+static void av_log_cb(void* userInfo, int level, const char* fmt, va_list args) {
+	char prefix[MAX_LOG_PREFIX];
+	char message[MAX_LOG_BUFFER];
+	if (level >= 0) {
+		level &= 0xff; // Without a colour, as av_log_default_callback
 	}
+	if (level > av_log_get_level()) {
+		return;
+	}
+	av_log_prefix_(prefix, sizeof(prefix), userInfo, level, "%s", "");
+	vsnprintf(message, sizeof(message), fmt, args);
+	av_log_cb_(level, prefix, message, userInfo);
 }
 
 static void av_log_set_callback_(int def) {
@@ -64,7 +88,21 @@ const (
 	AV_LOG_TRACE   AVLog = 56 // C.AV_LOG_TRACE
 )
 
-var cbLog AVLogFunc
+// maxLogLine is the most of a line which is held for its end, after which
+// it's sent as it is
+const maxLogLine = 4096
+
+// logLine is a line being joined from its parts
+type logLine struct {
+	level AVLog
+	text  strings.Builder
+}
+
+var (
+	cbLog   atomic.Pointer[AVLogFunc] // Set and read from any thread
+	logMu   sync.Mutex
+	logPart = map[uintptr]*logLine{} // Each context's line, until it ends
+)
 
 ////////////////////////////////////////////////////////////////////////////////
 // STRINGIFY
@@ -119,22 +157,59 @@ func AVUtil_log(class *AVClass, level AVLog, v string, args ...any) {
 }
 
 // Set callback for logging. If cb is nil, the default callback will be set.
+//
+// The callback is called with each line, which FFmpeg may log in parts,
+// once it's ended, or is long. A line is prefixed with the component
+// which logged it, such as "[mp3 @ 0x...] ", as the default callback prints
+// it, and ends with its newline. userInfo is the context which logged it,
+// as an unsafe.Pointer, or nil. The callback is called from any thread,
+// and at once from more than one.
 func AVUtil_log_set_callback(cb AVLogFunc) {
 	if cb == nil {
 		C.av_log_set_callback_(1)
-		cbLog = nil
+		cbLog.Store(nil)
 	} else {
+		cbLog.Store(&cb)
 		C.av_log_set_callback_(0)
-		cbLog = cb
 	}
+
+	// Lines in parts are dropped
+	logMu.Lock()
+	clear(logPart)
+	logMu.Unlock()
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
 //export av_log_cb_
-func av_log_cb_(level C.int, message *C.char, userInfo unsafe.Pointer) {
-	if cbLog != nil {
-		cbLog(AVLog(level), C.GoString(message), userInfo)
+func av_log_cb_(level C.int, prefix, message *C.char, userInfo unsafe.Pointer) {
+	cb := cbLog.Load()
+	if cb == nil {
+		return
+	}
+	text := C.GoString(message)
+
+	// Join the parts of each context's line, until it ends
+	logMu.Lock()
+	key := uintptr(userInfo)
+	line, exists := logPart[key]
+	if !exists {
+		line = &logLine{level: AVLog(level)}
+		line.text.WriteString(C.GoString(prefix))
+	}
+	line.level = min(line.level, AVLog(level)) // The most severe of its parts
+	line.text.WriteString(text)
+	ended := strings.HasSuffix(text, "\n") || line.text.Len() >= maxLogLine
+	if ended {
+		delete(logPart, key)
+	} else {
+		logPart[key] = line
+	}
+	logMu.Unlock()
+
+	// Call the callback outside the lock, so it can log
+	if ended {
+		(*cb)(line.level, line.text.String(), userInfo)
 	}
 }
