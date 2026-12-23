@@ -28,6 +28,7 @@ type Reader struct {
 	opts
 	input *ff.AVFormatContext
 	avio  *ff.AVIOContextEx
+	io    *io_callback // Reads the io.Reader, when it's NewReader's, or nil
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -100,7 +101,8 @@ func NewReader(r io.Reader, opt ...Opt) (*Reader, error) {
 	}
 
 	// Allocate the AVIO context
-	self.avio = ff.AVFormat_avio_alloc_context(ioBufferSize, false, &io_callback{r})
+	self.io = &io_callback{r: r}
+	self.avio = ff.AVFormat_avio_alloc_context(ioBufferSize, false, self.io)
 	if self.avio == nil {
 		return nil, gomedia.ErrInternalError.Withf("failed to allocate AVIO context")
 	}
@@ -114,7 +116,7 @@ func NewReader(r io.Reader, opt ...Opt) (*Reader, error) {
 	// Open the stream
 	if ctx, err := ff.AVFormat_open_reader(self.avio, self.opts.input, dict); err != nil {
 		ff.AVFormat_avio_context_free(self.avio)
-		return nil, err
+		return nil, self.io.readErr(err)
 	} else {
 		self.input = ctx
 	}
@@ -138,7 +140,7 @@ func (r *Reader) open() (*Reader, error) {
 			ff.AVFormat_avio_context_free(r.avio)
 			r.avio = nil
 		}
-		return nil, err
+		return nil, r.io.readErr(err)
 	}
 
 	// Return success
@@ -261,7 +263,10 @@ func (r *Reader) Seek(stream int, d time.Duration) error {
 	// division which would lose precision for large durations.
 	tb := ff.AVUtil_rational_rescale_q(int64(d), ff.AVUtil_rational(1, int(time.Second)), ctx.TimeBase())
 	// At the moment, it seeks to the previous keyframe
-	return ff.AVFormat_seek_frame(r.input, ctx.Index(), tb, ff.AVSEEK_FLAG_BACKWARD)
+	if err := ff.AVFormat_seek_frame(r.input, ctx.Index(), tb, ff.AVSEEK_FLAG_BACKWARD); err != nil {
+		return r.io.readErr(err)
+	}
+	return nil
 }
 
 // Return the metadata for the media stream, filtering by the specified keys
@@ -408,6 +413,10 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 
 		// Read next packet from any stream
 		if err := ff.AVFormat_read_frame(r.input, packet); err != nil {
+			// A reader's error ends the stream, but isn't its end
+			if rerr := r.io.Err(); rerr != nil {
+				return rerr
+			}
 			if errors.Is(err, io.EOF) {
 				// End of stream - fall through to flush the decoder, if any
 				break

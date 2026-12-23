@@ -13,7 +13,6 @@ import (
 	frame "github.com/mutablelogic/go-media/frame"
 	profile "github.com/mutablelogic/go-media/profile/schema"
 	segmenter "github.com/mutablelogic/go-media/segmenter"
-	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
 )
 
@@ -169,18 +168,9 @@ func encode(path string, e encoding, sampleRate int, samples []float32) (err err
 		return err
 	}
 	defer f.Close()
-	f.SetSampleFormat(ff.AV_SAMPLE_FMT_FLT)
-	f.SetSampleRate(sampleRate)
-	var layout ff.AVChannelLayout
-	ff.AVUtil_channel_layout_default(&layout, 1)
-	if err := f.SetChannelLayout(layout); err != nil {
+	if err := f.FromFloat32(samples, sampleRate, 1); err != nil {
 		return err
 	}
-	f.SetNumSamples(len(samples))
-	if err := f.AllocateBuffers(); err != nil {
-		return err
-	}
-	copy(f.Float32(0), samples)
 	f.SetPts(0)
 
 	if err := w.Encode(f); err != nil {

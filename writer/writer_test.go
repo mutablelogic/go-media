@@ -184,15 +184,15 @@ func TestNewWriter(t *testing.T) {
 	}
 }
 
-func TestNewWriter_BytesBuffer(t *testing.T) {
-	// bytes.Buffer implements io.Writer but not gomedia.NamedWriter, so
+func TestNewWriter_Unnamed(t *testing.T) {
+	// seekBuffer implements io.WriteSeeker but not gomedia.NamedWriter, so
 	// NewWriter must fall back to an empty filename hint rather than panic.
 	output := profile.OutputWithName("mp4")
 	if output == nil {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	var buf bytes.Buffer
+	var buf seekBuffer
 	w, err := writer.NewWriter(&buf, output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("NewWriter: %v", err)
@@ -243,7 +243,7 @@ func TestNewWriter_EncodeFrame(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	var buf bytes.Buffer
+	var buf seekBuffer
 	w, err := writer.NewWriter(&buf, output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("NewWriter: %v", err)
@@ -349,7 +349,7 @@ func TestWriter_EncodeFrame_Resampled(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	var buf bytes.Buffer
+	var buf seekBuffer
 	w, err := writer.NewWriter(&buf, output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("NewWriter: %v", err)
@@ -408,7 +408,7 @@ func TestWriter_Close_FlushesWithoutExplicitFlush(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	var buf bytes.Buffer
+	var buf seekBuffer
 	w, err := writer.NewWriter(&buf, output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("NewWriter: %v", err)
