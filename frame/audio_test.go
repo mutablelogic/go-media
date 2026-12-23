@@ -94,3 +94,28 @@ func TestAudioFrame_FromFloat32_Invalid(t *testing.T) {
 	assert.Error(t, f.FromFloat32([]float32{1}, 16000, 0), "no channels")
 	assert.Error(t, f.FromInt16([]int16{1}, -1, 1), "negative sample rate")
 }
+
+func TestAudioFrame_FromFloat32_Self(t *testing.T) {
+	// Samples which are the frame's own, copied into a smaller frame,
+	// aren't freed before they're copied. A large buffer is unmapped when
+	// it's freed, so reading it after would fault.
+	f := newAudioFrame(t)
+	samples := make([]float32, 4<<20)
+	for i := range samples {
+		samples[i] = float32(i)
+	}
+	require.NoError(t, f.FromFloat32(samples, 16000, 1))
+	require.NoError(t, f.FromFloat32(f.Float32(0)[len(samples)-4:], 16000, 1))
+	assert.Equal(t, samples[len(samples)-4:], f.Float32(0)[:4])
+}
+
+func TestAudioFrame_FromInt16_Self(t *testing.T) {
+	f := newAudioFrame(t)
+	samples := make([]int16, 8<<20)
+	for i := range samples {
+		samples[i] = int16(i)
+	}
+	require.NoError(t, f.FromInt16(samples, 16000, 2))
+	require.NoError(t, f.FromInt16(f.Int16(0)[len(samples)-4:], 16000, 2))
+	assert.Equal(t, samples[len(samples)-4:], f.Int16(0)[:4])
+}
