@@ -264,15 +264,16 @@ jobs:
         # depend on the library-build targets (it only checks for them via
         # pkg-config to set feature tags), so they're made explicitly first,
         # which checks the stamps - see the same note on test.yaml.
-        # gomedia.exe links libstdc++/libgcc/libwinpthread dynamically (this
-        # project's own libraries are static, but MinGW's own C++/threading
-        # runtime isn't), so those three DLLs are copied alongside it for
-        # Dockerfile.windows to package together.
+        # This project's own libraries are static, but gomedia.exe links
+        # MSYS2's dynamically, such as libstdc++, OpenSSL, aom and dav1d, so
+        # each DLL of MSYS2's which it needs, or which those need, is copied
+        # alongside it for Dockerfile.windows to package together. ldd lists
+        # them all, and Windows' own, which aren't copied.
         run: |
           unzip -q "$(find build/download -name 'go-media-*-gpl-windows-amd64.zip' -type f | head -1)" -d build/install
           make ffmpeg chromaprint libexif libraw libheif libfvad
           make cmd
-          cp "$MINGW_PREFIX"/bin/libstdc++-6.dll "$MINGW_PREFIX"/bin/libgcc_s_seh-1.dll "$MINGW_PREFIX"/bin/libwinpthread-1.dll build/
+          ldd build/gomedia.exe | awk -v dir="$MINGW_PREFIX/" 'index($3, dir) == 1 { print $3 }' | sort -u | xargs cp -v -t build/
 
       - name: Verify Windows container engine
         shell: pwsh
