@@ -790,3 +790,22 @@ func AVUtil_opt_serialize(obj unsafe.Pointer, opt_flags, flags int, key_val_sep,
 
 	return C.GoString(cBuf)
 }
+
+////////////////////////////////////////////////////////////////////////////////
+// FUNCTIONS - av_opt_child_next
+
+// AVUtil_opt_child_next iterates over the children of an object which has
+// options, such as a filter's own context, for AV_OPT_SEARCH_CHILDREN.
+// Returns the first child when prev is nil, and nil after the last one.
+func AVUtil_opt_child_next(obj, prev unsafe.Pointer) unsafe.Pointer {
+	return C.av_opt_child_next(obj, prev)
+}
+
+// AVUtil_opt_class returns the class of an object which has options, which is
+// always the object's first field.
+func AVUtil_opt_class(obj unsafe.Pointer) *AVClass {
+	if obj == nil {
+		return nil
+	}
+	return *(**AVClass)(obj)
+}
