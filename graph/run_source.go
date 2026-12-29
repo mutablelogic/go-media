@@ -40,12 +40,12 @@ type sourcePad struct {
 }
 
 // clock is when timestamps are from. It's the earliest start of the sources
-// which have it, or for a live source, which may have started long before the
-// graph runs, the first frame's.
+// which have it, or the first frame's, when one of them is live, and may have
+// started long before the graph runs, or doesn't say when it starts.
 type clock struct {
 	begin time.Duration
 	set   bool
-	live  bool
+	first bool // It's the first frame's
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -71,12 +71,18 @@ func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *cloc
 		}
 		index, _ := pad.Pad.Index()
 		s.pads[index] = &sourcePad{ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index), clock: from}
-		if start := n.reader.StartTime(index); start < s.start {
+		if start := n.reader.StartTime(index); n.reader.HasStartTime(index) && start < s.start {
 			s.first, s.start = index, start
+		} else if len(s.pads) == 1 {
+			s.first = index
 		}
 	}
+	unknown := s.start == math.MaxInt64
+	if unknown {
+		s.start = 0
+	}
 	if len(s.pads) > 0 {
-		from.add(s.start, n.live)
+		from.add(s.start, n.live || unknown)
 	}
 	return s
 }
@@ -84,17 +90,18 @@ func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *cloc
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// add adds a source which has the clock, and when it starts
-func (c *clock) add(start time.Duration, live bool) {
-	if c.live = c.live || live; c.live {
+// add adds a source which has the clock, and when it starts, or whether that's
+// at its first frame
+func (c *clock) add(start time.Duration, first bool) {
+	if c.first = c.first || first; c.first {
 		c.set = false
 	} else if !c.set || start < c.begin {
 		c.begin, c.set = start, true
 	}
 }
 
-// from returns a timestamp from when the clock begins, which is at the first
-// for a live source
+// from returns a timestamp from when the clock begins, which may be at the
+// first
 func (c *clock) from(ts int64, in, out ff.AVRational) int64 {
 	ns := ff.AVUtil_rational(1, int(time.Second))
 	if !c.set {

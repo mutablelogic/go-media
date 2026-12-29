@@ -203,6 +203,16 @@ func (r *Reader) StartTime(stream int) time.Duration {
 	return time.Duration(ff.AVUtil_rational_rescale_q(ctx.StartTime(), ctx.TimeBase(), ff.AVUtil_rational(1, int(time.Second))))
 }
 
+// HasStartTime returns whether the time of the first frame of a stream is
+// known
+func (r *Reader) HasStartTime(stream int) bool {
+	if r.input == nil {
+		return false
+	}
+	ctx := r.input.Stream(stream)
+	return ctx != nil && ctx.StartTime() != int64(ff.AV_NOPTS_VALUE)
+}
+
 // SampleAspectRatio returns the sample aspect ratio of a video stream, the
 // width of a pixel divided by its height: the container's if it gives one,
 // such as from Matroska's display size, or the codec's, as

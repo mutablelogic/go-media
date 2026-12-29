@@ -365,6 +365,9 @@ func TestReader_CheckDecoder(t *testing.T) {
 			t.Errorf("stream %d: %v", stream, err)
 		}
 	}
+	if !r.HasStartTime(0) || r.HasStartTime(99) {
+		t.Error("expected a start time for the first stream only")
+	}
 	if err := r.CheckDecoder(99); err == nil {
 		t.Error("expected an error for a stream which isn't there")
 	}

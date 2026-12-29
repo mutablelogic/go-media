@@ -6,6 +6,7 @@ import (
 
 	// Packages
 	frame "github.com/mutablelogic/go-media/frame"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
 )
@@ -42,4 +43,23 @@ func Test_liveQueue(t *testing.T) {
 	go func() { _, ok := q.pop(); done <- ok }()
 	q.close()
 	assert.False(t, <-done)
+}
+
+func Test_clock(t *testing.T) {
+	ms, us := ff.AVUtil_rational(1, 1000), ff.AVUtil_rational(1, 1000000)
+	for name, test := range map[string]struct {
+		starts []time.Duration
+		first  bool
+		want   int64
+	}{
+		"earliest": {starts: []time.Duration{10 * time.Second, 9 * time.Second, 12 * time.Second}, want: 3000000},
+		"first":    {starts: []time.Duration{0, 9 * time.Second}, first: true, want: 0},
+	} {
+		c := new(clock)
+		for i, start := range test.starts {
+			c.add(start, test.first && i == 0)
+		}
+		assert.Equal(t, test.want, c.from(12000, ms, us), name)
+		assert.Equal(t, test.want+500000, c.from(12500, ms, us), name)
+	}
 }
