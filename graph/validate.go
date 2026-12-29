@@ -12,16 +12,22 @@ import (
 // PUBLIC METHODS
 
 // Validate returns why the graph can't run, by node, or when it can, the
-// format of each link's frames, as FFmpeg negotiated it. The error is the
-// problems, and nil when there are none.
+// format of each link's frames, as FFmpeg negotiated it, and the profile of
+// each stream which is encoded. The error is the problems, and nil when there
+// are none.
 //
 // Every input of a filter, every output of a filter, and every stream of a
 // target's writer is linked: an output which isn't used ends with a
 // "nullsink" or "anullsink" filter. When they are, the graph is built as it
 // is to run, without reading its sources, or writing the files which filters
-// such as "psnr" have. A filter which reads a file of its own, such as "movie",
+// such as "psnr" have, and the encoder is opened for each profile which came
+// from the graph. A filter which reads a file of its own, such as "movie",
 // opens it, and may read some of it, as adding the filter does. A source whose
 // reader is being read is a problem.
+//
+// Frames are converted to the pixel or sample format of a target's profile.
+// Its size, frame rate, sample rate and channel layout are those which the
+// graph produces, or it's a problem.
 func (g *Graph) Validate() (*schema.Validation, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -31,7 +37,13 @@ func (g *Graph) Validate() (*schema.Validation, error) {
 	if len(v.Problems) == 0 {
 		// No frames pass through it, so it has one thread
 		if b := newBuild(&g.state, 1, true, v); b != nil {
-			v.Links = b.formats()
+			if b.checkEncoders(&g.state, v); len(v.Problems) == 0 {
+				v.Links = b.formats()
+				b.eachTarget(&g.state, func(pad schema.Pad, e *encoding) {
+					v.Profiles = append(v.Profiles, e.schema(pad))
+				})
+			}
+			b.release()
 			b.close()
 		}
 	}
@@ -61,6 +73,10 @@ func (s *state) checkStructure(v *schema.Validation) {
 		switch n.node.Type {
 		case schema.NodeTarget:
 			ends = true
+			if n.writer != nil && n.writer.Closed() {
+				v.Add(name, "the writer is closed: remove the target, and add one with another writer")
+				continue
+			}
 			if n.open && !slices.ContainsFunc(s.schema.Links, func(l schema.Link) bool { return l.To.Node == name }) {
 				v.Add(name, "nothing is linked to the target")
 			}

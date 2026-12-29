@@ -2,9 +2,13 @@ package schema
 
 import (
 	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
 
 	// Packages
 	uuid "github.com/google/uuid"
+	gomedia "github.com/mutablelogic/go-media"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	types "github.com/mutablelogic/go-server/pkg/types"
 )
@@ -43,6 +47,9 @@ type ProfileMetaVideo struct {
 	Height      *uint64  `json:"height,omitempty"`        // Frame height in pixels
 	PixelFormat *string  `json:"pixel_format,omitempty"`  // Video pixel format; "yuv420p", "nv12"
 	FrameRate   *float64 `json:"frame_rate,omitempty"`    // Frames per second
+
+	// Width of a pixel over its height; "1/1", "4/3"
+	SampleAspectRatio *string `json:"sample_aspect_ratio,omitempty"`
 }
 
 // ProfileMetaStream holds the fields specific to a stream already discovered
@@ -157,6 +164,20 @@ func profileNameForID(codec *ff.AVCodec, id int) *string {
 	return nil
 }
 
+// parseAspectRatio returns a ratio written as "4/3" or "4:3"
+func parseAspectRatio(text string) (ff.AVRational, error) {
+	num, den, ok := strings.Cut(strings.Replace(text, ":", "/", 1), "/")
+	if ok {
+		num, err := strconv.ParseInt(num, 10, 32)
+		if err == nil && num > 0 {
+			if den, err := strconv.ParseInt(den, 10, 32); err == nil && den > 0 {
+				return ff.AVUtil_rational(int(num), int(den)), nil
+			}
+		}
+	}
+	return ff.AVRational{}, gomedia.ErrBadParameter.Withf("invalid sample aspect ratio %q", text)
+}
+
 func profileMetaAudioFromPar(par *ff.AVCodecParameters, codec *ff.AVCodec) *ProfileMetaAudio {
 	if par == nil {
 		return nil
@@ -202,6 +223,9 @@ func profileMetaVideoFromPar(par *ff.AVCodecParameters, codec *ff.AVCodec) *Prof
 		s := v.String()
 		meta.PixelFormat = &s
 	}
+	if v := par.SampleAspectRatio(); v.Num() > 0 && v.Den() > 0 {
+		meta.SampleAspectRatio = types.Ptr(fmt.Sprintf("%d/%d", v.Num(), v.Den()))
+	}
 	// FrameRate is deliberately left nil: AVCodecParameters has no frame
 	// rate field of its own (it's a stream-level property), and a demuxed
 	// stream's timebase is just the container's native clock granularity,
@@ -228,4 +252,6 @@ const (
 	OptionHeight       = "height"
 	OptionPixelFormat  = "pixel_format"
 	OptionFrameRate    = "frame_rate"
+
+	OptionSampleAspectRatio = "sample_aspect_ratio"
 )

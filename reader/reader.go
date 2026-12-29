@@ -15,7 +15,6 @@ import (
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	profile "github.com/mutablelogic/go-media/profile/schema"
-	schema "github.com/mutablelogic/go-media/profile/schema"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
@@ -349,7 +348,7 @@ func (r *Reader) Format() *profile.Format {
 	if r.input == nil {
 		return nil
 	}
-	return schema.NewInputFormat(r.input.Input())
+	return profile.NewInputFormat(r.input.Input())
 }
 
 // Return every stream in the media file as profiles, keyed by their real
