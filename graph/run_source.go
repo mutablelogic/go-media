@@ -52,7 +52,8 @@ type sourcePad struct {
 type clock struct {
 	begin   time.Duration
 	set     bool
-	waiting []*source // Those whose first frame it needs
+	end     time.Duration // Of the frames before it's set, which have no timestamp
+	waiting []*source     // Those whose first frame it needs
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -295,17 +296,25 @@ func (p *sourcePad) prepare(f *ff.AVFrame) error {
 	f.SetPts(pts)
 	f.SetTimeBase(p.timebase)
 	f.SetDuration(duration)
-	p.next = pts + duration
+	p.ended(pts + duration)
 	return nil
+}
+
+// ended sets when the pad's last frame ends, in its timebase
+func (p *sourcePad) ended(at int64) {
+	p.next = at
+	if !p.clock.set {
+		p.clock.end = max(p.clock.end, time.Duration(ff.AVUtil_rational_rescale_q(at, p.timebase, nanoseconds)))
+	}
 }
 
 // from returns a timestamp from when the clock begins, in the pad's timebase.
 // When the first frame had no timestamp, the clock begins so that the first
-// which has one follows the frames before it.
+// which has one follows the frames before it, from any pad.
 func (p *sourcePad) from(ts int64, timebase ff.AVRational) int64 {
 	if !p.clock.set {
 		at := ff.AVUtil_rational_rescale_q(ts, timebase, nanoseconds)
-		p.clock.earliest(time.Duration(at - ff.AVUtil_rational_rescale_q(p.next, p.timebase, nanoseconds)))
+		p.clock.earliest(time.Duration(at) - p.clock.end)
 	}
 	return p.clock.from(ts, timebase, p.timebase)
 }
