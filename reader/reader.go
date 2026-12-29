@@ -225,6 +225,23 @@ func (r *Reader) SampleAspectRatio(stream int) ff.AVRational {
 	return ff.AVUtil_rational(0, 1)
 }
 
+// FrameRate returns the frame rate of a video stream, from the container and
+// codec, as av_guess_frame_rate does. It's 0:1 if neither gives one, or the
+// stream isn't found.
+func (r *Reader) FrameRate(stream int) ff.AVRational {
+	if r.input == nil {
+		return ff.AVUtil_rational(0, 1)
+	}
+	ctx := r.input.Stream(stream)
+	if ctx == nil {
+		return ff.AVUtil_rational(0, 1)
+	}
+	if rate := ff.AVFormat_guess_frame_rate(r.input, ctx); rate.Num() > 0 && rate.Den() > 0 {
+		return rate
+	}
+	return ff.AVUtil_rational(0, 1)
+}
+
 // Rotation returns how a video stream is rotated to be displayed upright,
 // from its display matrix, in degrees clockwise: 0, 90, 180 or 270, or 0
 // when it has no display matrix, or one which isn't a quarter turn

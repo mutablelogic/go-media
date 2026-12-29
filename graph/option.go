@@ -3,6 +3,7 @@ package graph
 import (
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unsafe"
@@ -75,7 +76,7 @@ func newNodeInstance(node schema.Node) (*instance, error) {
 }
 
 func (i *instance) close() {
-	ff.AVFilterGraph_free(i.graph)
+	quiet(func() { ff.AVFilterGraph_free(i.graph) })
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -180,7 +181,9 @@ func (i *instance) set(node schema.Node, opts []schema.Option) error {
 	for _, opt := range opts {
 		if strings.ContainsRune(opt.Value, 0) {
 			errs = errors.Join(errs, gomedia.ErrBadParameter.Withf("%s: option %q: the value has a zero byte", node.Name, opt.Name))
-		} else if err := ff.AVUtil_opt_set(unsafe.Pointer(i.ctx), opt.Name, opt.Value, ff.AV_OPT_SEARCH_CHILDREN); err != nil {
+		} else if err := logged(func() error {
+			return ff.AVUtil_opt_set(unsafe.Pointer(i.ctx), opt.Name, opt.Value, ff.AV_OPT_SEARCH_CHILDREN)
+		}); err != nil {
 			errs = errors.Join(errs, gomedia.ErrBadParameter.Withf("%s: option %q: invalid value %q: %v", node.Name, opt.Name, opt.Value, err))
 		}
 	}
@@ -250,7 +253,9 @@ func (o *option) defaultText(values []schema.FilterValue) string {
 			return flagsText(int64(v), values)
 		}
 	}
-	text, err := ff.AVUtil_opt_get(o.obj, o.Name(), 0)
+	var text string
+	var err error
+	quiet(func() { text, err = ff.AVUtil_opt_get(o.obj, o.Name(), 0) })
 	if err != nil {
 		return ""
 	}
@@ -273,6 +278,30 @@ func (o *option) defaultText(values []schema.FilterValue) string {
 
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
+
+// logged calls a function, and when it returns an error, returns what FFmpeg
+// logged, which says more than the error does, rather than printing it
+func logged(fn func() error) error {
+	var err error
+	lines := quiet(func() { err = fn() })
+	if err == nil || len(lines) == 0 {
+		return err
+	}
+	messages := make([]string, 0, len(lines))
+	for _, line := range lines {
+		messages = append(messages, line.Message)
+	}
+	return errors.New(strings.Join(messages, "; "))
+}
+
+// quiet calls a function without printing what FFmpeg logs, such as a
+// filter's statistics when it's freed without having had a frame, and returns
+// the errors
+func quiet(fn func()) []ff.AVLogLine {
+	return slices.DeleteFunc(ff.AVUtil_log_capture(ff.AV_LOG_TRACE, fn), func(line ff.AVLogLine) bool {
+		return line.Level > ff.AV_LOG_ERROR || line.Message == ""
+	})
+}
 
 // flagsText returns the names of flags, joined with "+", or their number when
 // they don't all have one

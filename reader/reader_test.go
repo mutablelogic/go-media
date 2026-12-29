@@ -702,3 +702,20 @@ func TestReader_Rotation(t *testing.T) {
 		r.Close()
 	}
 }
+
+func TestReader_FrameRate(t *testing.T) {
+	r, err := reader.Open(filepath.Join("..", "etc", "test", "sample.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for index, stream := range r.Streams() {
+		rate := r.FrameRate(index)
+		if isVideo := ff.AVMediaType(stream.Type()) == ff.AVMEDIA_TYPE_VIDEO; isVideo != (rate.Num() > 0) {
+			t.Errorf("stream %d: frame rate is %v", index, rate)
+		}
+	}
+	if rate := r.FrameRate(99); rate.Num() != 0 {
+		t.Errorf("a stream which isn't there has frame rate %v", rate)
+	}
+}

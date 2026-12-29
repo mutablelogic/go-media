@@ -493,3 +493,83 @@ func Test_avutil_log_callback_newlines(t *testing.T) {
 		assert.Regexp(t, `^\[flac @ (0x)?[0-9a-fA-F]+\] three\n$`, got[2])
 	}
 }
+
+////////////////////////////////////////////////////////////////////////////////
+// TEST LOG CAPTURE
+
+func Test_avutil_log_capture(t *testing.T) {
+	assert := assert.New(t)
+	defer AVUtil_log_set_callback(nil)
+	originalLevel := AVUtil_log_get_level()
+	defer AVUtil_log_set_level(originalLevel)
+	AVUtil_log_set_level(AV_LOG_INFO)
+
+	var mu sync.Mutex
+	var logged []string
+	AVUtil_log_set_callback(func(_ AVLog, message string, _ any) {
+		mu.Lock()
+		defer mu.Unlock()
+		logged = append(logged, message)
+	})
+
+	lines := AVUtil_log_capture(AV_LOG_ERROR, func() {
+		AVUtil_log(nil, AV_LOG_ERROR, "one, ")
+		AVUtil_log(nil, AV_LOG_ERROR, "which is joined\ntwo\n")
+		AVUtil_log(nil, AV_LOG_WARNING, "warning\n")
+
+		// Another capture, inside
+		inner := AVUtil_log_capture(AV_LOG_WARNING, func() {
+			AVUtil_log(nil, AV_LOG_WARNING, "inner\n")
+		})
+		assert.Equal([]AVLogLine{{Level: AV_LOG_WARNING, Message: "inner"}}, inner)
+
+		// Another thread isn't captured
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			AVUtil_log(nil, AV_LOG_ERROR, "other\n")
+		}()
+		<-done
+
+		// Nor does the log level matter
+		AVUtil_log_set_level(AV_LOG_QUIET)
+		AVUtil_log(nil, AV_LOG_FATAL, "not ended")
+		AVUtil_log_set_level(AV_LOG_INFO)
+	})
+	AVUtil_log(nil, AV_LOG_ERROR, "after\n")
+
+	assert.Equal([]AVLogLine{
+		{Level: AV_LOG_ERROR, Message: "one, which is joined"},
+		{Level: AV_LOG_ERROR, Message: "two"},
+		{Level: AV_LOG_FATAL, Message: "not ended"},
+	}, lines)
+	assert.Equal([]string{"warning\n", "other\n", "after\n"}, logged)
+}
+
+func Test_avutil_log_capture_concurrent(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range 50 {
+				want := fmt.Sprintf("%d-%d", i, j)
+				lines := AVUtil_log_capture(AV_LOG_ERROR, func() {
+					AVUtil_log(nil, AV_LOG_ERROR, "%s", want+"\n")
+					runtime.Gosched()
+				})
+				if len(lines) != 1 || lines[0].Message != want {
+					t.Errorf("got %v, want %q", lines, want)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func Test_avutil_log_capture_panic(t *testing.T) {
+	assert.Panics(t, func() {
+		AVUtil_log_capture(AV_LOG_ERROR, func() { panic("test") })
+	})
+	assert.Empty(t, AVUtil_log_capture(AV_LOG_ERROR, func() {}))
+}

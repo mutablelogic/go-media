@@ -61,6 +61,13 @@ const (
 	cBufSize = 32
 )
 
+const (
+	AV_CHANNEL_ORDER_UNSPEC    AVChannelOrder = C.AV_CHANNEL_ORDER_UNSPEC    // Only the number of channels is known
+	AV_CHANNEL_ORDER_NATIVE    AVChannelOrder = C.AV_CHANNEL_ORDER_NATIVE    // In the order of AVChannel
+	AV_CHANNEL_ORDER_CUSTOM    AVChannelOrder = C.AV_CHANNEL_ORDER_CUSTOM    // Any order
+	AV_CHANNEL_ORDER_AMBISONIC AVChannelOrder = C.AV_CHANNEL_ORDER_AMBISONIC // Ambisonic components
+)
+
 ////////////////////////////////////////////////////////////////////////////////
 // STRINGIFY
 

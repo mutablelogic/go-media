@@ -420,6 +420,16 @@ func (v AVColorRange) String() string {
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC FUNCTIONS
 
+// Return the name of a color space, such as "bt709", or empty if there's none
+func AVUtil_color_space_name(space AVColorSpace) string {
+	return C.GoString(C.av_color_space_name(C.enum_AVColorSpace(space)))
+}
+
+// Return the name of a color range, such as "tv", or empty if there's none
+func AVUtil_color_range_name(color_range AVColorRange) string {
+	return C.GoString(C.av_color_range_name(C.enum_AVColorRange(color_range)))
+}
+
 // Enumerate pixel formats
 func AVUtil_next_pixel_fmt(iterator *uintptr) AVPixelFormat {
 	if iterator == nil {
