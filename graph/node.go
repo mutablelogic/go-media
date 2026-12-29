@@ -30,6 +30,9 @@ type Node struct {
 	fn     reader.FrameFn
 
 	profiles map[schema.MediaType]profile.Profile // For a writer without streams
+
+	ran   bool // A source which has been read
+	ended bool // A source which was read to its end
 }
 
 // Pad is an input or output of a node
@@ -152,7 +155,9 @@ func (n *Node) close() error {
 func (n *Node) edit(opts []schema.Option, fn func(*schema.Node, schema.Option) error) error {
 	n.graph.mu.Lock()
 	defer n.graph.mu.Unlock()
-	if n.graph.nodes[n.node.Name] != n {
+	if err := n.graph.checkRunning(); err != nil {
+		return err
+	} else if n.graph.nodes[n.node.Name] != n {
 		return gomedia.ErrNotFound.Withf("%s: the node isn't in the graph", n.node.Name)
 	}
 

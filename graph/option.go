@@ -34,6 +34,12 @@ type option struct {
 	aliases []string
 }
 
+// loggedError is an error whose text is what FFmpeg logged
+type loggedError struct {
+	error
+	text string
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
@@ -77,6 +83,17 @@ func newNodeInstance(node schema.Node) (*instance, error) {
 
 func (i *instance) close() {
 	quiet(func() { ff.AVFilterGraph_free(i.graph) })
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS - ERROR
+
+func (e *loggedError) Error() string {
+	return e.text
+}
+
+func (e *loggedError) Unwrap() error {
+	return e.error
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -284,14 +301,33 @@ func (o *option) defaultText(values []schema.FilterValue) string {
 func logged(fn func() error) error {
 	var err error
 	lines := quiet(func() { err = fn() })
-	if err == nil || len(lines) == 0 {
-		return err
+	return logError(err, lines)
+}
+
+// reported calls a function as logged does, but only for the errors which
+// FFmpeg logs: the rest, such as an encoder's warnings, are logged as usual
+func reported(fn func() error) error {
+	var err error
+	lines := ff.AVUtil_log_capture(ff.AV_LOG_ERROR, func() { err = fn() })
+	return logError(err, lines)
+}
+
+// logError returns an error with the text which FFmpeg logged for it, if there
+// is any
+func logError(err error, lines []ff.AVLogLine) error {
+	if err == nil {
+		return nil
 	}
 	messages := make([]string, 0, len(lines))
 	for _, line := range lines {
-		messages = append(messages, line.Message)
+		if line.Message != "" {
+			messages = append(messages, line.Message)
+		}
 	}
-	return errors.New(strings.Join(messages, "; "))
+	if len(messages) == 0 {
+		return err
+	}
+	return &loggedError{error: err, text: strings.Join(messages, "; ")}
 }
 
 // quiet calls a function without printing what FFmpeg logs, such as a

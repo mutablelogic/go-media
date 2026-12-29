@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"unsafe"
 
@@ -271,6 +272,8 @@ func (b *build) source(n *Node, pad Pad) (*ff.AVFilterContext, error) {
 		if par.SampleFormat() == ff.AV_SAMPLE_FMT_NONE {
 			return nil, fmt.Errorf("stream %d has no sample format", index)
 		}
+		// Timestamps count samples, which a container's may not be exact to
+		params.SetTimeBase(ff.AVUtil_rational(1, par.SampleRate()))
 		params.SetSampleFormat(par.SampleFormat())
 		params.SetSampleRate(par.SampleRate())
 
@@ -489,6 +492,14 @@ func withoutFiles(filter string, opts []schema.Option) ([]schema.Option, error) 
 		opts = append(opts, schema.Opt(name, os.DevNull))
 	}
 	return opts, nil
+}
+
+// writesFiles returns whether any filter is one which writes a file
+func (s *state) writesFiles() bool {
+	return slices.ContainsFunc(s.list(), func(n *Node) bool {
+		_, exists := fileOptions[n.node.Filter]
+		return exists
+	})
 }
 
 // checkFile returns an error when a file can't be written, without changing

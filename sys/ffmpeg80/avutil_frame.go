@@ -301,6 +301,17 @@ func (ctx *AVFrame) SetPts(pts int64) {
 	ctx.pts = C.int64_t(pts)
 }
 
+// PictType returns the type of picture a video frame was coded as
+func (ctx *AVFrame) PictType() AVPictureType {
+	return AVPictureType(ctx.pict_type)
+}
+
+// SetPictType sets the type of picture an encoder is to code the frame as, or
+// AV_PICTURE_TYPE_NONE for it to choose
+func (ctx *AVFrame) SetPictType(pictType AVPictureType) {
+	ctx.pict_type = C.enum_AVPictureType(pictType)
+}
+
 // IsKeyFrame returns true if the frame is a keyframe, which can be decoded
 // without the frames before it
 func (ctx *AVFrame) IsKeyFrame() bool {
