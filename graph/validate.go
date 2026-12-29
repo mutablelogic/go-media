@@ -19,8 +19,9 @@ import (
 // Every input of a filter, every output of a filter, and every stream of a
 // target's writer is linked: an output which isn't used ends with a
 // "nullsink" or "anullsink" filter. When they are, the graph is built as it
-// is to run, without reading its sources, and the encoder is opened for each
-// profile which came from the graph.
+// is to run, without reading its sources, or writing the files which filters
+// such as "psnr" have, and the encoder is opened for each profile which came
+// from the graph.
 //
 // Frames are converted to the pixel or sample format of a target's profile.
 // Its size, frame rate, sample rate and channel layout are those which the
@@ -33,7 +34,7 @@ func (g *Graph) Validate() (*schema.Validation, error) {
 	g.checkStructure(v)
 	if len(v.Problems) == 0 {
 		// No frames pass through it, so it has one thread
-		if b := newBuild(&g.state, 1, v); b != nil {
+		if b := newBuild(&g.state, 1, true, v); b != nil {
 			if b.checkEncoders(&g.state, v); len(v.Problems) == 0 {
 				v.Links = b.formats()
 				b.eachTarget(&g.state, func(pad schema.Pad, e *encoding) {
