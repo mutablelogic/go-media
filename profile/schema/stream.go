@@ -194,6 +194,11 @@ func (r *StreamProfile) UnmarshalJSON(data []byte) error {
 		if v.PixelFormat != nil {
 			par.SetPixelFormat(ff.AVUtil_get_pix_fmt(*v.PixelFormat))
 		}
+		if v.SampleAspectRatio != nil {
+			if sar, err := parseAspectRatio(*v.SampleAspectRatio); err == nil {
+				par.SetSampleAspectRatio(sar)
+			}
+		}
 		if v.Profile != nil && r.codec != nil {
 			if id, err := resolveProfileID(r.codec, *v.Profile); err == nil {
 				par.SetProfile(id)

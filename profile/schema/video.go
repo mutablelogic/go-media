@@ -171,6 +171,8 @@ func (r *VideoProfileMeta) Set(name string, value any) error {
 			r.PixelFormat = nil
 		case OptionFrameRate:
 			r.FrameRate = nil
+		case OptionSampleAspectRatio:
+			r.SampleAspectRatio = nil
 		default:
 			delete(opts, name)
 		}
@@ -200,6 +202,8 @@ func (r *VideoProfileMeta) Set(name string, value any) error {
 			r.PixelFormat = types.Ptr(value.(string))
 		case OptionFrameRate:
 			r.FrameRate = types.Ptr(value.(float64))
+		case OptionSampleAspectRatio:
+			r.SampleAspectRatio = types.Ptr(value.(string))
 		default:
 			opts[name] = value
 		}
@@ -261,6 +265,16 @@ func (r *VideoProfileMeta) setPar() error {
 	if height := types.Value(r.Height); height > 0 {
 		r.par.SetHeight(int(height))
 	}
+
+	// Sample aspect ratio, which isn't known when it's 0/1
+	sar := ff.AVUtil_rational(0, 1)
+	if ratio := types.Value(r.SampleAspectRatio); ratio != "" {
+		var err error
+		if sar, err = parseAspectRatio(ratio); err != nil {
+			return err
+		}
+	}
+	r.par.SetSampleAspectRatio(sar)
 
 	// Frame rate: the timebase is the reciprocal of the frame rate, in the
 	// same way an audio profile's timebase is the reciprocal of its sample

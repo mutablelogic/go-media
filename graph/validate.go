@@ -12,13 +12,19 @@ import (
 // PUBLIC METHODS
 
 // Validate returns why the graph can't run, by node, or when it can, the
-// format of each link's frames, as FFmpeg negotiated it. The error is the
-// problems, and nil when there are none.
+// format of each link's frames, as FFmpeg negotiated it, and the profile of
+// each stream which is encoded. The error is the problems, and nil when there
+// are none.
 //
 // Every input of a filter, every output of a filter, and every stream of a
 // target's writer is linked: an output which isn't used ends with a
 // "nullsink" or "anullsink" filter. When they are, the graph is built as it
-// is to run, without reading its sources.
+// is to run, without reading its sources, and the encoder is opened for each
+// profile which came from the graph.
+//
+// Frames are converted to the pixel or sample format of a target's profile.
+// Its size, frame rate, sample rate and channel layout are those which the
+// graph produces, or it's a problem.
 func (g *Graph) Validate() (*schema.Validation, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -28,7 +34,12 @@ func (g *Graph) Validate() (*schema.Validation, error) {
 	if len(v.Problems) == 0 {
 		// No frames pass through it, so it has one thread
 		if b := newBuild(&g.state, 1, v); b != nil {
-			v.Links = b.formats()
+			if b.checkEncoders(&g.state, v); len(v.Problems) == 0 {
+				v.Links = b.formats()
+				b.eachTarget(&g.state, func(pad schema.Pad, e *encoding) {
+					v.Profiles = append(v.Profiles, e.schema(pad))
+				})
+			}
 			b.close()
 		}
 	}

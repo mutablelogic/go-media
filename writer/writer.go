@@ -43,7 +43,9 @@ type Writer struct {
 	sync.Mutex
 	opts
 	*Encoder
+	format     *profile.Output
 	output     *ff.AVFormatContext
+	index      map[int]int        // Map of stream id to its index in the output
 	header     bool               // Track if header was successfully written (for Close)
 	artwork    map[int][]byte     // Map of stream index to artwork data
 	resamplers map[int]*Resampler // Map of stream index to its resampler, if any (audio/video only)
@@ -53,7 +55,8 @@ type Writer struct {
 //////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-// Create a new writer with a URL and options
+// Create a new writer with a URL and options. Without the profile of any
+// stream, nothing is written until Open is called with them.
 func Create(url *url.URL, output *profile.Output, opts ...Opt) (*Writer, error) {
 	self := new(Writer)
 
@@ -73,9 +76,8 @@ func Create(url *url.URL, output *profile.Output, opts ...Opt) (*Writer, error) 
 	// Check URL and output
 	if url == nil || output == nil || output.Context() == nil {
 		return nil, gomedia.ErrBadParameter.Withf("url and output must be non-nil")
-	} else if len(self.streams) == 0 {
-		return nil, gomedia.ErrBadParameter.Withf("at least one stream must be provided")
 	}
+	self.format = output
 
 	// Allocate the output media context. For a local file path (no scheme,
 	// or an explicit "file" scheme), use FileProtocolPath rather than
@@ -101,11 +103,15 @@ func Create(url *url.URL, output *profile.Output, opts ...Opt) (*Writer, error) 
 		self.output = ctx
 	}
 
-	// Continue to open the stream
-	return self.open(output)
+	// Open the streams, when they're known
+	if len(self.streams) == 0 {
+		return self, nil
+	}
+	return self.open()
 }
 
-// Create a new writer with an io.Writer and options
+// Create a new writer with an io.Writer and options. Without the profile of
+// any stream, nothing is written until Open is called with them.
 func NewWriter(w io.Writer, output *profile.Output, opts ...Opt) (*Writer, error) {
 	self := new(Writer)
 
@@ -125,9 +131,8 @@ func NewWriter(w io.Writer, output *profile.Output, opts ...Opt) (*Writer, error
 	// Check writer and output
 	if w == nil || output == nil || output.Context() == nil {
 		return nil, gomedia.ErrBadParameter.Withf("writer and output must be non-nil")
-	} else if len(self.streams) == 0 {
-		return nil, gomedia.ErrBadParameter.Withf("at least one stream must be provided")
 	}
+	self.format = output
 
 	// Get filename from writer
 	var filename string
@@ -154,8 +159,11 @@ func NewWriter(w io.Writer, output *profile.Output, opts ...Opt) (*Writer, error
 		self.output = ctx
 	}
 
-	// Continue with open
-	return self.open(output)
+	// Open the streams, when they're known
+	if len(self.streams) == 0 {
+		return self, nil
+	}
+	return self.open()
 }
 
 // Close a writer and release resources
@@ -226,7 +234,37 @@ func (w *Writer) Close() error {
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
-// Streams returns the profile of each stream, by its id
+// Open sets up the streams of a writer which was made without any, from the
+// profile of each, by its id, and writes the header. The writer is closed
+// when there's an error in setting them up.
+func (w *Writer) Open(streams map[int]profile.Profile) error {
+	if w.output == nil {
+		return gomedia.ErrBadParameter.With("the writer is closed")
+	} else if len(w.streams) > 0 {
+		return gomedia.ErrBadParameter.With("the writer has its streams")
+	} else if len(streams) == 0 {
+		return gomedia.ErrBadParameter.With("at least one stream must be provided")
+	}
+	for id, p := range streams {
+		if id < 0 {
+			return gomedia.ErrBadParameter.Withf("stream %d: the id must be non-negative", id)
+		} else if p == nil {
+			return gomedia.ErrBadParameter.Withf("stream %d: the profile is nil", id)
+		}
+	}
+	w.streams = maps.Clone(streams)
+	_, err := w.open()
+	return err
+}
+
+// Output returns the output's format and options, or nil when the writer
+// wasn't made with one
+func (w *Writer) Output() *profile.Output {
+	return w.format
+}
+
+// Streams returns the profile of each stream, by its id. There are none
+// before Open, for a writer which was made without any.
 func (w *Writer) Streams() map[int]profile.Profile {
 	return maps.Clone(w.streams)
 }
@@ -263,12 +301,13 @@ func (w *Writer) Flush(stream int) error {
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-func (writer *Writer) open(output *profile.Output) (*Writer, error) {
+func (writer *Writer) open() (*Writer, error) {
 	var result error
 
 	// Initialize the artwork and resampler maps
 	writer.artwork = make(map[int][]byte)
 	writer.resamplers = make(map[int]*Resampler)
+	writer.index = make(map[int]int, len(writer.streams))
 
 	// Create streams in a deterministic order (map iteration order is
 	// randomized, but stream creation order determines each stream's
@@ -296,8 +335,9 @@ func (writer *Writer) open(output *profile.Output) (*Writer, error) {
 			result = errors.Join(result, gomedia.ErrInternalError.Withf("failed to allocate stream for profile %q", profile.UUID()))
 			continue
 		} else {
-			// Set stream index 0...n-1
+			// Its index is 0...n-1, whatever its id is
 			stream.SetId(id)
+			writer.index[id] = stream.Index()
 		}
 
 		// Open a codec context for this stream so frames can actually be
@@ -341,6 +381,7 @@ func (writer *Writer) open(output *profile.Output) (*Writer, error) {
 			result = errors.Join(result, err)
 			continue
 		}
+		stream.SetSampleAspectRatio(par.SampleAspectRatio())
 		err = ff.AVCodec_parameters_copy(stream.CodecPar(), par)
 		ff.AVCodec_parameters_free(par)
 		if err != nil {
@@ -365,7 +406,7 @@ func (writer *Writer) open(output *profile.Output) (*Writer, error) {
 	}
 
 	// Build the format-level options dictionary from the output profile
-	dict, err := dictFromOpts(output.Opts)
+	dict, err := dictFromOpts(writer.format.Opts)
 	if err != nil {
 		return nil, errors.Join(err, writer.Close())
 	}
@@ -535,6 +576,12 @@ func (w *Writer) writePacket(packet *ff.AVPacket) error {
 	} else if w.output == nil {
 		return gomedia.ErrInternalError.With("writer is closed")
 	}
+	// The encoder gives a packet its stream's id
+	index, ok := w.index[packet.StreamIndex()]
+	if !ok {
+		return gomedia.ErrInternalError.Withf("no stream %d in the output", packet.StreamIndex())
+	}
+	packet.SetStreamIndex(index)
 	if stream := w.output.Stream(packet.StreamIndex()); stream != nil {
 		if src, dst := packet.TimeBase(), stream.TimeBase(); src.Num() > 0 && src.Den() > 0 && src != dst {
 			ff.AVCodec_packet_rescale_ts(packet, src, dst)

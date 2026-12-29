@@ -326,6 +326,13 @@ func VideoOptionsForCodec(codec *ff.AVCodec) []Option {
 		})
 	}
 
+	// Sample Aspect Ratio Option
+	sample_aspect_ratio := Option{
+		Name:        OptionSampleAspectRatio,
+		Description: "Width of a pixel over its height, such as 4/3.",
+		Type:        "string",
+	}
+
 	result := []Option{bitrate}
 	if len(codec.Profiles()) > 0 {
 		// Only advertise "profile" for codecs that actually declare one —
@@ -335,7 +342,7 @@ func VideoOptionsForCodec(codec *ff.AVCodec) []Option {
 		// extraction in OptionsForCodec, without needing it added here.
 		result = append(result, profileOptionForCodec(codec, OptionVideoProfile))
 	}
-	return append(result, width, height, pixel_format, frame_rate)
+	return append(result, width, height, pixel_format, frame_rate, sample_aspect_ratio)
 }
 
 // profileOptionForCodec builds the shared "profile" Option (e.g. h264's

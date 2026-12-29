@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"net/url"
 	"os"
@@ -102,14 +103,61 @@ func TestCreate_NilContext(t *testing.T) {
 	}
 }
 
+// A writer can be made before its streams are known: nothing is written until
+// it's opened with them
 func TestCreate_NoStreams(t *testing.T) {
 	output := profile.OutputWithName("mp4")
-	if output == nil {
-		t.Fatal("OutputWithName(mp4): nil output")
+	path := tempFileURL(t, "out.mp4")
+	w, err := writer.Create(path, output)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if len(w.Streams()) != 0 || w.Output() != output {
+		t.Fatalf("Create: streams %v, output %v", w.Streams(), w.Output())
+	}
+	f := silentFrame(t, 3, 1024)
+	defer f.Close()
+	if err := w.Encode(f); err == nil {
+		t.Fatal("Encode: expected error before Open")
+	}
+	for _, streams := range []map[int]profile.Profile{nil, {-1: audioStream(t)}, {0: nil}} {
+		if err := w.Open(streams); err == nil {
+			t.Fatalf("Open: expected error for %v", streams)
+		}
 	}
 
-	if _, err := writer.Create(tempFileURL(t, "out.mp4"), output); err == nil {
-		t.Fatal("Create: expected error for no streams")
+	// The stream's id isn't its index in the output
+	if err := w.Open(map[int]profile.Profile{3: audioStream(t)}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := w.Open(map[int]profile.Profile{4: audioStream(t)}); err == nil {
+		t.Fatal("Open: expected error for a writer with streams")
+	}
+	if err := w.Encode(f); err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	r, err := reader.Open(path.Path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer r.Close()
+	if n := len(r.Streams()); n != 1 {
+		t.Fatalf("streams = %d, want 1", n)
+	}
+
+	// Closed without being opened
+	w, err = writer.Create(tempFileURL(t, "none.mp4"), output)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := w.Open(map[int]profile.Profile{0: audioStream(t)}); err == nil {
+		t.Fatal("Open: expected error for a closed writer")
 	}
 }
 
@@ -226,14 +274,66 @@ func TestNewWriter_NilOutput(t *testing.T) {
 }
 
 func TestNewWriter_NoStreams(t *testing.T) {
-	output := profile.OutputWithName("mp4")
-	if output == nil {
-		t.Fatal("OutputWithName(mp4): nil output")
-	}
-
 	var buf bytes.Buffer
-	if _, err := writer.NewWriter(&buf, output); err == nil {
-		t.Fatal("NewWriter: expected error for no streams")
+	w, err := writer.NewWriter(&buf, profile.OutputWithName("matroska"))
+	if err != nil {
+		t.Fatalf("NewWriter: %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("NewWriter: wrote %d bytes before Open", buf.Len())
+	}
+	if err := w.Open(map[int]profile.Profile{0: audioStream(t)}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if buf.Len() == 0 {
+		t.Fatal("expected the header to be written")
+	}
+}
+
+// The sample aspect ratio is in the container, and read from it
+func TestWriter_SampleAspectRatio(t *testing.T) {
+	p, err := profile.NewVideoProfile("mpeg4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]any{
+		profile.OptionWidth:             uint64(64),
+		profile.OptionHeight:            uint64(48),
+		profile.OptionPixelFormat:       "yuv420p",
+		profile.OptionFrameRate:         float64(25),
+		profile.OptionSampleAspectRatio: "4:3",
+	} {
+		if err := p.Set(name, value); err != nil {
+			t.Fatalf("Set(%s): %v", name, err)
+		}
+	}
+	for _, format := range []string{"mp4", "matroska"} {
+		path := tempFileURL(t, "out."+format)
+		w, err := writer.Create(path, profile.OutputWithName(format), writer.WithProfile(0, p))
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		f, err := frame.NewVideoFrame(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.FromImage(image.NewGray(image.Rect(0, 0, 64, 48))); err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(w.Encode(f), w.Close(), f.Close()); err != nil {
+			t.Fatal(err)
+		}
+		r, err := reader.Open(path.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sar := r.SampleAspectRatio(0); sar.Num() != 4 || sar.Den() != 3 {
+			t.Errorf("%s: sample aspect ratio %v, want 4:3", format, sar)
+		}
+		r.Close()
 	}
 }
 

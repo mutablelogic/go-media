@@ -106,18 +106,30 @@ func (g *Graph) AddSource(name string, r *reader.Reader, opts ...SourceOpt) (*No
 // AddTarget adds a target, whose input pads are the writer's audio and video
 // streams, by id. The writer is closed with the graph, unless there's an
 // error.
-func (g *Graph) AddTarget(name string, w *writer.Writer) (*Node, error) {
+//
+// A writer which was made without any streams has whichever pads are linked.
+// The codec of each is given with WithProfile, or is the default of the
+// writer's container, and the rest of its profile is what the graph produces.
+func (g *Graph) AddTarget(name string, w *writer.Writer, opts ...TargetOpt) (*Node, error) {
 	if w == nil {
 		return nil, gomedia.ErrBadParameter.Withf("%s: the writer is nil", name)
+	}
+	var o targetOpts
+	for _, opt := range opts {
+		if err := opt(&o); err != nil {
+			return nil, err
+		}
 	}
 	streams := w.Streams()
 	pads := streamPads(name, streams)
 	if len(streams) > 0 && len(pads) == 0 {
 		return nil, gomedia.ErrBadParameter.Withf("%s: the writer has no audio or video streams", name)
+	} else if len(streams) > 0 && len(o.profiles) > 0 {
+		return nil, gomedia.ErrBadParameter.Withf("%s: the writer's streams have their profiles", name)
 	}
 
 	// A writer whose streams aren't known yet can have any
-	return g.add(schema.NewTarget(name), &Node{writer: w, inputs: pads, open: len(streams) == 0})
+	return g.add(schema.NewTarget(name), &Node{writer: w, inputs: pads, open: len(streams) == 0, profiles: o.profiles})
 }
 
 // AddFrameTarget adds a target which calls a function with each frame, for

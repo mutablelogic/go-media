@@ -28,6 +28,8 @@ type Node struct {
 	reader *reader.Reader
 	writer *writer.Writer
 	fn     reader.FrameFn
+
+	profiles map[schema.MediaType]profile.Profile // For a writer without streams
 }
 
 // Pad is an input or output of a node

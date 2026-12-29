@@ -108,6 +108,13 @@ func (ctx *AVStream) SampleAspectRatio() AVRational {
 	return AVRational(ctx.sample_aspect_ratio)
 }
 
+// SetSampleAspectRatio sets the sample aspect ratio, which a muxer such as
+// MP4's or Matroska's writes. It's the same as the codec parameters', or
+// writing the header is an error.
+func (ctx *AVStream) SetSampleAspectRatio(aspect AVRational) {
+	ctx.sample_aspect_ratio = C.struct_AVRational(aspect)
+}
+
 func (ctx *AVStream) Duration() int64 {
 	return int64(ctx.duration)
 }

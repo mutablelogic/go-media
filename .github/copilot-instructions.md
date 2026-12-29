@@ -13,7 +13,7 @@ This Go module provides CGO bindings to several media C libraries, layered consi
    - `frame/` - `AudioFrame`, `VideoFrame` and `SubtitleFrame`, wrapping `AVFrame`/`AVSubtitle`
    - `profile/` and `task/` - encoding profiles, and asynchronous tasks such as encoding, each with `schema/`, `manager/`, `httphandler/` and `httpclient/` packages
    - `segmenter/` - segments audio at silence, a fixed duration or given times, and classifies segments as speech, music, silence or other sound, using `reader/`; see its README
-   - `graph/` - a graph of `reader/` sources, FFmpeg's filters, and `writer/` or function targets (`Graph`, `Node`), and which filters are built in, with their options and pads; `graph/schema/` is a graph's structure and text, in pure Go
+   - `graph/` - a graph of `reader/` sources, FFmpeg's filters, and `writer/` or function targets, with the profile each is encoded with (`Graph`, `Node`), and which filters are built in, with their options and pads; `graph/schema/` is a graph's structure and text, in pure Go
 3. **gomedia/** - the application layer that the CLI/server binary is built from
    - `gomedia/manager/` - orchestrates `reader/`, `writer/`, profiles and tasks (probing, encoding, capabilities)
    - `gomedia/cmd/` - `kong`-based CLI command definitions, wrapped by `cmd/gomedia`

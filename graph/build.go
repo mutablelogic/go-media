@@ -22,6 +22,7 @@ type build struct {
 	filters map[string]*ff.AVFilterContext     // Each filter node's
 	sources map[schema.Pad]*ff.AVFilterContext // Each source pad's
 	sinks   map[schema.Pad]*ff.AVFilterContext // Each target pad's
+	targets map[schema.Pad]*encoding           // Each target pad's, for a writer
 	links   []buildLink                        // For each of the graph's
 	nodes   map[unsafe.Pointer]string          // The node each context is for
 }
@@ -47,6 +48,7 @@ func newBuild(s *state, threads int, v *schema.Validation) *build {
 		filters: make(map[string]*ff.AVFilterContext),
 		sources: make(map[schema.Pad]*ff.AVFilterContext),
 		sinks:   make(map[schema.Pad]*ff.AVFilterContext),
+		targets: make(map[schema.Pad]*encoding),
 		nodes:   make(map[unsafe.Pointer]string),
 	}
 	if b.graph == nil {
@@ -65,6 +67,7 @@ func newBuild(s *state, threads int, v *schema.Validation) *build {
 		func() { b.addNodes(s, v) },
 		func() { b.addLinks(s, v) },
 		func() { b.try(v, "", func() error { return ff.AVFilterGraph_config(b.graph) }) },
+		func() { b.addProfiles(s, v) },
 	} {
 		if fn(); len(v.Problems) > count {
 			b.close()
@@ -172,6 +175,14 @@ func (b *build) addNodes(s *state, v *schema.Validation) {
 					return err
 				}
 				b.sinks[link.To] = ctx
+				if e, err := to.encoding(link.To, pad.Type); err != nil {
+					return err
+				} else if e != nil {
+					b.targets[link.To] = e
+					if err := e.limit(ctx); err != nil {
+						return err
+					}
+				}
 				return ff.AVFilterContext_init_dict(ctx, nil)
 			})
 		}
@@ -296,6 +307,42 @@ func (b *build) split(s *state, pad schema.Pad, source *ff.AVFilterContext, outp
 		return nil, err
 	}
 	return ctx, ff.AVFilterContext_link(source, 0, ctx, 0)
+}
+
+// addProfiles completes the profile of each target's pad with what the graph
+// produces, now it's configured, and adds how they don't match
+func (b *build) addProfiles(s *state, v *schema.Validation) {
+	b.eachTarget(s, func(pad schema.Pad, e *encoding) {
+		add := func(err error) {
+			v.Add(pad.Node, fmt.Sprintf("%s input %s: %v", e.media, pad.Pad, err))
+		}
+		if err := e.complete(b.sinks[pad]); err != nil {
+			add(err)
+			return
+		}
+		for _, err := range e.check(b.sinks[pad]) {
+			add(err)
+		}
+	})
+}
+
+// checkEncoders adds the profiles which their encoder doesn't take
+func (b *build) checkEncoders(s *state, v *schema.Validation) {
+	b.eachTarget(s, func(pad schema.Pad, e *encoding) {
+		if err := logged(e.tryOpen); err != nil {
+			v.Add(pad.Node, fmt.Sprintf("%s input %s: %s: %v", e.media, pad.Pad, e.codec().Name(), err))
+		}
+	})
+}
+
+// eachTarget calls a function with the profile of each target's pad, in the
+// order they're linked
+func (b *build) eachTarget(s *state, fn func(schema.Pad, *encoding)) {
+	for _, link := range s.schema.Links {
+		if e := b.targets[link.To]; e != nil {
+			fn(link.To, e)
+		}
+	}
 }
 
 // formats returns the format of each link

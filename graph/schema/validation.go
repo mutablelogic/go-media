@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"encoding/json"
 	"errors"
 
 	// Packages
@@ -16,6 +17,17 @@ import (
 type Validation struct {
 	Problems []Problem    `json:"problems,omitempty" help:"Why the graph can't run."`
 	Links    []LinkFormat `json:"links,omitempty" help:"The format of each link's frames, when the graph can run."`
+
+	Profiles []TargetProfile `json:"profiles,omitempty" help:"How each target's streams are encoded, when the graph can run."`
+}
+
+// TargetProfile is how a target's stream is encoded
+type TargetProfile struct {
+	Pad     Pad             `json:"pad" help:"The target's input pad." example:"out:0"`
+	Codec   string          `json:"codec" help:"The encoder." example:"libx264"`
+	Bitrate int64           `json:"bitrate,omitempty" help:"Bits a second, or left out for the encoder's default." example:"2000000"`
+	Format  Format          `json:"format" help:"The format the encoder is given."`
+	Options json.RawMessage `json:"options,omitempty" help:"The encoder's own options."`
 }
 
 // Problem is a reason a graph can't run
@@ -59,6 +71,10 @@ func (p Problem) String() string {
 		return p.Message
 	}
 	return p.Node + ": " + p.Message
+}
+
+func (p TargetProfile) String() string {
+	return types.Stringify(p)
 }
 
 func (f Format) String() string {
