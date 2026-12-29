@@ -152,6 +152,8 @@ func (g *Graph) AddTarget(name string, w *writer.Writer, opts ...TargetOpt) (*No
 			return gomedia.ErrBadParameter.Withf("%s: the writer has no audio or video streams", name)
 		} else if len(streams) > 0 && len(o.profiles) > 0 {
 			return gomedia.ErrBadParameter.Withf("%s: the writer's streams have their profiles", name)
+		} else if len(streams) != len(n.inputs) {
+			return gomedia.ErrBadParameter.Withf("%s: the writer has streams which aren't audio or video, which a graph can't write", name)
 		}
 
 		// A writer whose streams aren't known yet can have any
