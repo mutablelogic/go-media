@@ -63,7 +63,10 @@ const flushTime = 2 * time.Second
 //
 // A filter with no inputs, such as "testsrc2", is also a source, which keeps
 // its own timestamps, and may not end: the graph then runs until it's
-// cancelled, or its targets end.
+// cancelled, or its targets end. When the graph has a filter which sends
+// commands to others, such as "sendcmd", FFmpeg runs it until a target has a
+// frame, so cancelling waits for one, and the frames in the graph aren't
+// passed on.
 //
 // Writers are closed when the graph stops, so their output is complete. To run
 // it again, replace the targets which have writers: a source is read from its
@@ -157,7 +160,7 @@ func (g *Graph) stop(r *run) error {
 func (r *run) open() error {
 	shared := new(clock)
 	for _, n := range r.state.list() {
-		if n.isGenerator() {
+		if r.build.generators[n.node.Name] != nil {
 			r.sources = append(r.sources, newGenerated(r.build, n))
 		}
 		if n.node.Type != schema.NodeSource {
@@ -480,6 +483,12 @@ func (r *run) flush() error {
 		return err
 	}
 
+	// A filter with no inputs which is in the graph doesn't end
+	if slices.ContainsFunc(r.state.list(), func(n *Node) bool {
+		return n.isGenerator() && r.build.generators[n.node.Name] == nil
+	}) {
+		return nil
+	}
 	for time.Now().Before(r.deadline) {
 		if ended, waiting, err := r.request(); ended || waiting || err != nil || r.targetsEnded() {
 			return err

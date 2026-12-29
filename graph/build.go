@@ -99,7 +99,8 @@ func newBuild(s *state, threads int, check bool, v *schema.Validation) *build {
 			})
 		},
 		func() {
-			if !check {
+			// A filter in another graph can't be sent commands
+			if !check && !s.sendsCommands() {
 				b.addGenerators(s, threads, v)
 			}
 		},
