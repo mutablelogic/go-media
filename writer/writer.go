@@ -250,6 +250,8 @@ func (w *Writer) Open(streams map[int]profile.Profile) error {
 			return gomedia.ErrBadParameter.Withf("stream %d: the id must be non-negative", id)
 		} else if p == nil {
 			return gomedia.ErrBadParameter.Withf("stream %d: the profile is nil", id)
+		} else if codec := p.Codec(); codec == nil || codec.Context() == nil {
+			return gomedia.ErrBadParameter.Withf("stream %d: the profile has no codec", id)
 		}
 	}
 	w.streams = maps.Clone(streams)

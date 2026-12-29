@@ -120,7 +120,7 @@ func TestCreate_NoStreams(t *testing.T) {
 	if err := w.Encode(f); err == nil {
 		t.Fatal("Encode: expected error before Open")
 	}
-	for _, streams := range []map[int]profile.Profile{nil, {-1: audioStream(t)}, {0: nil}} {
+	for _, streams := range []map[int]profile.Profile{nil, {-1: audioStream(t)}, {0: nil}, {0: new(profile.VideoProfile)}, {0: new(profile.AudioProfile)}} {
 		if err := w.Open(streams); err == nil {
 			t.Fatalf("Open: expected error for %v", streams)
 		}

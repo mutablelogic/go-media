@@ -70,7 +70,11 @@ func WithProfile(p profile.Profile) TargetOpt {
 		if o.profiles == nil {
 			o.profiles = make(map[schema.MediaType]profile.Profile)
 		}
-		o.profiles[media] = cloneProfile(p)
+		clone, err := cloneProfile(p)
+		if err != nil {
+			return err
+		}
+		o.profiles[media] = clone
 		return nil
 	}
 }
@@ -100,7 +104,11 @@ func (n *Node) encoding(pad schema.Pad, media schema.MediaType) (*encoding, erro
 	}
 	e := &encoding{media: media, open: true}
 	if p, exists := n.profiles[media]; exists {
-		e.profile = cloneProfile(p)
+		clone, err := cloneProfile(p)
+		if err != nil {
+			return nil, err
+		}
+		e.profile = clone
 	} else {
 		id := output.Context().AudioCodec()
 		if media == schema.MediaVideo {
@@ -200,6 +208,7 @@ func (e *encoding) complete(sink *ff.AVFilterContext) error {
 		}
 		if p.ChannelLayout == nil {
 			layout := ff.AVBufferSink_get_ch_layout(sink)
+			defer ff.AVUtil_channel_layout_uninit(&layout)
 			name, err := ff.AVUtil_channel_layout_describe(&layout)
 			if err != nil {
 				return err
@@ -281,6 +290,7 @@ func (e *encoding) check(sink *ff.AVFilterContext) []error {
 		add(fmt.Sprint(rate, " Hz"), fmt.Sprint(par.SampleRate(), " Hz"), `an "aresample" filter`)
 	}
 	got, want := ff.AVBufferSink_get_ch_layout(sink), par.ChannelLayout()
+	defer ff.AVUtil_channel_layout_uninit(&got)
 	if !ff.AVUtil_channel_layout_compare(&got, &want) {
 		gotName, _ := ff.AVUtil_channel_layout_describe(&got)
 		wantName, _ := ff.AVUtil_channel_layout_describe(&want)
@@ -335,21 +345,28 @@ func (e *encoding) tryOpen() error {
 	return errors.Join(encoder.Add(0, e.profile), encoder.Close())
 }
 
+// release frees what a profile which came from the graph holds, which isn't
+// used after it. A writer which is opened with the profile keeps it instead.
+func (e *encoding) release() {
+	if p, ok := e.profile.(*profile.AudioProfile); ok && e.open {
+		layout := p.Par().ChannelLayout()
+		ff.AVUtil_channel_layout_uninit(&layout)
+	}
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
 
 // cloneProfile returns a copy of an audio or video profile, which can be set
 // without changing the other
-func cloneProfile(p profile.Profile) profile.Profile {
+func cloneProfile(p profile.Profile) (profile.Profile, error) {
 	switch p := p.(type) {
 	case *profile.AudioProfile:
-		clone := *p
-		return &clone
+		return p.Clone()
 	case *profile.VideoProfile:
-		clone := *p
-		return &clone
+		return p.Clone()
 	}
-	return p
+	return p, nil
 }
 
 func frameRate(rate ff.AVRational) (float64, bool) {

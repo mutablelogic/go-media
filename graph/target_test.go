@@ -232,3 +232,31 @@ func Test_Target_check(t *testing.T) {
 	assert.Equal(t, "yuv420p", links["file:0"].Converted.PixelFormat)
 	assert.Equal(t, "2997/100", profiles(t, g)["file:0"].Format.FrameRate)
 }
+
+// A layout which has a map of its channels, which a copy of a profile has its
+// own of
+func Test_Target_custom_layout(t *testing.T) {
+	const layout = "2 channels (FR+FL)"
+	audio := audioProfile(t, "pcm_s16le", map[string]any{profile.OptionChannelLayout: layout})
+	for range 20 {
+		g := graph.New()
+		addFile(t, g, "wav", nil, graph.WithProfile(audio))
+		require.NoError(t, g.Parse("sine,aformat@to=channel_layouts='"+layout+"'[file:0]"))
+		for range 5 {
+			assert.Equal(t, layout, profiles(t, g)["file:0"].Format.ChannelLayout)
+		}
+		require.NoError(t, g.Node("to").Set("channel_layouts", "stereo"))
+		assert.Contains(t, problems(t, g)[0].Message, layout)
+		require.NoError(t, g.Close())
+	}
+	require.NoError(t, audio.Set(profile.OptionSampleRate, uint64(8000)))
+
+	// From the graph
+	g := graph.New()
+	defer g.Close()
+	addFile(t, g, "wav", nil)
+	require.NoError(t, g.Parse("sine,aformat=channel_layouts='"+layout+"'[file:0]"))
+	for range 20 {
+		assert.Equal(t, layout, profiles(t, g)["file:0"].Format.ChannelLayout)
+	}
+}
