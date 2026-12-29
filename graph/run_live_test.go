@@ -52,6 +52,30 @@ func Test_liveQueue(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// Frames which are read at once, faster than they play
+func Test_liveQueue_size(t *testing.T) {
+	q, now := newLiveQueue(), time.Now()
+	for i := range 4 {
+		f, err := frame.NewVideoFrame(i)
+		require.NoError(t, err)
+		q.push(f, now)
+		if i < 3 {
+			q.frames[len(q.frames)-1].size, q.size = maxLiveSize/2, q.size+maxLiveSize/2
+		}
+	}
+
+	// The oldest is still there when it's looked at, and may then be left out
+	next := -1
+	assert.True(t, q.peek(t.Context(), func(f frame.Frame) { next = f.Stream() }))
+	assert.Equal(t, 1, next)
+	assert.Equal(t, maxLiveSize, q.size)
+	f, ok := q.pop(t.Context())
+	require.True(t, ok)
+	assert.Equal(t, 1, f.Stream())
+	assert.Equal(t, maxLiveSize/2, q.size)
+	assert.NoError(t, f.Close())
+}
+
 func Test_clock(t *testing.T) {
 	ms, us := ff.AVUtil_rational(1, 1000), ff.AVUtil_rational(1, 1000000)
 	c := new(clock)

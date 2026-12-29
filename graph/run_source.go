@@ -26,7 +26,7 @@ type source struct {
 	clock  *clock
 	frames chan frame.Frame // Closed when it's stopped
 	queue  *liveQueue       // In place of frames, for one which can't wait
-	taken  frame.Frame      // Its first frame, when it was taken for the clock
+	taken  frame.Frame      // The next, when it was taken to look at
 	err    error            // Why it stopped, once there are no more frames
 	stop   context.CancelFunc
 	ended  bool // It was read to its end
@@ -116,21 +116,17 @@ func (c *clock) from(ts int64, in, out ff.AVRational) int64 {
 	return ff.AVUtil_rational_rescale_q(ts, in, out) - ff.AVUtil_rational_rescale_q(int64(c.begin), nanoseconds, out)
 }
 
-// wait takes the first frame of each source which the clock needs, and
+// wait waits for the first frame of each source which the clock needs, and
 // returns false when it's cancelled before they have one
 func (c *clock) wait(ctx context.Context) bool {
 	for len(c.waiting) > 0 {
-		s := c.waiting[0]
-		f, ok := s.take(ctx)
-		if ctx.Err() != nil {
-			s.taken = f
-			return false
-		}
-		if ok {
-			s.taken = f
+		c.waiting[0].peek(ctx, func(f frame.Frame) {
 			if raw := avframe(f); raw != nil && raw.BestEffortTs() != int64(ff.AV_NOPTS_VALUE) {
 				c.earliest(time.Duration(ff.AVUtil_rational_rescale_q(raw.BestEffortTs(), raw.TimeBase(), nanoseconds)))
 			}
+		})
+		if ctx.Err() != nil {
+			return false
 		}
 		c.waiting = c.waiting[1:]
 	}
@@ -193,6 +189,18 @@ func (s *source) take(ctx context.Context) (frame.Frame, bool) {
 		return nil, false
 	case f, ok := <-s.frames:
 		return f, ok
+	}
+}
+
+// peek waits for the source's next frame, and calls a function with it when
+// there's one, which is still the next. A live one may be left out before it's
+// taken.
+func (s *source) peek(ctx context.Context, fn func(frame.Frame)) {
+	if s.queue != nil {
+		s.queue.peek(ctx, fn)
+	} else if f, ok := s.take(ctx); ok {
+		fn(f)
+		s.taken = f
 	}
 }
 

@@ -71,7 +71,8 @@ const flushTime = 2 * time.Second
 //
 // A source is read as the graph needs it, except for a device, or one with
 // WithLive, which doesn't wait: when the graph is more than a second behind,
-// its oldest frames are left out.
+// its oldest frames are left out, or sooner when they're read much faster than
+// they play, and take too much memory.
 //
 // The graph can't be changed, or validated, while it runs. A target's function
 // is called from the goroutine Run is called from, and doesn't keep the frame.
