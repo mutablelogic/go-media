@@ -14,7 +14,7 @@ import (
 // Validate returns why the graph can't run, by node, or when it can, the
 // format of each link's frames, as FFmpeg negotiated it, and the profile of
 // each stream which is encoded. The error is the problems, and nil when there
-// are none.
+// are none, or that the graph is running.
 //
 // Every input of a filter, every output of a filter, and every stream of a
 // target's writer is linked: an output which isn't used ends with a
@@ -29,6 +29,9 @@ func (g *Graph) Validate() (*schema.Validation, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	if err := g.checkRunning(); err != nil {
+		return nil, err
+	}
 	v := new(schema.Validation)
 	g.checkStructure(v)
 	if len(v.Problems) == 0 {
@@ -65,6 +68,10 @@ func (s *state) checkStructure(v *schema.Validation) {
 		switch n.node.Type {
 		case schema.NodeTarget:
 			ends = true
+			if n.writer != nil && n.ran {
+				v.Add(name, "the writer was closed when the graph ran: remove the target, and add one with another writer")
+				continue
+			}
 			if n.open && !slices.ContainsFunc(s.schema.Links, func(l schema.Link) bool { return l.To.Node == name }) {
 				v.Add(name, "nothing is linked to the target")
 			}

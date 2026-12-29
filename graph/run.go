@@ -1,0 +1,470 @@
+package graph
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"syscall"
+	"time"
+
+	// Packages
+	gomedia "github.com/mutablelogic/go-media"
+	frame "github.com/mutablelogic/go-media/frame"
+	schema "github.com/mutablelogic/go-media/graph/schema"
+	profile "github.com/mutablelogic/go-media/profile/schema"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
+)
+
+////////////////////////////////////////////////////////////////////////////////
+// TYPES
+
+// run is a graph which is running. The FFmpeg graph is only used from the
+// goroutine which runs it.
+type run struct {
+	cancel  context.CancelFunc
+	done    chan struct{} // Closed when it's ended
+	build   *build
+	state   state
+	sources []*source
+	sinks   []*sink
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// GLOBALS
+
+// flushTime is how long a graph which is cancelled has to pass on the frames
+// in it, as a filter such as "loop" may make them without end
+const flushTime = 2 * time.Second
+
+////////////////////////////////////////////////////////////////////////////////
+// PUBLIC METHODS
+
+// Run passes frames from the graph's sources, through its filters, to its
+// targets, until the sources end, or every target has: a target ends when its
+// filters do, as with "trim", or its function returns io.EOF. The graph is
+// validated first.
+//
+// Timestamps start at zero, from the start of each source. Video is encoded
+// at the timestamps which the graph gives its frames, to the nearest one of
+// the profile's frame rate, and a frame which is too close to the last is left
+// out.
+//
+// When the context is cancelled, the sources stop, the frames in the graph
+// are passed to the targets, and the context's error is returned. Any other
+// error stops the graph, and has the name of the node it's from. A source
+// which is waiting for its input, such as a network stream, stops when that
+// returns.
+//
+// Writers are closed when the graph stops, so their output is complete. To run
+// it again, replace the targets which have writers: a source is read from its
+// start, which is an error when it ended and can't seek.
+//
+// The graph can't be changed, or validated, while it runs. A target's function
+// is called from the goroutine Run is called from, and doesn't keep the frame.
+func (g *Graph) Run(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r, err := g.start(cancel)
+	if err != nil {
+		return err
+	}
+	err = r.loop(ctx)
+
+	// Complete the output before waiting for the sources
+	result := errors.Join(err, r.closeTargets())
+	r.stopSources()
+	r.build.close()
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, s := range r.sources {
+		s.node.ran, s.node.ended = true, s.ended
+	}
+	g.run = nil
+	close(r.done)
+	return result
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+// start builds the graph, and opens its targets' writers
+func (g *Graph) start(cancel context.CancelFunc) (*run, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err := g.checkRunning(); err != nil {
+		return nil, err
+	}
+
+	v := new(schema.Validation)
+	g.checkStructure(v)
+	if len(v.Problems) > 0 {
+		return nil, v.Err()
+	}
+	b := newBuild(&g.state, g.threads, v)
+	if b == nil {
+		return nil, v.Err()
+	}
+	if b.checkEncoders(&g.state, v); len(v.Problems) > 0 {
+		b.close()
+		return nil, v.Err()
+	}
+
+	r := &run{cancel: cancel, done: make(chan struct{}), build: b, state: g.state}
+	if err := r.open(); err != nil {
+		b.close()
+		return nil, err
+	}
+	g.run = r
+	return r, nil
+}
+
+// open makes the sources and sinks, with the sources at their start, then
+// opens the writers
+func (r *run) open() error {
+	for _, n := range r.state.list() {
+		if n.node.Type != schema.NodeSource {
+			continue
+		}
+		s := newSource(n, r.build.sources)
+		if len(s.pads) == 0 {
+			continue
+		} else if err := s.rewind(); err != nil {
+			return nodeError(n.node.Name, err)
+		}
+		r.sources = append(r.sources, s)
+	}
+	for _, n := range r.state.list() {
+		if n.node.Type != schema.NodeTarget {
+			continue
+		}
+		if err := r.openTarget(n); err != nil {
+			// The writers which were opened can't be opened again
+			return errors.Join(nodeError(n.node.Name, err), r.closeTargets())
+		}
+	}
+	return nil
+}
+
+func (r *run) openTarget(n *Node) error {
+	profiles := make(map[int]profile.Profile)
+	var sinks []*sink
+	for _, link := range r.state.schema.Links {
+		if link.To.Node != n.node.Name {
+			continue
+		}
+		index, _ := link.To.Index()
+		s := &sink{node: n, index: index, ctx: r.build.sinks[link.To]}
+		if e := r.build.targets[link.To]; e != nil {
+			profiles[index] = e.profile
+			if tb := e.profile.TimeBase(); tb != nil {
+				s.timebase = *tb
+			}
+		}
+		sinks = append(sinks, s)
+	}
+	if n.writer != nil && n.open {
+		// It's closed when there's an error
+		if err := logged(func() error { return n.writer.Open(profiles) }); err != nil {
+			n.ran = true
+			return err
+		}
+	}
+	for _, s := range sinks {
+		// An encoder may only take frames of a number of samples
+		if n.writer != nil && ff.AVBufferSink_get_type(s.ctx) == ff.AVMEDIA_TYPE_AUDIO {
+			if size := n.writer.FrameSize(s.index); size > 0 {
+				ff.AVBufferSink_set_frame_size(s.ctx, uint(size))
+			}
+		}
+	}
+	r.sinks = append(r.sinks, sinks...)
+	return nil
+}
+
+// loop passes frames through the graph
+func (r *run) loop(ctx context.Context) error {
+	for _, s := range r.sources {
+		s.start(ctx)
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(err, r.flush())
+		}
+
+		// Ask for a frame for the target which is furthest behind
+		ended, waiting, err := r.request()
+		if err != nil {
+			return err
+		} else if ended || r.targetsEnded() {
+			return nil
+		} else if !waiting {
+			continue
+		}
+		if err := r.read(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// request runs the graph until a sink has a frame, and passes on those which
+// the sinks have. It returns whether every sink has ended, and whether the
+// graph is waiting for a frame from a source.
+func (r *run) request() (ended, waiting bool, err error) {
+	err = r.build.call(func() error { return ff.AVFilterGraph_request_oldest(r.build.graph) })
+	switch {
+	case errors.Is(err, io.EOF):
+		ended = true
+	case errors.Is(err, syscall.EAGAIN):
+		waiting = true
+	case err != nil:
+		return false, false, err
+	}
+	return ended, waiting, r.drain()
+}
+
+// drain passes the frames which the sinks have to the targets
+func (r *run) drain() error {
+	for _, s := range r.sinks {
+		for {
+			ok, err := r.next(s)
+			if err != nil {
+				return err
+			} else if !ok {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// next passes a frame which a sink has to its target, and returns whether it
+// had one
+func (r *run) next(s *sink) (bool, error) {
+	var f frame.Frame
+	var raw *ff.AVFrame
+	if ff.AVBufferSink_get_type(s.ctx) == ff.AVMEDIA_TYPE_VIDEO {
+		video, err := frame.NewVideoFrame(s.index)
+		if err != nil {
+			return false, err
+		}
+		f, raw = video, video.AVFrame
+	} else {
+		audio, err := frame.NewAudioFrame(s.index)
+		if err != nil {
+			return false, err
+		}
+		f, raw = audio, audio.AVFrame
+	}
+	defer f.Close()
+
+	err := r.build.call(func() error {
+		return ff.AVBufferSink_get_frame_flags(s.ctx, raw, ff.AV_BUFFERSINK_FLAG_NO_REQUEST)
+	})
+	if errors.Is(err, io.EOF) {
+		s.ended = true
+		return false, nil
+	} else if errors.Is(err, syscall.EAGAIN) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+
+	// A target which has ended takes no more, but the graph may make them
+	if s.ended {
+		return true, nil
+	}
+	raw.SetTimeBase(ff.AVBufferSink_get_time_base(s.ctx))
+	if err := s.write(f, raw); errors.Is(err, io.EOF) {
+		for _, other := range r.sinks {
+			if other.node == s.node {
+				other.ended = true
+			}
+		}
+	} else if err != nil {
+		return false, nodeError(s.node.node.Name, err)
+	}
+	return true, nil
+}
+
+// targetsEnded returns whether there are targets, and all of them have ended
+func (r *run) targetsEnded() bool {
+	return len(r.sinks) > 0 && !slices.ContainsFunc(r.sinks, func(s *sink) bool { return !s.ended })
+}
+
+// read adds a frame to the graph, from the source whose frames it has asked
+// for most, or closes the source's pads at its end
+func (r *run) read(ctx context.Context) error {
+	var from *source
+	var most uint
+	for _, s := range r.sources {
+		for _, p := range s.pads {
+			if p.closed {
+				continue
+			}
+			if requests := ff.AVBufferSrc_get_nb_failed_requests(p.ctx); from == nil || requests > most {
+				from, most = s, requests
+			}
+		}
+	}
+	if from == nil {
+		return gomedia.ErrInternalError.With("the graph is waiting for frames, and its sources have ended")
+	}
+
+	select {
+	case <-ctx.Done():
+		return nil
+	case f, ok := <-from.frames:
+		if ok {
+			defer f.Close()
+			return r.add(from, f)
+		} else if ctx.Err() != nil {
+			return nil
+		} else if from.err != nil {
+			return nodeError(from.node.node.Name, from.err)
+		}
+		from.ended = true
+		return r.closePads(from)
+	}
+}
+
+// add adds a source's frame to the graph
+func (r *run) add(s *source, f frame.Frame) error {
+	p, raw := s.pads[f.Stream()], avframe(f)
+	if p == nil || p.closed || raw == nil {
+		return nil
+	}
+	if err := p.prepare(raw); err != nil {
+		return nodeError(s.node.node.Name, err)
+	}
+	err := r.build.call(func() error {
+		return ff.AVBufferSrc_add_frame_flags(p.ctx, raw, ff.AV_BUFFERSRC_FLAG_PUSH)
+	})
+	if errors.Is(err, io.EOF) {
+		// The filters it's linked to have ended, such as "trim"
+		p.closed = true
+		if s.closed() {
+			s.stop()
+		}
+		return nil
+	}
+	return err
+}
+
+// closePads ends each of a source's pads
+func (r *run) closePads(s *source) error {
+	for _, p := range s.pads {
+		if p.closed {
+			continue
+		}
+		p.closed = true
+		if err := r.build.call(func() error {
+			return ff.AVBufferSrc_close(p.ctx, p.next, ff.AV_BUFFERSRC_FLAG_PUSH)
+		}); err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+	}
+	return nil
+}
+
+// flush ends the sources, and passes the frames which are in the graph to the
+// targets
+func (r *run) flush() error {
+	for _, s := range r.sources {
+		if err := r.closePads(s); err != nil {
+			return err
+		}
+	}
+	if err := r.drain(); err != nil {
+		return err
+	}
+
+	// A filter which is a source doesn't end
+	if slices.ContainsFunc(r.state.list(), func(n *Node) bool {
+		return n.node.Type == schema.NodeFilter && len(n.inputs) == 0
+	}) {
+		return nil
+	}
+	for deadline := time.Now().Add(flushTime); time.Now().Before(deadline); {
+		if ended, waiting, err := r.request(); ended || waiting || err != nil || r.targetsEnded() {
+			return err
+		}
+	}
+	return nil
+}
+
+// closeTargets closes the targets' writers, which completes their output
+func (r *run) closeTargets() error {
+	var result error
+	for _, s := range r.sinks {
+		if n := s.node; n.writer != nil && !n.ran {
+			n.ran = true
+			if err := logged(n.writer.Close); err != nil {
+				result = errors.Join(result, nodeError(n.node.Name, err))
+			}
+		}
+	}
+	return result
+}
+
+func (r *run) stopSources() {
+	for _, s := range r.sources {
+		s.stop()
+	}
+	for _, s := range r.sources {
+		for f := range s.frames {
+			f.Close()
+		}
+	}
+}
+
+// call calls a function which uses the graph, and when it returns an error,
+// returns what FFmpeg logged, with the node whose filter logged it. The end of
+// the frames, and waiting for more, are returned as they are.
+func (b *build) call(fn func() error) error {
+	var err error
+	lines := ff.AVUtil_log_capture(ff.AV_LOG_ERROR, func() { err = fn() })
+	if err == nil {
+		return nil
+	}
+	var code ff.AVError
+	if errors.As(err, &code) && code == ff.AVERROR_EOF {
+		return io.EOF
+	} else if errors.As(err, &code) && code.IsEAGAIN() {
+		return syscall.EAGAIN
+	}
+	result := err
+	for _, line := range lines {
+		if line.Message == "" {
+			continue
+		}
+		result = fmt.Errorf("%w: %s", result, line.Message)
+		if node, ok := b.nodes[line.Context]; ok {
+			return nodeError(node, result)
+		}
+	}
+	return result
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE FUNCTIONS
+
+func nodeError(node string, err error) error {
+	return fmt.Errorf("%s: %w", node, err)
+}
+
+// avframe returns the frame of an audio or video frame, or nil
+func avframe(f frame.Frame) *ff.AVFrame {
+	switch f := f.(type) {
+	case *frame.VideoFrame:
+		return f.AVFrame
+	case *frame.AudioFrame:
+		return f.AVFrame
+	}
+	return nil
+}

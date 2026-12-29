@@ -222,6 +222,8 @@ func (b *build) source(n *Node, pad Pad) (*ff.AVFilterContext, error) {
 		if par.SampleFormat() == ff.AV_SAMPLE_FMT_NONE {
 			return nil, fmt.Errorf("stream %d has no sample format", index)
 		}
+		// Timestamps count samples, which a container's may not be exact to
+		params.SetTimeBase(ff.AVUtil_rational(1, par.SampleRate()))
 		params.SetSampleFormat(par.SampleFormat())
 		params.SetSampleRate(par.SampleRate())
 

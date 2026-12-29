@@ -21,14 +21,19 @@ import (
 // function for each target. Its filters, their options, and the pads which
 // are linked are checked as they're added, so an edit which isn't valid
 // returns an error, and leaves the graph as it was. It can be edited from
-// more than one goroutine.
+// more than one goroutine, but not while it runs.
 //
 // The graph owns its readers and writers once they're added: they're closed
 // when their node is removed, or the graph is closed.
 type Graph struct {
 	mu sync.Mutex
 	state
+	threads int  // For the filters of a running graph, or 0 for FFmpeg's default
+	run     *run // When it's running
 }
+
+// Opt is an option for a graph
+type Opt func(*Graph)
 
 // state is what an edit changes
 type state struct {
@@ -39,15 +44,34 @@ type state struct {
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-// New returns an empty graph
-func New() *Graph {
-	return &Graph{state: state{schema: schema.New(), nodes: make(map[string]*Node)}}
+// WithThreads sets the most threads which a filter has when the graph runs,
+// rather than one for each processor, which is the default, or 0
+func WithThreads(n uint) Opt {
+	return func(g *Graph) { g.threads = int(n) }
 }
 
-// Close removes every node, and closes the readers and writers
+// New returns an empty graph
+func New(opts ...Opt) *Graph {
+	g := &Graph{state: state{schema: schema.New(), nodes: make(map[string]*Node)}}
+	for _, opt := range opts {
+		opt(g)
+	}
+	return g
+}
+
+// Close removes every node, and closes the readers and writers. When the graph
+// is running, it's stopped first, as cancelling its context does, so it can't
+// be closed from a target's function.
 func (g *Graph) Close() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	for g.run != nil {
+		r := g.run
+		g.mu.Unlock()
+		r.cancel()
+		<-r.done
+		g.mu.Lock()
+	}
 	nodes := g.list()
 	g.state = state{schema: schema.New(), nodes: make(map[string]*Node)}
 
@@ -161,6 +185,9 @@ func (g *Graph) AddFilter(name, filter string, opts ...schema.Option) (*Node, er
 func (g *Graph) Remove(name string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := g.checkRunning(); err != nil {
+		return err
+	}
 	n := g.nodes[name]
 	if err := g.schema.Remove(name); err != nil {
 		return err
@@ -183,6 +210,9 @@ func (g *Graph) Link(from, to schema.Pad) error {
 func (g *Graph) Unlink(from, to schema.Pad) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := g.checkRunning(); err != nil {
+		return err
+	}
 	return g.schema.Unlink(g.resolve(from), to)
 }
 
@@ -274,11 +304,23 @@ func (g *Graph) Import(from *schema.Graph) error {
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
+// checkRunning returns an error when the graph is running, as it can't be
+// changed
+func (g *Graph) checkRunning() error {
+	if g.run != nil {
+		return gomedia.ErrBadParameter.With("the graph is running")
+	}
+	return nil
+}
+
 // edit calls a function to change a copy of the graph's state, which becomes
 // the graph's when there's no error
 func (g *Graph) edit(fn func(*state) error) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := g.checkRunning(); err != nil {
+		return err
+	}
 	s := state{
 		schema: &schema.Graph{Nodes: slices.Clone(g.schema.Nodes), Links: slices.Clone(g.schema.Links)},
 		nodes:  maps.Clone(g.nodes),
