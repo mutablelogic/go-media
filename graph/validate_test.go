@@ -1,6 +1,7 @@
 package graph_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -10,6 +11,8 @@ import (
 	gomedia "github.com/mutablelogic/go-media"
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	profile "github.com/mutablelogic/go-media/profile/schema"
+	writer "github.com/mutablelogic/go-media/writer"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
 )
@@ -207,4 +210,46 @@ func Test_Validate_concurrent(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// An input and an output pad have the same name, so either may be the one
+// which isn't linked
+func Test_Validate_pad_directions(t *testing.T) {
+	g := newGraph(t)
+	require.NoError(t, g.Parse("[cam:v]null@a;null@b[out:0]"))
+	assert.Equal(t, []schema.Problem{
+		{Node: "a", Message: `video output 0 isn't linked: link it to "nullsink" when it isn't used`},
+		{Node: "b", Message: "video input 0 isn't linked"},
+	}, problems(t, g))
+}
+
+// FFmpeg converts the frames before they're copied to each link
+func Test_Validate_split_converted(t *testing.T) {
+	g := newGraph(t)
+	require.NoError(t, g.Parse("[cam:v]format@a=rgb24[out:0];[cam:v]format@b=rgb24[out:1]"))
+	got := validate(t, g)
+	for _, pad := range []string{"a:0", "b:0"} {
+		assert.Equal(t, "yuv420p", got[pad].Format.PixelFormat, pad)
+		require.NotNil(t, got[pad].Converted, pad)
+		assert.Equal(t, "rgb24", got[pad].Converted.PixelFormat, pad)
+	}
+}
+
+// A graph has no subtitles, so it can't write a stream of them
+func Test_Graph_target_subtitles(t *testing.T) {
+	audio, err := profile.NewAudioProfile("aac")
+	require.NoError(t, err)
+	require.NoError(t, audio.Set(profile.OptionSampleRate, uint64(44100)))
+	require.NoError(t, audio.Set(profile.OptionSampleFormat, "fltp"))
+	require.NoError(t, audio.Set(profile.OptionChannelLayout, "stereo"))
+	subtitles, err := profile.NewSubtitleProfile("ass")
+	require.NoError(t, err)
+	w, err := writer.NewWriter(new(bytes.Buffer), profile.OutputWithName("matroska"), writer.WithProfile(0, audio), writer.WithProfile(1, subtitles))
+	require.NoError(t, err)
+	defer w.Close()
+	g := graph.New()
+	defer g.Close()
+	_, err = g.AddTarget("file", w)
+	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+	assert.Empty(t, g.Nodes())
 }

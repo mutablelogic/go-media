@@ -10,6 +10,7 @@ import (
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
 	profile "github.com/mutablelogic/go-media/profile/schema"
+	reader "github.com/mutablelogic/go-media/reader"
 	writer "github.com/mutablelogic/go-media/writer"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
@@ -258,5 +259,39 @@ func Test_Target_custom_layout(t *testing.T) {
 	require.NoError(t, g.Parse("sine,aformat=channel_layouts='"+layout+"'[file:0]"))
 	for range 20 {
 		assert.Equal(t, layout, profiles(t, g)["file:0"].Format.ChannelLayout)
+	}
+}
+
+// A reader's profiles are for copying its streams, not for encoding them
+func Test_Target_copied_streams(t *testing.T) {
+	r, err := reader.Open("../etc/test/sample.mp4")
+	require.NoError(t, err)
+	defer r.Close()
+	var opts []writer.Opt
+	for stream, p := range r.Streams() {
+		opts = append(opts, writer.WithProfile(stream, p))
+	}
+	w, err := writer.NewWriter(new(bytes.Buffer), profile.OutputWithName("mpegts"), opts...)
+	require.NoError(t, err)
+	defer w.Close()
+	g := graph.New()
+	defer g.Close()
+	_, err = g.AddSource("in", r)
+	require.NoError(t, err)
+	file, err := g.AddTarget("file", w)
+	require.NoError(t, err)
+	inputs, _ := file.Pads()
+	for _, pad := range inputs {
+		filter := "null"
+		if pad.Type == schema.MediaAudio {
+			filter = "anull"
+		}
+		require.NoError(t, g.Parse("[in:"+pad.Pad.Pad+"]"+filter+"["+pad.Pad.String()+"]"))
+	}
+	v, err := g.Validate()
+	require.ErrorIs(t, err, gomedia.ErrBadParameter)
+	require.Len(t, v.Problems, 2)
+	for _, problem := range v.Problems {
+		assert.Contains(t, problem.Message, "the writer copies the stream")
 	}
 }
