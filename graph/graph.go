@@ -115,13 +115,15 @@ func (g *Graph) AddTarget(name string, w *writer.Writer, opts ...TargetOpt) (*No
 		return nil, gomedia.ErrBadParameter.Withf("%s: the writer is nil", name)
 	}
 	var o targetOpts
+	n := &Node{writer: w}
 	for _, opt := range opts {
-		if err := opt(&o); err != nil {
+		err := opt(&o)
+		if n.profiles = o.profiles; err != nil {
+			n.release()
 			return nil, err
 		}
 	}
-	n := &Node{writer: w, profiles: o.profiles}
-	return g.add(schema.NewTarget(name), n, func() error {
+	added, err := g.add(schema.NewTarget(name), n, func() error {
 		streams := w.Streams()
 		n.inputs = streamPads(name, streams)
 		if len(streams) > 0 && len(n.inputs) == 0 {
@@ -136,6 +138,10 @@ func (g *Graph) AddTarget(name string, w *writer.Writer, opts ...TargetOpt) (*No
 		n.open = len(streams) == 0
 		return nil
 	})
+	if err != nil {
+		n.release()
+	}
+	return added, err
 }
 
 // AddFrameTarget adds a target which calls a function with each frame, for

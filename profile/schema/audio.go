@@ -143,6 +143,12 @@ func (r *AudioProfile) Clone() (*AudioProfile, error) {
 	return &clone, nil
 }
 
+// Release frees the memory which a custom channel layout has, once the profile,
+// and what was made with it, such as a writer, aren't used any more
+func (r *AudioProfile) Release() {
+	r.par.UninitChannelLayout()
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - GET/SET OPTIONS
 

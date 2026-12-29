@@ -120,3 +120,29 @@ func TestAudioProfile_Set_Bitrate(t *testing.T) {
 		t.Fatalf("Par().BitRate() = %d, want 128000", got)
 	}
 }
+
+func TestAudioProfile_Release(t *testing.T) {
+	p, err := schema.NewAudioProfile("aac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Set(schema.OptionChannelLayout, "2 channels (FR+FL)"); err != nil {
+		t.Fatal(err)
+	}
+	clone, err := p.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		clone.Release()
+		layout := clone.Par().ChannelLayout()
+		if got := layout.NumChannels(); got != 0 {
+			t.Errorf("expected no channels, got %d", got)
+		}
+	}
+	layout := p.Par().ChannelLayout()
+	if name, err := ff.AVUtil_channel_layout_describe(&layout); err != nil || name != "2 channels (FR+FL)" {
+		t.Errorf("the original changed to %q: %v", name, err)
+	}
+	p.Release()
+}

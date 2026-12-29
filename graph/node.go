@@ -138,6 +138,7 @@ func (n *Node) schema() schema.Node {
 }
 
 func (n *Node) close() error {
+	n.release()
 	if n.reader != nil {
 		return n.reader.Close()
 	} else if n.writer != nil {
