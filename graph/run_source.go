@@ -31,6 +31,7 @@ type source struct {
 
 // sourcePad is a source's stream, and the buffer source its frames go to
 type sourcePad struct {
+	pad      schema.Pad
 	ctx      *ff.AVFilterContext
 	timebase ff.AVRational // The buffer source's
 	rate     ff.AVRational // Of video's frames, or 0/1 when it isn't known
@@ -70,7 +71,7 @@ func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *cloc
 			continue
 		}
 		index, _ := pad.Pad.Index()
-		s.pads[index] = &sourcePad{ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index), clock: from}
+		s.pads[index] = &sourcePad{pad: pad.Pad, ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index), clock: from}
 		if start := n.reader.StartTime(index); n.reader.HasStartTime(index) && start < s.start {
 			s.first, s.start = index, start
 		} else if len(s.pads) == 1 {

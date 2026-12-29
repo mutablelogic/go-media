@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -14,6 +15,8 @@ import (
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
 	profile "github.com/mutablelogic/go-media/profile/schema"
+	reader "github.com/mutablelogic/go-media/reader"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
@@ -289,4 +292,47 @@ func Test_Validate_custom_layout(t *testing.T) {
 	require.NoError(t, g.Parse("[cam:a]aformat@a[out:0]"))
 	require.NoError(t, g.Node("a").Set("channel_layouts", layout))
 	assert.Equal(t, layout, validate(t, g)["out:0"].Format.ChannelLayout)
+}
+
+func Test_Validate_files_errors(t *testing.T) {
+	dir := t.TempDir()
+	for name, path := range map[string]string{
+		"missing":   filepath.Join(dir, "missing", "stats.log"),
+		"directory": dir,
+	} {
+		g := newGraph(t)
+		require.NoError(t, g.Parse("[cam:v]split[a][b];[a][b]psnr@stats[out:0]"))
+		require.NoError(t, g.Node("stats").Set("stats_file", path))
+		got := problems(t, g)
+		require.Len(t, got, 1, name)
+		assert.Equal(t, "stats", got[0].Node, name)
+		assert.Contains(t, got[0].Message, `option "stats_file"`, name)
+	}
+
+	// A pattern, which is written at the end of the inputs
+	g := newGraph(t)
+	require.NoError(t, g.Parse("[cam:v]split[a][b];[a][b]signature@s=nb_inputs=2[out:0]"))
+	require.NoError(t, g.Node("s").Set("filename", filepath.Join(dir, "sig-%d.bin")))
+	validate(t, g)
+}
+
+// A graph can be validated from a callback of its reader, which is busy
+func Test_Validate_reading(t *testing.T) {
+	r, err := reader.Open(filepath.Join("..", "etc", "test", "sample.mp4"))
+	require.NoError(t, err)
+	g := newGraph(t)
+	_, err = g.AddSource("busy", r)
+	require.NoError(t, err)
+
+	// More than one link has one problem
+	require.NoError(t, g.Parse("[busy:v]null[out:0];[busy:v]null[out:1]"))
+	var got []schema.Problem
+	require.NoError(t, r.Decode(t.Context(), func(*ff.AVPacket) error {
+		got = problems(t, g)
+		return io.EOF
+	}, nil))
+	require.Len(t, got, 1)
+	assert.Equal(t, "busy", got[0].Node)
+	assert.Contains(t, got[0].Message, "the reader is being read")
+	validate(t, g)
 }

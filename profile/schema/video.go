@@ -214,7 +214,13 @@ func (r *VideoProfileMeta) Set(name string, value any) error {
 		case OptionFrameRate:
 			r.FrameRate = types.Ptr(value.(float64))
 		case OptionSampleAspectRatio:
-			r.SampleAspectRatio = types.Ptr(value.(string))
+			ratio := value.(string)
+			if ratio != "" {
+				if _, err := parseAspectRatio(ratio); err != nil {
+					return err
+				}
+			}
+			r.SampleAspectRatio = types.Ptr(ratio)
 		default:
 			opts[name] = value
 		}

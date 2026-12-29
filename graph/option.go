@@ -334,8 +334,8 @@ func logError(err error, lines []ff.AVLogLine) error {
 // filter's statistics when it's freed without having had a frame, and returns
 // the errors
 func quiet(fn func()) []ff.AVLogLine {
-	return slices.DeleteFunc(ff.AVUtil_log_capture(ff.AV_LOG_TRACE, fn), func(line ff.AVLogLine) bool {
-		return line.Level > ff.AV_LOG_ERROR || line.Message == ""
+	return slices.DeleteFunc(ff.AVUtil_log_capture_only(ff.AV_LOG_ERROR, fn), func(line ff.AVLogLine) bool {
+		return line.Message == ""
 	})
 }
 

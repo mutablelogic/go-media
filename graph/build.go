@@ -1,8 +1,12 @@
 package graph
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"unsafe"
 
@@ -53,7 +57,6 @@ var fileOptions = map[string]string{
 	"metadata":      "file",
 	"paletteuse":    "debug_kdtree",
 	"psnr":          "stats_file",
-	"signature":     "filename",
 	"ssim":          "stats_file",
 	"ssim360":       "stats_file",
 	"vidstabdetect": "result",
@@ -176,7 +179,9 @@ func (b *build) addNodes(s *state, check bool, v *schema.Validation) {
 				return err
 			}
 			if check {
-				opts = withoutFiles(n.node.Filter, opts)
+				if opts, err = withoutFiles(n.node.Filter, opts); err != nil {
+					return err
+				}
 			}
 			for _, opt := range opts {
 				if err := ff.AVUtil_opt_set(unsafe.Pointer(ctx), opt.Name, opt.Value, ff.AV_OPT_SEARCH_CHILDREN); err != nil {
@@ -193,13 +198,15 @@ func (b *build) addNodes(s *state, check bool, v *schema.Validation) {
 	}
 
 	// Buffer sources and sinks, for each pad which is linked
+	tried := make(map[schema.Pad]bool)
 	for _, link := range s.schema.Links {
 		pad, err := s.nodes[link.From.Node].output(link.From)
 		if err != nil {
 			v.Add(link.From.Node, err.Error())
 			continue
 		}
-		if from := s.nodes[link.From.Node]; from.node.Type == schema.NodeSource && b.sources[link.From] == nil {
+		if from := s.nodes[link.From.Node]; from.node.Type == schema.NodeSource && !tried[link.From] {
+			tried[link.From] = true
 			b.try(v, link.From.Node, func() error {
 				ctx, err := b.source(from, pad)
 				b.sources[link.From] = ctx
@@ -458,23 +465,59 @@ func rational(r ff.AVRational) string {
 	return fmt.Sprintf("%d/%d", r.Num(), r.Den())
 }
 
+// protocol matches a URL, rather than a path, which may start with a drive
+var protocol = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]+:`)
+
 // withoutFiles returns a filter's options, which have the filter's names, with
-// the null device in place of a file which it would write
-func withoutFiles(filter string, opts []schema.Option) []schema.Option {
+// the null device in place of a file which it would write, and an error when
+// it couldn't write it
+func withoutFiles(filter string, opts []schema.Option) ([]schema.Option, error) {
 	name, exists := fileOptions[filter]
 	if !exists {
-		return opts
+		return opts, nil
 	}
 	found := false
 	for i, opt := range opts {
-		if opt.Name == name && opt.Value != "" {
-			opts[i].Value, found = os.DevNull, true
+		if opt.Name != name || opt.Value == "" {
+			continue
+		} else if err := checkFile(opt.Value); err != nil {
+			return nil, fmt.Errorf("option %q: %w", name, err)
 		}
+		opts[i].Value, found = os.DevNull, true
 	}
 
 	// It has a file when it isn't given one
 	if filter == "vidstabdetect" && !found {
 		opts = append(opts, schema.Opt(name, os.DevNull))
 	}
-	return opts
+	return opts, nil
+}
+
+// checkFile returns an error when a file can't be written, without changing
+// it, or making it. A URL, or "-" for the standard output, isn't checked.
+func checkFile(path string) error {
+	if path == "-" || protocol.MatchString(path) {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		dir := filepath.Dir(path)
+		if info, err := os.Stat(dir); err != nil {
+			return err
+		} else if !info.IsDir() {
+			return fmt.Errorf("%s isn't a directory", dir)
+		}
+		return nil
+	} else if err != nil {
+		return err
+	} else if info.IsDir() {
+		return fmt.Errorf("%s is a directory", path)
+	} else if !info.Mode().IsRegular() {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }

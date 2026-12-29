@@ -30,6 +30,9 @@ static atomic_int av_log_default_ = 1;
 static _Thread_local int av_log_capture_id_ = 0;
 static _Thread_local int av_log_capture_level_ = 0;
 
+// Whether this thread's messages which aren't captured are dropped
+static _Thread_local int av_log_capture_drop_ = 0;
+
 // av_log_prefix_ formats the prefix of a line which the context logs, such
 // as "[mp3 @ 0x...] ", with its parent's, as the default callback does
 static void av_log_prefix_(char* prefix, int size, void* userInfo, int level, const char* fmt, ...) {
@@ -57,6 +60,8 @@ static void av_log_cb(void* userInfo, int level, const char* fmt, va_list args) 
 	}
 	if (av_log_capture_id_ != 0 && level <= av_log_capture_level_) {
 		capture = av_log_capture_id_;
+	} else if (av_log_capture_id_ != 0 && av_log_capture_drop_) {
+		return;
 	} else if (atomic_load(&av_log_default_)) {
 		av_log_default_callback(userInfo, tint_level, fmt, args);
 		return;
@@ -93,14 +98,16 @@ static void av_log_set_callback_(int def) {
 
 // av_log_capture_ sets this thread's capture, or none when it's zero, and
 // returns the one it replaces
-static int av_log_capture_(int id, int* level) {
-	int prev_id = av_log_capture_id_, prev_level = av_log_capture_level_;
+static int av_log_capture_(int id, int* level, int* drop) {
+	int prev_id = av_log_capture_id_, prev_level = av_log_capture_level_, prev_drop = av_log_capture_drop_;
 	if (id != 0) {
 		av_log_set_callback(av_log_cb);
 	}
 	av_log_capture_id_ = id;
 	av_log_capture_level_ = *level;
+	av_log_capture_drop_ = *drop;
 	*level = prev_level;
+	*drop = prev_drop;
 	return prev_id;
 }
 
@@ -248,6 +255,16 @@ func AVUtil_log_set_callback(cb AVLogFunc) {
 // is. What other threads log, including any which FFmpeg starts for the
 // function, isn't affected.
 func AVUtil_log_capture(level AVLog, fn func()) []AVLogLine {
+	return avutil_log_capture(level, false, fn)
+}
+
+// AVUtil_log_capture_only is AVUtil_log_capture, except that what the thread
+// logs which is less severe is dropped, before it's formatted
+func AVUtil_log_capture_only(level AVLog, fn func()) []AVLogLine {
+	return avutil_log_capture(level, true, fn)
+}
+
+func avutil_log_capture(level AVLog, drop bool, fn func()) []AVLogLine {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -257,10 +274,13 @@ func AVUtil_log_capture(level AVLog, fn func()) []AVLogLine {
 	defer logCaptures.Delete(id)
 
 	// Restore the capture it's in, if there's one
-	cLevel := C.int(level)
-	prev := C.av_log_capture_(C.int(id), &cLevel)
+	cLevel, cDrop := C.int(level), C.int(0)
+	if drop {
+		cDrop = 1
+	}
+	prev := C.av_log_capture_(C.int(id), &cLevel, &cDrop)
 	func() {
-		defer func() { C.av_log_capture_(prev, &cLevel) }()
+		defer func() { C.av_log_capture_(prev, &cLevel, &cDrop) }()
 		fn()
 	}()
 

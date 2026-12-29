@@ -21,7 +21,9 @@ import (
 // "nullsink" or "anullsink" filter. When they are, the graph is built as it
 // is to run, without reading its sources, or writing the files which filters
 // such as "psnr" have, and the encoder is opened for each profile which came
-// from the graph.
+// from the graph. A filter which reads a file of its own, such as "movie",
+// opens it, and may read some of it, as adding the filter does. A source whose
+// reader is being read is a problem.
 //
 // Frames are converted to the pixel or sample format of a target's profile.
 // Its size, frame rate, sample rate and channel layout are those which the

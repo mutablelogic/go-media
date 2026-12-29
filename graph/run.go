@@ -29,6 +29,9 @@ type run struct {
 	state   state
 	sources []*source
 	sinks   []*sink
+
+	stopped  bool      // A target's function ended it, before the graph did
+	deadline time.Time // When to stop passing on frames, once it's cancelled
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -72,7 +75,7 @@ const flushTime = 2 * time.Second
 //
 // The graph can't be changed, or validated, while it runs. A target's function
 // is called from the goroutine Run is called from, and doesn't keep the frame.
-func (g *Graph) Run(ctx context.Context) error {
+func (g *Graph) Run(ctx context.Context) (result error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -82,22 +85,10 @@ func (g *Graph) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	err = r.loop(ctx)
 
-	// Complete the output before waiting for the sources
-	result := errors.Join(err, r.closeTargets())
-	r.stopSources()
-	r.build.release()
-	r.build.close()
-
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	for _, s := range r.sources {
-		s.node.ran, s.node.ended = true, s.ended
-	}
-	g.run = nil
-	close(r.done)
-	return result
+	// Also when a target's function panics
+	defer func() { result = errors.Join(result, g.stop(r)) }()
+	return r.loop(ctx)
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -134,6 +125,24 @@ func (g *Graph) start(cancel context.CancelFunc) (*run, error) {
 	}
 	g.run = r
 	return r, nil
+}
+
+// stop completes the output, stops the sources, and frees the graph
+func (g *Graph) stop(r *run) error {
+	// Complete the output before waiting for the sources
+	result := r.closeTargets()
+	r.stopSources()
+	r.build.release()
+	r.build.close()
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, s := range r.sources {
+		s.node.ran, s.node.ended = true, s.ended
+	}
+	g.run = nil
+	close(r.done)
+	return result
 }
 
 // open makes the sources and sinks, with the sources at their start, then
@@ -214,6 +223,9 @@ func (r *run) loop(ctx context.Context) error {
 		if err != nil {
 			return err
 		} else if ended || r.targetsEnded() {
+			if ctx.Err() != nil {
+				continue
+			}
 			return nil
 		} else if !waiting {
 			continue
@@ -228,10 +240,18 @@ func (r *run) loop(ctx context.Context) error {
 // the sinks have. It returns whether every sink has ended, and whether the
 // graph is waiting for a frame from a source.
 func (r *run) request() (ended, waiting bool, err error) {
-	err = r.build.call(func() error { return ff.AVFilterGraph_request_oldest(r.build.graph) })
+	// FFmpeg asks for frames for every sink, so once a target has ended, ask
+	// for one which hasn't
+	next := r.oldest()
+	err = r.build.call(func() error {
+		if next != nil {
+			return ff.AVBufferSink_get_frame_flags(next.ctx, nil, ff.AV_BUFFERSINK_FLAG_PEEK)
+		}
+		return ff.AVFilterGraph_request_oldest(r.build.graph)
+	})
 	switch {
 	case errors.Is(err, io.EOF):
-		ended = true
+		ended = next == nil
 	case errors.Is(err, syscall.EAGAIN):
 		waiting = true
 	case err != nil:
@@ -240,10 +260,25 @@ func (r *run) request() (ended, waiting bool, err error) {
 	return ended, waiting, r.drain()
 }
 
-// drain passes the frames which the sinks have to the targets
+// oldest returns the sink which is furthest behind, of those which haven't
+// ended, once a target has ended before the graph did, or nil
+func (r *run) oldest() *sink {
+	var result *sink
+	if r.stopped {
+		for _, s := range r.sinks {
+			if !s.ended && (result == nil || s.at < result.at) {
+				result = s
+			}
+		}
+	}
+	return result
+}
+
+// drain passes the frames which the sinks have to the targets, until the
+// deadline when it's cancelled
 func (r *run) drain() error {
 	for _, s := range r.sinks {
-		for {
+		for r.deadline.IsZero() || time.Now().Before(r.deadline) {
 			ok, err := r.next(s)
 			if err != nil {
 				return err
@@ -292,16 +327,60 @@ func (r *run) next(s *sink) (bool, error) {
 		return true, nil
 	}
 	raw.SetTimeBase(ff.AVBufferSink_get_time_base(s.ctx))
+	if raw.Pts() != int64(ff.AV_NOPTS_VALUE) {
+		s.at = float64(raw.Pts()) * ff.AVUtil_rational_q2d(raw.TimeBase())
+	}
 	if err := s.write(f, raw); errors.Is(err, io.EOF) {
 		for _, other := range r.sinks {
 			if other.node == s.node {
 				other.ended = true
 			}
 		}
+		r.stopped = true
+		r.stopUnused()
 	} else if err != nil {
 		return false, nodeError(s.node.node.Name, err)
 	}
 	return true, nil
+}
+
+// stopUnused stops reading the sources' pads which only go to targets which
+// have ended, as they may be waiting for frames when the others aren't
+func (r *run) stopUnused() {
+	for _, s := range r.sources {
+		for _, p := range s.pads {
+			if found, active := r.reaches(p.pad, make(map[string]bool)); found && !active {
+				p.closed = true
+			}
+		}
+		if s.closed() {
+			s.stop()
+		}
+	}
+}
+
+// reaches returns whether frames from a pad go to any sink, and to any which
+// hasn't ended, through filters which it hasn't seen
+func (r *run) reaches(pad schema.Pad, seen map[string]bool) (found, active bool) {
+	for _, link := range r.state.schema.Links {
+		if link.From != pad {
+			continue
+		}
+		for _, s := range r.sinks {
+			if link.To == schema.NewPad(s.node.node.Name, s.index) {
+				found, active = true, active || !s.ended
+			}
+		}
+		if seen[link.To.Node] {
+			continue
+		}
+		seen[link.To.Node] = true
+		for _, output := range r.state.nodes[link.To.Node].outputs {
+			f, a := r.reaches(output.Pad, seen)
+			found, active = found || f, active || a
+		}
+	}
+	return found, active
 }
 
 // targetsEnded returns whether there are targets, and all of them have ended
@@ -387,6 +466,7 @@ func (r *run) closePads(s *source) error {
 // flush ends the sources, and passes the frames which are in the graph to the
 // targets
 func (r *run) flush() error {
+	r.deadline = time.Now().Add(flushTime)
 	for _, s := range r.sources {
 		if err := r.closePads(s); err != nil {
 			return err
@@ -402,7 +482,7 @@ func (r *run) flush() error {
 	}) {
 		return nil
 	}
-	for deadline := time.Now().Add(flushTime); time.Now().Before(deadline); {
+	for time.Now().Before(r.deadline) {
 		if ended, waiting, err := r.request(); ended || waiting || err != nil || r.targetsEnded() {
 			return err
 		}

@@ -573,3 +573,22 @@ func Test_avutil_log_capture_panic(t *testing.T) {
 	})
 	assert.Empty(t, AVUtil_log_capture(AV_LOG_ERROR, func() {}))
 }
+
+func Test_avutil_log_capture_only(t *testing.T) {
+	var sent []string
+	AVUtil_log_set_callback(func(_ AVLog, message string, _ any) { sent = append(sent, message) })
+	defer AVUtil_log_set_callback(nil)
+	lines := AVUtil_log_capture_only(AV_LOG_ERROR, func() {
+		AVUtil_log(nil, AV_LOG_WARNING, "dropped\n")
+		AVUtil_log(nil, AV_LOG_ERROR, "captured\n")
+
+		// What's in it is as it is on its own
+		AVUtil_log_capture(AV_LOG_ERROR, func() { AVUtil_log(nil, AV_LOG_WARNING, "inner\n") })
+		AVUtil_log(nil, AV_LOG_WARNING, "dropped again\n")
+	})
+	AVUtil_log(nil, AV_LOG_WARNING, "after\n")
+	if assert.Len(t, lines, 1) {
+		assert.Equal(t, "captured", lines[0].Message)
+	}
+	assert.Equal(t, []string{"inner\n", "after\n"}, sent)
+}
