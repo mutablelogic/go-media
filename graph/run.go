@@ -111,6 +111,7 @@ func (g *Graph) start(cancel context.CancelFunc) (*run, error) {
 		return nil, v.Err()
 	}
 	if b.checkEncoders(&g.state, v); len(v.Problems) > 0 {
+		b.release()
 		b.close()
 		return nil, v.Err()
 	}
