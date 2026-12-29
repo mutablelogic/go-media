@@ -2,7 +2,6 @@ package manager
 
 import (
 	// Packages
-	schema "github.com/mutablelogic/go-media/profile/schema"
 	trace "go.opentelemetry.io/otel/trace"
 )
 
@@ -14,15 +13,12 @@ type Opt func(*opt) error
 
 type opt struct {
 	tracer trace.Tracer
-	schema string
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
 func (o *opt) apply(opt []Opt) error {
-	o.defaults()
-
 	// Apply options
 	for _, fn := range opt {
 		if err := fn(o); err != nil {
@@ -32,10 +28,6 @@ func (o *opt) apply(opt []Opt) error {
 
 	// Return success
 	return nil
-}
-
-func (o *opt) defaults() {
-	o.schema = schema.DefaultSchema
 }
 
 ////////////////////////////////////////////////////////////////////////////////

@@ -35,9 +35,3 @@ Returns a list of all available codecs (encoders and decoders). Filter by
 
 Returns the codec details for the specified name. Tries an encoder first,
 then a decoder, unless `is_encoder` is set to require one direction.
-
-## Audio Profiles
-
-### POST /audio
-
-Create a new audio profile. The request body should contain the codec name and any options for the profile.
