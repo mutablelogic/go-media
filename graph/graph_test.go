@@ -538,6 +538,9 @@ func many(t *testing.T) *reader.Reader {
 	require.NoError(t, w.Close())
 	r, err := reader.Open(path)
 	require.NoError(t, err)
+
+	// Before its directory is removed, which Windows doesn't do to an open file
+	t.Cleanup(func() { r.Close() })
 	return r
 }
 
