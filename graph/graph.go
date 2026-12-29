@@ -122,6 +122,7 @@ func (g *Graph) AddSource(name string, r *reader.Reader, opts ...SourceOpt) (*No
 	}
 	n := &Node{reader: r}
 	return g.add(schema.NewSource(name), n, func() (err error) {
+		n.live, n.shared = o.live || r.IsDevice(), o.shared
 		n.outputs, err = sourcePads(name, r, o)
 		return err
 	})

@@ -350,6 +350,17 @@ func (r *Reader) Format() *profile.Format {
 	return profile.NewInputFormat(r.input.Input())
 }
 
+// IsDevice returns true if the media is from a device which captures it, such as
+// a camera or microphone. FFmpeg's "lavfi" device, which makes it with filters,
+// isn't one.
+func (r *Reader) IsDevice() bool {
+	if r.input == nil {
+		return false
+	}
+	format := r.input.Input()
+	return format != nil && format.IsDevice() && format.Name() != "lavfi"
+}
+
 // Return every stream in the media file as profiles, keyed by their real
 // stream index — mirroring the shape writer.WithProfile expects, so a
 // caller can remux the whole container directly without dropping any

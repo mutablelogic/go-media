@@ -46,7 +46,8 @@ const flushTime = 2 * time.Second
 // filters do, as with "trim", or its function returns io.EOF. The graph is
 // validated first.
 //
-// Timestamps start at zero, from the start of each source. Video is encoded
+// Timestamps start at zero, from the start of each source, or of the first of
+// those with WithSharedClock. A device starts at its first frame. Video is encoded
 // at the timestamps which the graph gives its frames, to the nearest one of
 // the profile's frame rate, and a frame which is too close to the last is left
 // out.
@@ -60,6 +61,10 @@ const flushTime = 2 * time.Second
 // Writers are closed when the graph stops, so their output is complete. To run
 // it again, replace the targets which have writers: a source is read from its
 // start, which is an error when it ended and can't seek.
+//
+// A source is read as the graph needs it, except for a device, or one with
+// WithLive, which doesn't wait: when the graph is more than a second behind,
+// its oldest frames are left out.
 //
 // The graph can't be changed, or validated, while it runs. A target's function
 // is called from the goroutine Run is called from, and doesn't keep the frame.
@@ -128,11 +133,12 @@ func (g *Graph) start(cancel context.CancelFunc) (*run, error) {
 // open makes the sources and sinks, with the sources at their start, then
 // opens the writers
 func (r *run) open() error {
+	shared := new(clock)
 	for _, n := range r.state.list() {
 		if n.node.Type != schema.NodeSource {
 			continue
 		}
-		s := newSource(n, r.build.sources)
+		s := newSource(n, r.build.sources, shared)
 		if len(s.pads) == 0 {
 			continue
 		} else if err := s.rewind(); err != nil {
@@ -191,7 +197,7 @@ func (r *run) openTarget(n *Node) error {
 // loop passes frames through the graph
 func (r *run) loop(ctx context.Context) error {
 	for _, s := range r.sources {
-		s.start(ctx)
+		s.run(ctx)
 	}
 	for {
 		if err := ctx.Err(); err != nil {

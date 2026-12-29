@@ -31,6 +31,9 @@ type Node struct {
 
 	profiles map[schema.MediaType]profile.Profile // For a writer without streams
 
+	live   bool // A source which can't wait
+	shared bool // A source whose clock others share
+
 	ran   bool // A source which has been read, or a target whose writer is closed
 	ended bool // A source which was read to its end
 }
@@ -44,6 +47,8 @@ type Pad struct {
 
 type sourceOpts struct {
 	streams []int
+	live    bool
+	shared  bool
 }
 
 // SourceOpt is an option for a source
@@ -60,6 +65,27 @@ func WithStreams(index ...int) SourceOpt {
 			return gomedia.ErrBadParameter.With("no streams are chosen")
 		}
 		o.streams = append(o.streams, index...)
+		return nil
+	}
+}
+
+// WithLive says that a source can't be made to wait, such as a stream of a
+// live event, as a device can't. It's read as fast as it produces frames, and
+// when the graph is more than a second behind, the oldest are left out.
+func WithLive() SourceOpt {
+	return func(o *sourceOpts) error {
+		o.live = true
+		return nil
+	}
+}
+
+// WithSharedClock says that a source's timestamps are from the same clock as
+// those of the graph's other sources with this option, such as recordings of
+// one event, so the time between them is kept. The first of them to start is
+// at zero. Without it, each source starts at zero.
+func WithSharedClock() SourceOpt {
+	return func(o *sourceOpts) error {
+		o.shared = true
 		return nil
 	}
 }

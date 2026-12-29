@@ -22,7 +22,7 @@ type source struct {
 	node   *Node
 	pads   map[int]*sourcePad // By stream
 	first  int                // The stream which starts first
-	begin  time.Duration      // When it starts
+	start  time.Duration      // When it starts
 	frames chan frame.Frame   // Closed when it's stopped
 	err    error              // Why it stopped, once frames is closed
 	stop   context.CancelFunc
@@ -34,9 +34,18 @@ type sourcePad struct {
 	ctx      *ff.AVFilterContext
 	timebase ff.AVRational // The buffer source's
 	rate     ff.AVRational // Of video's frames, or 0/1 when it isn't known
-	begin    time.Duration // The source's, which timestamps are from
+	clock    *clock        // The source's
 	next     int64         // When the last frame ends, in the timebase
 	closed   bool
+}
+
+// clock is when timestamps are from. It's the earliest start of the sources
+// which have it, or for a live source, which may have started long before the
+// graph runs, the first frame's.
+type clock struct {
+	begin time.Duration
+	set   bool
+	live  bool
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -48,22 +57,26 @@ const maxFrames = 8
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext) *source {
+func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *clock) *source {
 	s := &source{node: n, pads: make(map[int]*sourcePad), frames: make(chan frame.Frame, maxFrames), stop: func() {}}
-	s.begin = math.MaxInt64
+	s.start = math.MaxInt64
+	from := new(clock)
+	if n.shared {
+		from = shared
+	}
 	for _, pad := range n.outputs {
 		ctx := sources[pad.Pad]
 		if ctx == nil {
 			continue
 		}
 		index, _ := pad.Pad.Index()
-		s.pads[index] = &sourcePad{ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index)}
-		if begin := n.reader.StartTime(index); begin < s.begin {
-			s.first, s.begin = index, begin
+		s.pads[index] = &sourcePad{ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index), clock: from}
+		if start := n.reader.StartTime(index); start < s.start {
+			s.first, s.start = index, start
 		}
 	}
-	for _, p := range s.pads {
-		p.begin = s.begin
+	if len(s.pads) > 0 {
+		from.add(s.start, n.live)
 	}
 	return s
 }
@@ -71,40 +84,85 @@ func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext) *source {
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// rewind seeks to the start of a source which a run has read. One which didn't
-// end, such as a device, goes on from where it is when it can't seek.
+// add adds a source which has the clock, and when it starts
+func (c *clock) add(start time.Duration, live bool) {
+	if c.live = c.live || live; c.live {
+		c.set = false
+	} else if !c.set || start < c.begin {
+		c.begin, c.set = start, true
+	}
+}
+
+// from returns a timestamp from when the clock begins, which is at the first
+// for a live source
+func (c *clock) from(ts int64, in, out ff.AVRational) int64 {
+	ns := ff.AVUtil_rational(1, int(time.Second))
+	if !c.set {
+		c.begin, c.set = time.Duration(ff.AVUtil_rational_rescale_q(ts, in, ns)), true
+	}
+	return ff.AVUtil_rational_rescale_q(ts, in, out) - ff.AVUtil_rational_rescale_q(int64(c.begin), ns, out)
+}
+
+// rewind seeks to the start of a source which a run has read. A live
+// source which didn't end goes on from where it is, as does one which can't
+// seek.
 func (s *source) rewind() error {
-	if !s.node.ran {
+	if !s.node.ran || (s.node.live && !s.node.ended) {
 		return nil
 	}
-	if err := logged(func() error { return s.node.reader.Seek(s.first, s.begin) }); err != nil && s.node.ended {
+	if err := logged(func() error { return s.node.reader.Seek(s.first, s.start) }); err != nil && s.node.ended {
 		return fmt.Errorf("the source ended when the graph ran, and can't be read from its start: %w", err)
 	}
 	return nil
 }
 
-// start reads frames in a goroutine, until the source ends or is stopped
-func (s *source) start(ctx context.Context) {
+// run reads frames in a goroutine, until the source ends or is stopped
+func (s *source) run(ctx context.Context) {
 	ctx, s.stop = context.WithCancel(ctx)
+
+	// Pass a frame to the graph, which waits until it has room
+	send := func(f frame.Frame) error {
+		select {
+		case s.frames <- f:
+			return nil
+		case <-ctx.Done():
+			f.Close()
+			return ctx.Err()
+		}
+	}
+	if !s.node.live {
+		go func() {
+			defer close(s.frames)
+			s.err = s.decode(ctx, send)
+		}()
+		return
+	}
+
+	// Read without waiting, and pass frames from the queue
+	queue := newLiveQueue()
+	go func() {
+		defer queue.close()
+		s.err = s.decode(ctx, func(f frame.Frame) error {
+			queue.push(f, time.Now())
+			return nil
+		})
+	}()
 	go func() {
 		defer close(s.frames)
-		s.err = s.decode(ctx)
+		for f, ok := queue.pop(); ok; f, ok = queue.pop() {
+			send(f) // Closes the frame when the source is stopped
+		}
 	}()
 }
 
-func (s *source) decode(ctx context.Context) error {
+// decode calls a function with each frame, which it owns
+func (s *source) decode(ctx context.Context, fn reader.FrameFn) error {
 	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
 		ref, err := refFrame(f)
 		if err != nil {
 			return err
 		}
-		select {
-		case s.frames <- ref:
-			return nil
-		case <-ctx.Done():
-			ref.Close()
-			return ctx.Err()
-		}
+		return fn(ref)
 	})
 	if err != nil {
 		return err
@@ -150,8 +208,7 @@ func (p *sourcePad) prepare(f *ff.AVFrame) error {
 	// The decoder's estimate, or when it has none, the end of the last frame
 	pts, tick := p.next, int64(0)
 	if ts := f.BestEffortTs(); ts != int64(ff.AV_NOPTS_VALUE) {
-		begin := ff.AVUtil_rational_rescale_q(int64(p.begin), ff.AVUtil_rational(1, int(time.Second)), p.timebase)
-		pts = ff.AVUtil_rational_rescale_q(ts, f.TimeBase(), p.timebase) - begin
+		pts = p.clock.from(ts, f.TimeBase(), p.timebase)
 		tick = ff.AVUtil_rational_rescale_q(1, f.TimeBase(), p.timebase) + 1
 	}
 	var duration int64
