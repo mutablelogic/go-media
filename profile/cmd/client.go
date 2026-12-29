@@ -19,7 +19,6 @@ type ClientCommands struct {
 	ClientSampleFormatCommands
 	ClientChannelLayoutCommands
 	ClientDeviceCommands
-	ClientProfileCommands
 }
 
 ///////////////////////////////////////////////////////////////////////////////

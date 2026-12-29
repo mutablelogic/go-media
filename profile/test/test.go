@@ -8,20 +8,10 @@ import (
 
 	// Packages
 	manager "github.com/mutablelogic/go-media/profile/manager"
-	pg "github.com/mutablelogic/go-pg"
-	test "github.com/mutablelogic/go-pg/pkg/test"
 )
 
 ///////////////////////////////////////////////////////////////////////////////
 // GLOBALS
-
-const (
-	// Set to connect to an already-running Postgres instead of starting a
-	// Docker testcontainer - for CI on platforms without a fast Docker
-	// daemon (macOS, Windows), mirroring how other mutablelogic projects
-	// provision a native Postgres for tests on those runners.
-	envTestDatabaseURL = "GOMEDIA_TEST_DATABASE_URL"
-)
 
 var (
 	shared  *manager.Profile
@@ -61,65 +51,26 @@ func (r *cancelRegistry) LoadAndDelete(t *testing.T) (context.CancelFunc, bool) 
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-// Main is the test main function for tests. It starts up a container (or
-// connects to an existing database, if GOMEDIA_TEST_DATABASE_URL is set)
-// and runs the tests, providing a manager instance to each test.
+// Main is the test main function for tests. It creates a manager, which each
+// test gets from Begin, and runs the tests.
 func Main(m *testing.M, setup func(*manager.Profile) (func(), error), opts ...manager.Opt) {
-	run := func(pool pg.PoolConn) (func(), error) {
-		profile, err := manager.New(context.Background(), pool, opts...)
-		if err != nil {
-			return nil, err
-		}
-		shared = profile
-
-		teardown := func() {}
-		if setup != nil {
-			if teardown_, err := setup(profile); err != nil {
-				return nil, err
-			} else if teardown_ != nil {
-				teardown = teardown_
-			}
-		}
-
-		return func() {
-			shared = nil
-			teardown()
-		}, nil
-	}
-
-	if url := os.Getenv(envTestDatabaseURL); url != "" {
-		os.Exit(mainWithURL(url, m, run))
-		return
-	}
-
-	test.Main(m, run)
+	os.Exit(run(m, setup, opts...))
 }
 
-// mainWithURL connects to an already-running Postgres instead of starting a
-// testcontainer, and otherwise follows the same setup/run/teardown sequence
-// as go-pg/pkg/test.Main.
-func mainWithURL(url string, m *testing.M, setup func(pg.PoolConn) (func(), error)) int {
-	ctx := context.Background()
-	pool, err := pg.NewPool(ctx, pg.WithURL(url))
+func run(m *testing.M, setup func(*manager.Profile) (func(), error), opts ...manager.Opt) int {
+	profile, err := manager.New(context.Background(), opts...)
 	if err != nil {
 		panic(err)
 	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		panic(err)
-	}
-
-	cleanup := func() {}
 	if setup != nil {
-		cleanup_, err := setup(pool)
-		if err != nil {
+		if teardown, err := setup(profile); err != nil {
 			panic(err)
-		} else if cleanup_ != nil {
-			cleanup = cleanup_
+		} else if teardown != nil {
+			defer teardown()
 		}
 	}
-	defer cleanup()
-
+	shared = profile
+	defer func() { shared = nil }()
 	return m.Run()
 }
 

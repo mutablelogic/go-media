@@ -6,7 +6,7 @@ import (
 	"strconv"
 
 	// Packages
-	pg "github.com/mutablelogic/go-pg"
+	gomedia "github.com/mutablelogic/go-media"
 	types "github.com/mutablelogic/go-server/pkg/types"
 )
 
@@ -48,7 +48,7 @@ type Task interface {
 // State means "don't filter by state".
 type TaskListRequest struct {
 	State *State `json:"state,omitempty" help:"Filter by lifecycle state." enum:"not_started,running,cancelled,error,done" example:"running"`
-	pg.OffsetLimit
+	gomedia.OffsetLimit
 }
 
 // TaskList is a snapshot of the tasks tracked by a Manager matching a

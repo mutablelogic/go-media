@@ -4,7 +4,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media/gomedia/cmd"
@@ -16,8 +15,6 @@ import (
 	task "github.com/mutablelogic/go-media/task/cmd"
 	taskhttphandler "github.com/mutablelogic/go-media/task/httphandler"
 	taskmanager "github.com/mutablelogic/go-media/task/manager"
-	pg "github.com/mutablelogic/go-pg"
-	pgcmd "github.com/mutablelogic/go-pg/pkg/cmd"
 	server "github.com/mutablelogic/go-server"
 	servercmd "github.com/mutablelogic/go-server/pkg/cmd"
 	httprouter "github.com/mutablelogic/go-server/pkg/httprouter"
@@ -36,7 +33,6 @@ type CLI struct {
 }
 
 type RunServer struct {
-	pgcmd.PostgresFlags
 	servercmd.RunServer
 }
 
@@ -44,19 +40,11 @@ type RunServer struct {
 // PUBLIC METHODS
 
 func (runner *RunServer) Run(ctx server.Cmd) error {
-	// Connect to the database, if configured
-	conn, err := runner.PostgresFlags.Connect(ctx)
-	if err != nil {
-		return err
-	} else if conn == nil {
-		return fmt.Errorf("database connection is required")
-	}
-
 	// Log the server configuration
 	ctx.Logger().InfoContext(ctx.Context(), "starting profile server", "name", ctx.Name(), "version", ctx.Version())
 
 	// Create the managers, run the server, and return any error
-	return runner.WithProfileManager(ctx, conn, func(profiles *profilemanager.Profile) error {
+	return runner.WithProfileManager(ctx, func(profiles *profilemanager.Profile) error {
 		return runner.WithTaskManager(ctx, func(tasks *taskmanager.Manager) error {
 			return runner.WithMediaManager(ctx, profiles, tasks, func(media *mediamanager.Media) error {
 				// Create an error context - which will cancel any other goroutine on exit
@@ -67,7 +55,6 @@ func (runner *RunServer) Run(ctx server.Cmd) error {
 					ctx.Logger().DebugContext(ctx.Context(), "registering http handlers")
 					return errors.Join(
 						profilehttphandler.RegisterCapabilityHandlers(profiles, router),
-						profilehttphandler.RegisterAudioProfileHandlers(profiles, router),
 						taskhttphandler.RegisterTaskHandlers(tasks, router),
 						mediahttphandler.RegisterMetadataHandlers(media, router),
 						mediahttphandler.RegisterEncoderHandlers(media, tasks, router),
@@ -99,10 +86,10 @@ func (runner *RunServer) Run(ctx server.Cmd) error {
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-func (runner *RunServer) WithProfileManager(ctx server.Cmd, conn pg.PoolConn, fn func(*profilemanager.Profile) error) error {
+func (runner *RunServer) WithProfileManager(ctx server.Cmd, fn func(*profilemanager.Profile) error) error {
 	// Create a manager and then call the function with the manager, returning any error
 	opts := []profilemanager.Opt{profilemanager.WithTracer(ctx.Tracer())}
-	if manager, err := profilemanager.New(ctx.Context(), conn, opts...); err != nil {
+	if manager, err := profilemanager.New(ctx.Context(), opts...); err != nil {
 		return err
 	} else {
 		return fn(manager)

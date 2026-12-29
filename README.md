@@ -142,8 +142,8 @@ make test-gomedia     # the go-media package, task/..., profile/..., gomedia/...
 ### Command-Line Tool
 
 ```bash
-# Run the server, which keeps its profiles and tasks in PostgreSQL
-gomedia run --url postgres://user@localhost/gomedia   # or set PG_URL
+# Run the server
+gomedia run
 
 # Probe a media file, or a URL or device, for its container format, streams and metadata
 gomedia probe-media <file>
@@ -160,8 +160,7 @@ gomedia sampleformats
 gomedia channellayouts
 gomedia devices
 
-# Manage audio profiles, and tasks
-gomedia audio-profile-create
+# Manage tasks
 gomedia tasks
 gomedia task-events
 ```
@@ -282,7 +281,7 @@ reader/, writer/, frame/   # Reading and decoding, encoding and writing, and fra
 segmenter/           # Segmenting and classifying audio, using reader/ (see its README)
 thumbnailer/         # Finding the scenes and thumbnails of a video, using reader/
 
-profile/             # Codecs, formats and devices, and audio profiles kept in PostgreSQL
+profile/             # Codecs, formats and devices, and profiles for encoding
 task/                # Running and tracking tasks, such as probes and encodes
 
 gomedia/

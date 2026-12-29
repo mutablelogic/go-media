@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/mutablelogic/go-pg"
 	"github.com/mutablelogic/go-server/pkg/httpresponse"
 )
 
@@ -78,11 +77,6 @@ func HTTPErr(err error) error {
 	var httpErr httpresponse.Err
 	if errors.As(err, &httpErr) {
 		return err
-	}
-
-	// Check for database error
-	if pg.IsDatabaseError(err) {
-		return pg.HTTPError(err)
 	}
 
 	// Check for gomedia error

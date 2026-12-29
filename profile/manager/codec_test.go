@@ -4,10 +4,10 @@ import (
 	"testing"
 
 	// Packages
+	gomedia "github.com/mutablelogic/go-media"
 	schema "github.com/mutablelogic/go-media/profile/schema"
 	test "github.com/mutablelogic/go-media/profile/test"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	pg "github.com/mutablelogic/go-pg"
 	types "github.com/mutablelogic/go-server/pkg/types"
 	require "github.com/stretchr/testify/require"
 )
@@ -227,7 +227,7 @@ func TestListCodecsPaging(t *testing.T) {
 		limit := uint64(2)
 		resp, err := mgr.ListCodecs(ctx, schema.CodecListRequest{
 			Type:        audioType,
-			OffsetLimit: pg.OffsetLimit{Offset: 2, Limit: &limit},
+			OffsetLimit: gomedia.OffsetLimit{Offset: 2, Limit: &limit},
 		})
 		require.NoError(err)
 		require.NotNil(resp)
@@ -244,7 +244,7 @@ func TestListCodecsPaging(t *testing.T) {
 		limit := uint64(10)
 		resp, err := mgr.ListCodecs(ctx, schema.CodecListRequest{
 			Type:        audioType,
-			OffsetLimit: pg.OffsetLimit{Offset: offset, Limit: &limit},
+			OffsetLimit: gomedia.OffsetLimit{Offset: offset, Limit: &limit},
 		})
 		require.NoError(err)
 		require.Equal(full.Count, resp.Count)
@@ -258,7 +258,7 @@ func TestListCodecsPaging(t *testing.T) {
 
 		resp, err := mgr.ListCodecs(ctx, schema.CodecListRequest{
 			Type:        audioType,
-			OffsetLimit: pg.OffsetLimit{Offset: full.Count + 10},
+			OffsetLimit: gomedia.OffsetLimit{Offset: full.Count + 10},
 		})
 		require.NoError(err)
 		require.Equal(full.Count, resp.Count)
@@ -271,7 +271,7 @@ func TestListCodecsPaging(t *testing.T) {
 		limit := uint64(0)
 		resp, err := mgr.ListCodecs(ctx, schema.CodecListRequest{
 			Type:        audioType,
-			OffsetLimit: pg.OffsetLimit{Limit: &limit},
+			OffsetLimit: gomedia.OffsetLimit{Limit: &limit},
 		})
 		require.NoError(err)
 		require.Equal(full.Count, resp.Count)
