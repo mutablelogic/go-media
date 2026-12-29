@@ -381,9 +381,12 @@ func (r *Reader) Streams() map[int]profile.Profile {
 
 // CheckDecoder returns an error when a stream's frames can't be decoded, as
 // there's no decoder for its codec, or it doesn't accept the codec's
-// parameters. It opens the decoder, without reading any packets.
+// parameters. It opens the decoder, without reading any packets. It's also an
+// error while Decode is reading, rather than waiting for it to end.
 func (r *Reader) CheckDecoder(stream int) error {
-	r.Lock()
+	if !r.TryLock() {
+		return gomedia.ErrBadParameter.With("the reader is being read")
+	}
 	defer r.Unlock()
 	if r.input == nil {
 		return gomedia.ErrInternalError.With("reader is closed")

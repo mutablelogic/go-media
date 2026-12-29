@@ -86,7 +86,9 @@ func (l *AVFilterLink) SampleRate() int {
 	return int(l.sample_rate)
 }
 
-// Return the channel layout of audio frames
+// Return the channel layout of audio frames. It's the link's, so it isn't
+// valid once the graph is freed, and isn't freed with
+// AVUtil_channel_layout_uninit.
 func (l *AVFilterLink) ChannelLayout() AVChannelLayout {
 	return AVChannelLayout(l.ch_layout)
 }

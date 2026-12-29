@@ -19,7 +19,9 @@ import (
 // target's writer is linked: an output which isn't used ends with a
 // "nullsink" or "anullsink" filter. When they are, the graph is built as it
 // is to run, without reading its sources, or writing the files which filters
-// such as "psnr" have.
+// such as "psnr" have. A filter which reads a file of its own, such as "movie",
+// opens it, and may read some of it, as adding the filter does. A source whose
+// reader is being read is a problem.
 func (g *Graph) Validate() (*schema.Validation, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
