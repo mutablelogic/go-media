@@ -508,3 +508,22 @@ func TestWriter_VideoTimestamps(t *testing.T) {
 		}
 	}
 }
+
+func TestWriter_Streams(t *testing.T) {
+	audio := audioStream(t)
+	w, err := writer.NewWriter(new(bytes.Buffer), profile.OutputWithName("matroska"), writer.WithProfile(3, audio))
+	if err != nil {
+		t.Fatalf("NewWriter: %v", err)
+	}
+	defer w.Close()
+	streams := w.Streams()
+	if len(streams) != 1 || streams[3] != profile.Profile(audio) {
+		t.Fatalf("Streams: got %v", streams)
+	}
+
+	// It's a copy
+	delete(streams, 3)
+	if len(w.Streams()) != 1 {
+		t.Fatal("Streams: the writer's streams were changed")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	// Packages
+	gomedia "github.com/mutablelogic/go-media"
 	schema "github.com/mutablelogic/go-media/graph/schema"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
@@ -204,4 +205,36 @@ func TestParse_LabelReuse(t *testing.T) {
 		assert.Contains(t, links(g), map[bool]string{true: "d:0 -> c:0", false: "b:0 -> c:0"}[g.Node("d") != nil], text)
 		roundTrip(t, g)
 	}
+}
+
+// With how many pads each filter has, a chain links them all
+func TestParseFunc(t *testing.T) {
+	counts := map[string][2]int{"split": {1, 2}, "hstack": {2, 1}, "scale": {1, 1}, "nullsink": {1, 0}}
+	pads := func(node schema.Node) (int, int, error) {
+		n, ok := counts[node.Filter]
+		if !ok {
+			return 0, 0, gomedia.ErrNotFound.With(node.Filter)
+		}
+		return n[0], n[1], nil
+	}
+	for _, test := range []struct {
+		text string
+		want []string
+	}{
+		{"split,hstack", []string{"split0:0 -> hstack0:0", "split0:1 -> hstack0:1"}},
+		{"split[a],[b]hstack", []string{"split0:1 -> hstack0:1"}},
+		{"split,scale,hstack", []string{"split0:0 -> scale0:0", "scale0:0 -> hstack0:0"}},
+		{"nullsink,scale", nil},
+	} {
+		g := schema.New()
+		require.NoError(t, g.ParseFunc(test.text, pads), test.text)
+		assert.Equal(t, test.want, links(g), test.text)
+	}
+
+	g := schema.New()
+	assert.ErrorIs(t, g.ParseFunc("scale,missing", pads), gomedia.ErrNotFound)
+	assert.ErrorIs(t, g.ParseFunc("[a][b]scale", pads), gomedia.ErrBadParameter)
+	assert.ErrorIs(t, g.ParseFunc("nullsink[a]", pads), gomedia.ErrBadParameter)
+	assert.ErrorIs(t, g.ParseFunc("scale,", pads), gomedia.ErrBadParameter)
+	assert.Empty(t, g.Nodes)
 }
