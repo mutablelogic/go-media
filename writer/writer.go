@@ -189,17 +189,28 @@ func (w *Writer) Close() error {
 	// through the embedded Encoder's callback (writePacket), which takes
 	// the same lock itself on every call - holding it here too would
 	// deadlock.
-	if w.header && w.output != nil {
-		for stream := range w.streams {
-			if err := w.Flush(stream); err != nil && !errors.Is(err, io.EOF) {
-				result = errors.Join(result, err)
-			}
+	w.Lock()
+	streams := w.streams
+	if !w.header || w.output == nil {
+		streams = nil
+	}
+	w.Unlock()
+	for stream := range streams {
+		if err := w.Flush(stream); err != nil && !errors.Is(err, io.EOF) {
+			result = errors.Join(result, err)
 		}
 	}
 
 	// Mutex lock to ensure thread safety
 	w.Lock()
 	defer w.Unlock()
+	return errors.Join(result, w.close())
+}
+
+// close writes the trailer, and releases resources, with the writer locked, or
+// before it's returned from a constructor
+func (w *Writer) close() error {
+	var result error
 
 	// Write the trailer only if header was successfully written and the
 	// context hasn't already been freed by a prior Close call.
@@ -251,6 +262,8 @@ func (w *Writer) Close() error {
 // and writes the header. The writer is closed
 // when there's an error in setting them up.
 func (w *Writer) Open(streams map[int]profile.Profile) error {
+	w.Lock()
+	defer w.Unlock()
 	if w.output == nil {
 		return gomedia.ErrBadParameter.With("the writer is closed")
 	} else if len(w.streams) > 0 {
@@ -270,7 +283,7 @@ func (w *Writer) Open(streams map[int]profile.Profile) error {
 	w.streams = maps.Clone(streams)
 	if w.avio == nil {
 		if err := ff.AVFormat_open_output(w.output, w.filename); err != nil {
-			return errors.Join(err, w.Close())
+			return errors.Join(err, w.close())
 		}
 	}
 	_, err := w.open()
@@ -293,6 +306,8 @@ func (w *Writer) Output() *profile.Output {
 // Streams returns the profile of each stream, by its id. There are none
 // before Open, for a writer which was made without any.
 func (w *Writer) Streams() map[int]profile.Profile {
+	w.Lock()
+	defer w.Unlock()
 	return maps.Clone(w.streams)
 }
 
@@ -429,20 +444,20 @@ func (writer *Writer) open() (*Writer, error) {
 
 	// Bail out if any stream failed to be created
 	if result != nil {
-		return nil, errors.Join(result, writer.Close())
+		return nil, errors.Join(result, writer.close())
 	}
 
 	// Build the format-level options dictionary from the output profile
 	dict, err := dictFromOpts(writer.format.Opts)
 	if err != nil {
-		return nil, errors.Join(err, writer.Close())
+		return nil, errors.Join(err, writer.close())
 	}
 	defer ff.AVUtil_dict_free(dict)
 
 	// Allocate metadata dictionary
 	metadata := ff.AVUtil_dict_alloc()
 	if metadata == nil {
-		return nil, errors.Join(gomedia.ErrInternalError.With("unable to allocate metadata dictionary"), writer.Close())
+		return nil, errors.Join(gomedia.ErrInternalError.With("unable to allocate metadata dictionary"), writer.close())
 	}
 	// Note: No defer free - ownership transferred to output context via SetMetadata
 
@@ -456,9 +471,9 @@ func (writer *Writer) open() (*Writer, error) {
 			// Create stream
 			stream := ff.AVFormat_new_stream(writer.output, nil)
 			if stream == nil {
-				return nil, errors.Join(gomedia.ErrInternalError.Withf("failed to allocate stream for artwork"), writer.Close())
+				return nil, errors.Join(gomedia.ErrInternalError.Withf("failed to allocate stream for artwork"), writer.close())
 			} else if config, _, err := image.DecodeConfig(bytes.NewReader(entry.Bytes())); err != nil {
-				return nil, errors.Join(gomedia.ErrBadParameter.Withf("failed to decode artwork image: %w", err), writer.Close())
+				return nil, errors.Join(gomedia.ErrBadParameter.Withf("failed to decode artwork image: %w", err), writer.close())
 			} else {
 				stream.CodecPar().SetCodecType(ff.AVMEDIA_TYPE_VIDEO)
 				stream.CodecPar().SetCodecID(codecFromImageData(entry.Bytes()))
@@ -471,7 +486,7 @@ func (writer *Writer) open() (*Writer, error) {
 			// (its id is never set for artwork streams, so it stays 0)
 			key := stream.Index()
 			if _, exists := writer.artwork[key]; exists {
-				return nil, errors.Join(gomedia.ErrBadParameter.Withf("stream %d already has artwork", key), writer.Close())
+				return nil, errors.Join(gomedia.ErrBadParameter.Withf("stream %d already has artwork", key), writer.close())
 			} else {
 				writer.artwork[key] = entry.Bytes()
 			}
@@ -485,7 +500,7 @@ func (writer *Writer) open() (*Writer, error) {
 		if entry.Key() == gomedia.MetaChapter {
 			chapter, ok := entry.Any().(gomedia.Chapter)
 			if !ok {
-				return nil, errors.Join(gomedia.ErrBadParameter.With("chapter metadata entry's Any() is not a gomedia.Chapter"), writer.Close())
+				return nil, errors.Join(gomedia.ErrBadParameter.With("chapter metadata entry's Any() is not a gomedia.Chapter"), writer.close())
 			}
 			chapters = append(chapters, chapter)
 			continue
@@ -499,7 +514,7 @@ func (writer *Writer) open() (*Writer, error) {
 		// Set dictionary entry
 		if err := ff.AVUtil_dict_set(metadata, entry.Key(), entry.Value(), ff.AV_DICT_APPEND); err != nil {
 			ff.AVUtil_dict_free(metadata)
-			return nil, errors.Join(err, writer.Close())
+			return nil, errors.Join(err, writer.close())
 		}
 	}
 
@@ -509,7 +524,7 @@ func (writer *Writer) open() (*Writer, error) {
 	if len(chapters) > 0 {
 		cchapters, err := ff.AVFormat_new_chapters(writer.output, len(chapters))
 		if err != nil {
-			return nil, errors.Join(err, writer.Close())
+			return nil, errors.Join(err, writer.close())
 		}
 		for i, chapter := range chapters {
 			cchapters[i].SetId(int64(i))
@@ -526,7 +541,7 @@ func (writer *Writer) open() (*Writer, error) {
 			for key, value := range chapter.Metadata {
 				if err := ff.AVUtil_dict_set(dict, key, value, ff.AV_DICT_APPEND); err != nil {
 					ff.AVUtil_dict_free(dict)
-					return nil, errors.Join(err, writer.Close())
+					return nil, errors.Join(err, writer.close())
 				}
 			}
 			// Note: No defer free - ownership transferred via SetMetadata
@@ -537,14 +552,14 @@ func (writer *Writer) open() (*Writer, error) {
 	// Write the header, consuming recognized options from the dictionary
 	writer.output.SetMetadata(metadata)
 	if err := ff.AVFormat_write_header(writer.output, dict); err != nil {
-		return nil, errors.Join(err, writer.Close())
+		return nil, errors.Join(err, writer.close())
 	} else {
 		writer.header = true
 	}
 
 	// Any keys left in the dictionary were not recognized by the muxer
 	if keys := ff.AVUtil_dict_keys(dict); len(keys) > 0 {
-		return nil, errors.Join(gomedia.ErrBadParameter.Withf("invalid output options: %v", keys), writer.Close())
+		return nil, errors.Join(gomedia.ErrBadParameter.Withf("invalid output options: %v", keys), writer.close())
 	}
 
 	// Return the writer

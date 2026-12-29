@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -717,4 +719,73 @@ func TestNewWriter_CloseReleases(t *testing.T) {
 		}
 	}
 	t.Error("the io.Writer is still held after Close")
+}
+
+// waiting is a reader which has no data until it's released
+type waiting struct {
+	reading, release chan struct{}
+}
+
+func (r waiting) Read([]byte) (int, error) {
+	select {
+	case r.reading <- struct{}{}:
+	default:
+	}
+	<-r.release
+	return 0, io.EOF
+}
+
+// Closing a writer doesn't wait for a reader which is waiting for its input
+func TestClose_OtherReader(t *testing.T) {
+	r := waiting{make(chan struct{}, 1), make(chan struct{})}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if r, err := reader.NewReader(r); err == nil {
+			r.Close()
+		}
+	}()
+	<-r.reading
+	closed := make(chan error, 1)
+	go func() {
+		w, err := writer.NewWriter(new(bytes.Buffer), profile.OutputWithName("matroska"))
+		if err == nil {
+			err = w.Close()
+		}
+		closed <- err
+	}()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the writer is waiting for the reader")
+	}
+	close(r.release)
+	<-done
+}
+
+// A writer is closed as it's opened, more than once
+func TestOpen_Concurrent(t *testing.T) {
+	for range 20 {
+		w, err := writer.NewWriter(new(bytes.Buffer), profile.OutputWithName("matroska"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		streams := map[int]profile.Profile{0: audioStream(t)}
+		var wg sync.WaitGroup
+		for _, fn := range []func(){
+			func() { _ = w.Open(streams) },
+			func() { _ = w.Open(streams) },
+			func() { _ = w.Streams() },
+			func() { _ = w.Close() },
+		} {
+			wg.Go(fn)
+		}
+		wg.Wait()
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+	}
 }
