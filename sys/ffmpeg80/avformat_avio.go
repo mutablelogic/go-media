@@ -1,7 +1,6 @@
 package ffmpeg
 
 import (
-	"fmt"
 	"sync"
 	"unsafe"
 )
@@ -186,41 +185,30 @@ func AVFormat_avio_enum_protocols(opaque *uintptr, output bool) string {
 ////////////////////////////////////////////////////////////////////////////////
 // CALLBACKS
 
-//export avio_read_callback
-func avio_read_callback(userInfo unsafe.Pointer, buf *C.uint8_t, size C.int) C.int {
+// avio_callback returns a context's callback. The lock isn't held when it's
+// called, as it may wait, and contexts are made and freed meanwhile. Its own
+// is only freed once FFmpeg has finished with it.
+func avio_callback(name string, userInfo unsafe.Pointer) AVIOContextCallback {
 	lock.RLock()
 	defer lock.RUnlock()
-
-	ptr := uintptr(userInfo)
-	callback, ok := callbacks[ptr]
+	callback, ok := callbacks[uintptr(userInfo)]
 	if !ok {
-		panic("avio_read_callback: callback not found")
+		panic(name + ": callback not found")
 	}
-	return C.int(callback.Reader(cByteSlice(unsafe.Pointer(buf), size)))
+	return callback
+}
+
+//export avio_read_callback
+func avio_read_callback(userInfo unsafe.Pointer, buf *C.uint8_t, size C.int) C.int {
+	return C.int(avio_callback("avio_read_callback", userInfo).Reader(cByteSlice(unsafe.Pointer(buf), size)))
 }
 
 //export avio_write_callback
 func avio_write_callback(userInfo unsafe.Pointer, buf *C.const_char_t, size C.int) C.int {
-	lock.RLock()
-	defer lock.RUnlock()
-
-	ptr := uintptr(userInfo)
-	callback, ok := callbacks[ptr]
-	if !ok {
-		panic("avio_write_callback: callback not found " + fmt.Sprint(ptr))
-	}
-	return C.int(callback.Writer(cByteSlice(unsafe.Pointer(buf), size)))
+	return C.int(avio_callback("avio_write_callback", userInfo).Writer(cByteSlice(unsafe.Pointer(buf), size)))
 }
 
 //export avio_seek_callback
 func avio_seek_callback(userInfo unsafe.Pointer, offset C.int64_t, whence C.int) C.int64_t {
-	lock.RLock()
-	defer lock.RUnlock()
-
-	ptr := uintptr(userInfo)
-	callback, ok := callbacks[ptr]
-	if !ok {
-		panic("avio_seek_callback: callback not found")
-	}
-	return C.int64_t(callback.Seeker(int64(offset), int(whence)))
+	return C.int64_t(avio_callback("avio_seek_callback", userInfo).Seeker(int64(offset), int(whence)))
 }
