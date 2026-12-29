@@ -21,8 +21,9 @@ type liveQueue struct {
 	frames []liveFrame
 	size   int // Of the frames, in bytes
 
-	begin  time.Duration // The timestamp of the first frame which was read
-	begun  bool          // It has been read, though it may have been left out
+	begun  bool          // A frame has been read, though it may have been left out
+	begin  time.Duration // The timestamp of the first
+	timed  bool          // The first has a timestamp
 	closed bool
 }
 
@@ -70,8 +71,9 @@ func (q *liveQueue) close() {
 func (q *liveQueue) push(f frame.Frame, at time.Time) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if ts, ok := frameTime(f); ok && !q.begun {
-		q.begin, q.begun = ts, true
+	if !q.begun {
+		q.begun = true
+		q.begin, q.timed = frameTime(f)
 	}
 	size := frameSize(f)
 	q.frames = append(q.frames, liveFrame{f, at, size})
@@ -98,11 +100,11 @@ func (q *liveQueue) shift() frame.Frame {
 	return f.Frame
 }
 
-// start waits for the timestamp of the first frame which is read, and returns
-// false when the queue has ended without one, or it's cancelled
+// start waits for the first frame to be read, and returns its timestamp, or
+// false when it has none, the queue has ended without one, or it's cancelled
 func (q *liveQueue) start(ctx context.Context) (begin time.Duration, ok bool) {
-	ok = q.wait(ctx, func() bool {
-		begin = q.begin
+	q.wait(ctx, func() bool {
+		begin, ok = q.begin, q.timed
 		return q.begun
 	})
 	return begin, ok

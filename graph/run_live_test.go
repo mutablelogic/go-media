@@ -92,6 +92,22 @@ func Test_liveQueue_stalled(t *testing.T) {
 	assert.Equal(t, 10*time.Second, begin)
 }
 
+func Test_liveQueue_untimed(t *testing.T) {
+	q := newLiveQueue()
+	f, err := frame.NewVideoFrame(0)
+	require.NoError(t, err)
+	defer f.Close()
+	f.AVFrame.SetBestEffortTs(int64(ff.AV_NOPTS_VALUE))
+	q.push(f, time.Now())
+
+	// It isn't waited for
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, ok := q.start(ctx)
+	assert.False(t, ok)
+	assert.NoError(t, ctx.Err())
+}
+
 func Test_clock(t *testing.T) {
 	ms, us := ff.AVUtil_rational(1, 1000), ff.AVUtil_rational(1, 1000000)
 	c := new(clock)
