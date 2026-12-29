@@ -18,13 +18,26 @@ type parser struct {
 	text  string
 	pos   int
 	graph *Graph
-	links []Link          // In the order they're made
+	links []Link          // From labels, in the order they're made
+	joins []join          // From chains, in the order they're made
 	outs  map[string]Pad  // Outputs whose label isn't on an input yet
 	ins   map[string]Pad  // Inputs whose label isn't on an output yet
 	names map[string]bool // Nodes of the filters read so far
 	named map[string]bool // The graph's nodes, and those the text names with "@"
 	pads  PadsFunc        // How many pads a filter has, or nil when it isn't known
 	from  func(Pad) Pad   // The output pad a link is from, or nil when it's as it is
+}
+
+// join is where a chain links a filter to the next: each output pad without a
+// label or link to an input pad without one. Which those are is known once
+// all the text is read, as a label after it may name one of the pads.
+type join struct {
+	at       int // How many links from labels come before it
+	from, to string
+	fromPad  int // The first output pad without a label
+	toPad    int // The first input pad without a label
+	outputs  int // How many output pads there are, or -1 when it isn't known
+	inputs   int // How many input pads there are, or -1 when it isn't known
 }
 
 // PadsFunc returns how many input and output pads a filter node has, or an
@@ -149,10 +162,7 @@ func (p *parser) parse() error {
 
 	// Link the pads, now every filter is known. Cycles are checked once,
 	// for all the links.
-	for _, link := range p.links {
-		if p.from != nil {
-			link.From = p.from(link.From)
-		}
+	for _, link := range p.allLinks() {
 		if slices.Contains(p.graph.Links, link) {
 			continue
 		} else if err := p.graph.checkLink(link); err != nil {
@@ -166,10 +176,58 @@ func (p *parser) parse() error {
 	return nil
 }
 
+// allLinks returns the links from labels, with those from chains, which link
+// the pads that are left, where they were made
+func (p *parser) allLinks() []Link {
+	linked := make(map[Pad]bool) // Of either direction, by node, as "out" or "in"
+	key := func(direction string, pad Pad) Pad { return Pad{Node: direction + ":" + pad.Node, Pad: pad.Pad} }
+	for i := range p.links {
+		link := &p.links[i]
+		if p.from != nil {
+			link.From = p.from(link.From)
+		}
+		linked[key("out", link.From)], linked[key("in", link.To)] = true, true
+	}
+
+	// The next pad which isn't linked, from an index
+	next := func(direction, node string, index, count int) (int, bool) {
+		for ; count < 0 || index < count; index++ {
+			if !linked[key(direction, NewPad(node, index))] {
+				return index, true
+			}
+		}
+		return index, false
+	}
+
+	result := make([]Link, 0, len(p.links)+len(p.joins))
+	at := 0
+	for _, j := range p.joins {
+		result = append(result, p.links[at:j.at]...)
+		at = j.at
+		for {
+			from, ok := next("out", j.from, j.fromPad, j.outputs)
+			if !ok {
+				break
+			}
+			to, ok := next("in", j.to, j.toPad, j.inputs)
+			if !ok {
+				break
+			}
+			link := Link{From: NewPad(j.from, from), To: NewPad(j.to, to)}
+			linked[key("out", link.From)], linked[key("in", link.To)] = true, true
+			result = append(result, link)
+			if j.outputs < 0 || j.inputs < 0 {
+				break // One link, when how many there are isn't known
+			}
+		}
+	}
+	return append(result, p.links[at:]...)
+}
+
 // chain reads filters separated by ",", each of whose output pads without a
 // label are linked to the next filter's input pads without one
 func (p *parser) chain() error {
-	var carry []Pad // The previous filter's output pads without a label
+	var prev *join // From the previous filter
 	for first := true; ; first = false {
 		ins, err := p.labels()
 		if err != nil {
@@ -224,9 +282,8 @@ func (p *parser) chain() error {
 			return p.errorf("%v", err)
 		}
 
-		// How many pads it has: when that isn't known, one more than there
-		// are labels
-		inputs, outputs := len(ins)+1, len(outs)+1
+		// How many pads it has
+		inputs, outputs := -1, -1
 		if p.pads != nil {
 			if inputs, outputs, err = p.pads(*added); err != nil {
 				p.pos = start
@@ -247,8 +304,9 @@ func (p *parser) chain() error {
 				return err
 			}
 		}
-		for i := 0; i < len(carry) && len(ins)+i < inputs; i++ {
-			p.links = append(p.links, Link{From: carry[i], To: NewPad(node, len(ins)+i)})
+		if prev != nil {
+			prev.at, prev.to, prev.toPad, prev.inputs = len(p.links), node, len(ins), inputs
+			p.joins = append(p.joins, *prev)
 		}
 		for i, label := range outs {
 			if err := p.output(label, NewPad(node, i)); err != nil {
@@ -262,10 +320,7 @@ func (p *parser) chain() error {
 			return nil
 		}
 		p.pos++
-		carry = carry[:0]
-		for i := len(outs); i < outputs; i++ {
-			carry = append(carry, NewPad(node, i))
-		}
+		prev = &join{from: node, fromPad: len(outs), outputs: outputs}
 	}
 }
 

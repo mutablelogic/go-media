@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -480,4 +481,81 @@ func Test_Graph_Parse_again(t *testing.T) {
 	require.NoError(t, g.Parse("["+video+"][out:0];[cam:v][out:0]"))
 	assert.Len(t, links(g), 1)
 	assert.ErrorIs(t, g.Parse("[cam:a][out:0]"), gomedia.ErrBadParameter)
+}
+
+// A chain links the pads which no label names, before it or after it
+func Test_Graph_Parse_named_pads(t *testing.T) {
+	for text, want := range map[string][]string{
+		"split@s=3[h:1],hstack@h=3":     {"s:0->h:1", "s:1->h:0", "s:2->h:2"},
+		"[s:1]null@n;split@s,hstack@h":  {"s:1->n:0", "s:0->h:0"},
+		"split@s,hstack@h;[s:0]null@n":  {"s:1->h:0", "s:0->n:0"},
+		"split@s,hstack@h;color@c[h:0]": {"s:0->h:1", "c:0->h:0"},
+		"split@s,hstack@h":              {"s:0->h:0", "s:1->h:1"},
+	} {
+		g := graph.New()
+		require.NoError(t, g.Parse(text), text)
+		var got []string
+		for _, link := range g.Schema().Links {
+			got = append(got, link.From.String()+"->"+link.To.String())
+		}
+		assert.Equal(t, want, got, text)
+	}
+}
+
+// A pad without a name isn't a source's stream which has none
+func Test_Graph_no_pad_name(t *testing.T) {
+	g := newGraph(t)
+	_, err := g.AddSource("many", many(t))
+	require.NoError(t, err)
+	assert.Error(t, g.Link(schema.Pad{Node: "many"}, pad(t, "out:0")))
+	require.NoError(t, link(t, g, "many:1", "out:0"))
+	assert.Error(t, g.Unlink(schema.Pad{Node: "many"}, pad(t, "out:0")))
+	assert.Len(t, links(g), 1)
+}
+
+// many returns a reader with two audio streams
+func many(t *testing.T) *reader.Reader {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "many.mka")
+	var opts []writer.Opt
+	for i := range 2 {
+		audio, err := profile.NewAudioProfile("aac")
+		require.NoError(t, err)
+		require.NoError(t, audio.Set(profile.OptionSampleRate, uint64(44100)))
+		require.NoError(t, audio.Set(profile.OptionSampleFormat, "fltp"))
+		require.NoError(t, audio.Set(profile.OptionChannelLayout, "stereo"))
+		opts = append(opts, writer.WithProfile(i, audio))
+	}
+	w, err := writer.Create(&url.URL{Path: path}, profile.OutputWithName("matroska"), opts...)
+	require.NoError(t, err)
+	for i := range 2 {
+		f, err := frame.NewAudioFrame(i)
+		require.NoError(t, err)
+		require.NoError(t, f.FromFloat32(make([]float32, 4096), 44100, 2))
+		require.NoError(t, w.Encode(f))
+		require.NoError(t, f.Close())
+	}
+	require.NoError(t, w.Close())
+	r, err := reader.Open(path)
+	require.NoError(t, err)
+	return r
+}
+
+// Adding a reader which another goroutine's removing, which closes it
+func Test_Graph_concurrent_owner(t *testing.T) {
+	g := newGraph(t)
+	for range 20 {
+		r := open(t, "sample.mp4")
+		_, err := g.AddSource("a", r)
+		require.NoError(t, err)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); assert.NoError(t, g.Remove("a")) }()
+		go func() {
+			defer wg.Done()
+			_, err := g.AddSource("b", r)
+			assert.Error(t, err)
+		}()
+		wg.Wait()
+	}
 }
