@@ -57,8 +57,12 @@ func (s *state) checkStructure(v *schema.Validation) {
 		return
 	}
 
-	linked := func(pad schema.Pad) bool {
-		return slices.ContainsFunc(s.schema.Links, func(l schema.Link) bool { return l.From == pad || l.To == pad })
+	// An input and an output pad of a filter have the same name
+	linkedFrom := func(pad schema.Pad) bool {
+		return slices.ContainsFunc(s.schema.Links, func(l schema.Link) bool { return l.From == pad })
+	}
+	linkedTo := func(pad schema.Pad) bool {
+		return slices.ContainsFunc(s.schema.Links, func(l schema.Link) bool { return l.To == pad })
 	}
 	ends := false // Whether there's somewhere for frames to go
 	for _, n := range s.list() {
@@ -74,13 +78,13 @@ func (s *state) checkStructure(v *schema.Validation) {
 				ends = true
 			}
 			for _, pad := range n.outputs {
-				if !linked(pad.Pad) {
+				if !linkedFrom(pad.Pad) {
 					v.Add(name, fmt.Sprintf("%s output %s isn't linked: link it to %q when it isn't used", pad.Type, pad.Pad.Pad, prefix(pad.Type)+"nullsink"))
 				}
 			}
 		}
 		for _, pad := range n.inputs {
-			if !linked(pad.Pad) {
+			if !linkedTo(pad.Pad) {
 				v.Add(name, fmt.Sprintf("%s input %s isn't linked", pad.Type, pad.Pad.Pad))
 			}
 		}

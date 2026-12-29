@@ -354,3 +354,22 @@ func TestReader_Decode_InvalidPacket(t *testing.T) {
 		t.Fatalf("decoded %d samples with padding, want at least %d", got, want)
 	}
 }
+
+func TestReader_CheckDecoder(t *testing.T) {
+	r, err := reader.Open("../etc/test/sample.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for stream := range r.Streams() {
+		if err := r.CheckDecoder(stream); err != nil {
+			t.Errorf("stream %d: %v", stream, err)
+		}
+	}
+	if err := r.CheckDecoder(99); err == nil {
+		t.Error("expected an error for a stream which isn't there")
+	}
+	r.Close()
+	if err := r.CheckDecoder(0); err == nil {
+		t.Error("expected an error when it's closed")
+	}
+}

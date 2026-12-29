@@ -13,6 +13,7 @@ import (
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	frame "github.com/mutablelogic/go-media/frame"
 	profile "github.com/mutablelogic/go-media/profile/schema"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
@@ -375,6 +376,26 @@ func (r *Reader) Streams() map[int]profile.Profile {
 		result[sp.Index()] = sp
 	}
 	return result
+}
+
+// CheckDecoder returns an error when a stream's frames can't be decoded, as
+// there's no decoder for its codec, or it doesn't accept the codec's
+// parameters. It opens the decoder, without reading any packets.
+func (r *Reader) CheckDecoder(stream int) error {
+	r.Lock()
+	defer r.Unlock()
+	if r.input == nil {
+		return gomedia.ErrInternalError.With("reader is closed")
+	} else if r.input.Stream(stream) == nil {
+		return gomedia.ErrNotFound.Withf("stream %d", stream)
+	}
+	decoder, err := NewDecoder(func(frame.Frame) error { return nil })
+	if err != nil {
+		return err
+	} else if err := decoder.Add(stream); err != nil {
+		return err
+	}
+	return errors.Join(decoder.open(r.input), decoder.close())
 }
 
 // Decode packets from the media stream, calling packetfn for every packet
