@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"syscall"
 	"unsafe"
@@ -42,6 +43,16 @@ type sinkFormat struct {
 // isGenerator returns whether a node is a filter with no inputs
 func (n *Node) isGenerator() bool {
 	return n.node.Type == schema.NodeFilter && len(n.inputs) == 0
+}
+
+// commandFilters send commands to the other filters in their FFmpeg graph
+var commandFilters = []string{"sendcmd", "asendcmd", "zmq", "azmq"}
+
+// sendsCommands returns whether any filter sends commands to others
+func (s *state) sendsCommands() bool {
+	return slices.ContainsFunc(s.list(), func(n *Node) bool {
+		return slices.Contains(commandFilters, n.node.Filter)
+	})
 }
 
 // addGenerators builds each filter with no inputs in a graph of its own, and
@@ -174,13 +185,28 @@ func newGenerated(b *build, n *Node) *source {
 	return s
 }
 
-// generate runs a filter with no inputs until it has a frame, and adds the
-// frames from each of its outputs to the graph, so none are left to wait. Those
-// from an output which nothing takes are left out.
+// generate runs a filter with no inputs until it has a frame for the output
+// which the graph has asked for most, and adds the frames from each of its
+// outputs to the graph, so none are left to wait. An output which has ended
+// isn't run, as the filter may have to read all of its input to find that
+// there are no more.
 func (r *run) generate(s *source) error {
-	err := r.build.call(func() error { return ff.AVFilterGraph_request_oldest(s.generator.graph) })
-	ended := errors.Is(err, io.EOF)
-	if err != nil && !ended {
+	var next *sourcePad
+	var most uint
+	for _, pad := range s.node.outputs {
+		index, _ := pad.Pad.Index()
+		if p := s.pads[index]; !p.closed {
+			if requests := ff.AVBufferSrc_get_nb_failed_requests(p.ctx); next == nil || requests > most {
+				next, most = p, requests
+			}
+		}
+	}
+	if next == nil {
+		return nil
+	}
+	if err := r.build.call(func() error {
+		return ff.AVBufferSink_get_frame_flags(s.generator.sinks[next.pad], nil, ff.AV_BUFFERSINK_FLAG_PEEK)
+	}); err != nil && !errors.Is(err, io.EOF) {
 		return nodeError(s.node.node.Name, err)
 	}
 	for _, pad := range s.node.outputs {
@@ -188,10 +214,6 @@ func (r *run) generate(s *source) error {
 		if err := r.generatePad(s, index, s.generator.sinks[pad.Pad]); err != nil {
 			return err
 		}
-	}
-	if ended {
-		s.ended = true
-		return r.closePads(s)
 	}
 	return nil
 }

@@ -99,6 +99,43 @@ func Test_Run_generator_outputs(t *testing.T) {
 	}
 }
 
+// Another filter's commands change it
+func Test_Run_generator_commands(t *testing.T) {
+	g := graph.New()
+	defer g.Close()
+	var got []string
+	_, err := g.AddFrameTarget("out", pictures(&got))
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("color@bg=red:size=64x48:rate=2:duration=3[a];[a]sendcmd=c='1 bg color blue',format=rgba[out:0]"))
+	require.NoError(t, g.Run(t.Context()))
+	require.Len(t, got, 6)
+	pixels := func(i int) string { return strings.Fields(got[i])[2] }
+	assert.Equal(t, pixels(0), pixels(1))
+	assert.NotEqual(t, pixels(0), pixels(5))
+}
+
+// A file isn't read to its end for an output which has ended
+func Test_Run_generator_short(t *testing.T) {
+	path := makeFile(t, "testsrc2=size=64x48:rate=25:duration=20[file:0];sine=sample_rate=48000:duration=1[file:1]")
+	g := graph.New()
+	defer g.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	video := new(track)
+	_, err := g.AddFrameTarget("out", func(f frame.Frame) error {
+		if f.Stream() == 0 {
+			if video.add(f); video.last() >= 2 {
+				cancel()
+			}
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("movie="+quote(path)+":streams=dv+da[out:0][a];[a]atrim=end=0.5[out:1]"))
+	require.ErrorIs(t, g.Run(ctx), context.Canceled)
+	assert.Less(t, len(video.at), 100)
+}
+
 // A filter's input is only opened once at a time, as a device's has to be
 func Test_Run_generator_input(t *testing.T) {
 	data, err := os.ReadFile(samplePath("jfk.wav"))
