@@ -44,6 +44,12 @@ func newInstance(name, filter string) (*instance, error) {
 	if i.graph = ff.AVFilterGraph_alloc(); i.graph == nil {
 		return nil, gomedia.ErrInternalError.With("unable to allocate a filter graph")
 	}
+
+	// One thread, or allocating a filter starts one for each processor
+	if err := ff.AVUtil_opt_set(unsafe.Pointer(i.graph), "threads", "1", 0); err != nil {
+		i.close()
+		return nil, gomedia.ErrInternalError.Withf("unable to set the filter graph's threads: %v", err)
+	}
 	if i.ctx = ff.AVFilterGraph_alloc_filter(i.graph, i.filter, name); i.ctx == nil {
 		i.close()
 		return nil, gomedia.ErrInternalError.Withf("unable to allocate filter %q", filter)
