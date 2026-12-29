@@ -1,12 +1,16 @@
 package ffmpeg
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"unsafe"
+)
 
 ////////////////////////////////////////////////////////////////////////////////
 // CGO
 
 /*
 #cgo pkg-config: libavfilter
+#include <stdlib.h>
 #include <libavfilter/avfilter.h>
 */
 import "C"
@@ -58,6 +62,32 @@ func (c *AVFilterContext) NumInputs() uint {
 
 func (c *AVFilterContext) NumOutputs() uint {
 	return uint(c.nb_outputs)
+}
+
+// Initialize a filter allocated with AVFilterGraph_alloc_filter, with options as
+// text, as in "640:-2:flags=bicubic". Options may also be set before it, with
+// AVUtil_opt_set and AV_OPT_SEARCH_CHILDREN, as plain values.
+func AVFilterContext_init_str(ctx *AVFilterContext, args string) error {
+	cArgs := C.CString(args)
+	defer C.free(unsafe.Pointer(cArgs))
+	if ret := C.avfilter_init_str((*C.AVFilterContext)(ctx), cArgs); ret < 0 {
+		return AVError(ret)
+	}
+	return nil
+}
+
+// Initialize a filter allocated with AVFilterGraph_alloc_filter, with options from
+// a dictionary, which may be nil. On return, the dictionary has the options which
+// the filter doesn't have.
+func AVFilterContext_init_dict(ctx *AVFilterContext, options *AVDictionary) error {
+	var opts **C.struct_AVDictionary
+	if options != nil {
+		opts = &options.ctx
+	}
+	if ret := C.avfilter_init_dict((*C.AVFilterContext)(ctx), opts); ret < 0 {
+		return AVError(ret)
+	}
+	return nil
 }
 
 // Link two filters together.

@@ -22,6 +22,12 @@ const (
 	AV_BUFFERSRC_FLAG_KEEP_REF        AVBufferSrcFlag = C.AV_BUFFERSRC_FLAG_KEEP_REF
 )
 
+// Flags for AVBufferSink_get_frame_flags
+const (
+	AV_BUFFERSINK_FLAG_PEEK       = C.AV_BUFFERSINK_FLAG_PEEK       // Leave the frame in the sink. The frame may be nil.
+	AV_BUFFERSINK_FLAG_NO_REQUEST = C.AV_BUFFERSINK_FLAG_NO_REQUEST // Only return a frame which the sink has, without requesting one
+)
+
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - BUFFERSRC
 
@@ -62,6 +68,12 @@ func AVBufferSrc_close(ctx *AVFilterContext, pts int64, flags AVBufferSrcFlag) e
 	return nil
 }
 
+// Get the number of requests for a frame which the buffer source couldn't
+// answer, as it had none, since a frame was last added.
+func AVBufferSrc_get_nb_failed_requests(ctx *AVFilterContext) uint {
+	return uint(C.av_buffersrc_get_nb_failed_requests((*C.AVFilterContext)(ctx)))
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - BUFFERSINK
 
@@ -84,6 +96,11 @@ func AVBufferSink_get_frame_flags(ctx *AVFilterContext, frame *AVFrame, flags in
 // Set the frame size for the buffer sink.
 func AVBufferSink_set_frame_size(ctx *AVFilterContext, frame_size uint) {
 	C.av_buffersink_set_frame_size((*C.AVFilterContext)(ctx), C.uint(frame_size))
+}
+
+// Get the media type from the buffer sink.
+func AVBufferSink_get_type(ctx *AVFilterContext) AVMediaType {
+	return AVMediaType(C.av_buffersink_get_type((*C.AVFilterContext)(ctx)))
 }
 
 // Get the frame rate from the buffer sink.
