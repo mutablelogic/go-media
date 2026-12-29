@@ -259,6 +259,13 @@ func (w *Writer) Open(streams map[int]profile.Profile) error {
 	return err
 }
 
+// Closed returns true when the writer is closed, so nothing more can be written
+func (w *Writer) Closed() bool {
+	w.Lock()
+	defer w.Unlock()
+	return w.output == nil
+}
+
 // Output returns the output's format and options, or nil when the writer
 // wasn't made with one
 func (w *Writer) Output() *profile.Output {
