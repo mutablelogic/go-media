@@ -42,6 +42,19 @@ func AVFormat_open_writer(writer *AVIOContextEx, format *AVOutputFormat, filenam
 // Opens the file for writing and sets up the AVIOContext.
 // The format parameter can be nil to auto-detect from the filename.
 func AVFormat_create_file(filename string, format *AVOutputFormat) (*AVFormatContext, error) {
+	ctx, err := AVFormat_alloc_output(filename, format)
+	if err != nil {
+		return nil, err
+	} else if err := AVFormat_open_output(ctx, filename); err != nil {
+		AVFormat_free_context(ctx)
+		return nil, err
+	}
+	return ctx, nil
+}
+
+// Allocate the context of an output file, without opening it.
+// The format parameter can be nil to auto-detect from the filename.
+func AVFormat_alloc_output(filename string, format *AVOutputFormat) (*AVFormatContext, error) {
 	var ctx *AVFormatContext
 
 	cFilename := C.CString(filename)
@@ -52,17 +65,21 @@ func AVFormat_create_file(filename string, format *AVOutputFormat) (*AVFormatCon
 		return nil, err
 	}
 
-	// Open I/O if the format needs a file
-	if !ctx.Output().Flags().Is(AVFMT_NOFILE) {
-		if ioctx, err := AVFormat_avio_open(filename, AVIO_FLAG_WRITE); err != nil {
-			AVFormat_free_context(ctx)
-			return nil, err
-		} else {
-			ctx.SetPb(ioctx)
-		}
-	}
-
 	return ctx, nil
+}
+
+// Open the file of a context from AVFormat_alloc_output for writing, if the
+// format needs one. An existing file is truncated.
+func AVFormat_open_output(ctx *AVFormatContext, filename string) error {
+	if ctx.Output().Flags().Is(AVFMT_NOFILE) {
+		return nil
+	}
+	ioctx, err := AVFormat_avio_open(filename, AVIO_FLAG_WRITE)
+	if err != nil {
+		return err
+	}
+	ctx.SetPb(ioctx)
+	return nil
 }
 
 // Close an output writer and free resources.

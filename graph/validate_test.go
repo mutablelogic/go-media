@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -252,4 +254,39 @@ func Test_Graph_target_subtitles(t *testing.T) {
 	_, err = g.AddTarget("file", w)
 	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
 	assert.Empty(t, g.Nodes())
+}
+
+// Only running a graph writes the files which its filters have
+func Test_Validate_files(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stats.log")
+	require.NoError(t, os.WriteFile(path, []byte("before"), 0o600))
+	for name, test := range map[string]struct {
+		text   string
+		option schema.Option
+	}{
+		"named":    {"[cam:v]split[a][b];[a][b]psnr@stats[out:0]", schema.Opt("stats_file", path)},
+		"alias":    {"[cam:v]split[a][b];[a][b]ssim@stats[out:0]", schema.Opt("f", path)},
+		"metadata": {"[cam:v]metadata@stats=print[out:0]", schema.Opt("file", path)},
+		"config":   {"[cam:v]curves@stats=vintage[out:0]", schema.Opt("plot", path)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGraph(t)
+			require.NoError(t, g.Parse(test.text))
+			require.NoError(t, g.Node("stats").SetOptions(test.option))
+			_, err := g.Validate()
+			require.NoError(t, err)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "before", string(data))
+		})
+	}
+}
+
+// The name of a custom layout may be long
+func Test_Validate_custom_layout(t *testing.T) {
+	const layout = "7 channels (FR+FL+LFE+FC+BR+BL+BC)"
+	g := newGraph(t)
+	require.NoError(t, g.Parse("[cam:a]aformat@a[out:0]"))
+	require.NoError(t, g.Node("a").Set("channel_layouts", layout))
+	assert.Equal(t, layout, validate(t, g)["out:0"].Format.ChannelLayout)
 }

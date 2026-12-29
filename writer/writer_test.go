@@ -9,10 +9,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	// Packages
+	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	profile "github.com/mutablelogic/go-media/profile/schema"
 	reader "github.com/mutablelogic/go-media/reader"
@@ -626,4 +628,91 @@ func TestWriter_Streams(t *testing.T) {
 	if len(w.Streams()) != 1 {
 		t.Fatal("Streams: the writer's streams were changed")
 	}
+}
+
+// Without streams, a file which exists is unchanged until they're known
+func TestCreate_ExistingFile(t *testing.T) {
+	url := tempFileURL(t, "out.mp4")
+	if err := os.WriteFile(url.Path, []byte("before"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, open := range []bool{false, true} {
+		w, err := writer.Create(url, profile.OutputWithName("mp4"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(url.Path); err != nil || string(data) != "before" {
+			t.Errorf("the file changed: %v", err)
+		}
+		if open {
+			if err := w.Open(map[int]profile.Profile{0: audioStream(t)}); err != nil {
+				t.Error(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+		if data, err := os.ReadFile(url.Path); err != nil || (string(data) == "before") == open {
+			t.Errorf("open=%v: unexpected file: %v", open, err)
+		}
+	}
+}
+
+func TestOpen_Errors(t *testing.T) {
+	output := profile.OutputWithName("mp4")
+	w, err := writer.Create(tempFileURL(t, "out.mp4"), output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	for name, p := range map[string]profile.Profile{
+		"nil":            nil,
+		"nil audio":      (*profile.AudioProfile)(nil),
+		"nil video":      (*profile.VideoProfile)(nil),
+		"without codecs": new(profile.VideoProfile),
+	} {
+		if err := w.Open(map[int]profile.Profile{0: p}); !errors.Is(err, gomedia.ErrBadParameter) {
+			t.Errorf("%s: expected a bad parameter, got %v", name, err)
+		}
+	}
+	if w.Closed() {
+		t.Error("a profile which isn't valid closed the writer")
+	}
+
+	// A file which can't be opened
+	other, err := writer.Create(&url.URL{Path: filepath.Join(t.TempDir(), "missing", "out.mp4")}, output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Open(map[int]profile.Profile{0: audioStream(t)}); err == nil {
+		t.Error("expected an error")
+	}
+	if !other.Closed() {
+		t.Error("expected the writer to be closed")
+	}
+}
+
+// A writer doesn't keep the io.Writer, which may hold its whole output
+func TestNewWriter_CloseReleases(t *testing.T) {
+	released := make(chan struct{})
+	func() {
+		buf := new(bytes.Buffer)
+		runtime.AddCleanup(buf, func(ch chan struct{}) { close(ch) }, released)
+		w, err := writer.NewWriter(buf, profile.OutputWithName("matroska"), writer.WithProfile(0, audioStream(t)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	for range 100 {
+		runtime.GC()
+		select {
+		case <-released:
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	t.Error("the io.Writer is still held after Close")
 }

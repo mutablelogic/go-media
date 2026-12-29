@@ -133,11 +133,16 @@ func AVUtil_channel_layout_standard(iterator *uintptr) *AVChannelLayout {
 
 // Get a human-readable string describing the channel layout properties.
 func AVUtil_channel_layout_describe(channel_layout *AVChannelLayout) (string, error) {
-	var buf [cBufSize]C.char
-	if n := C.av_channel_layout_describe((*C.struct_AVChannelLayout)(channel_layout), &buf[0], cBufSize); n < 0 {
-		return "", AVError(n)
-	} else {
-		return C.GoString(&buf[0]), nil
+	// It returns the size which it needs, with the zero byte
+	buf := make([]C.char, cBufSize)
+	for {
+		n := C.av_channel_layout_describe((*C.struct_AVChannelLayout)(channel_layout), &buf[0], C.size_t(len(buf)))
+		if n < 0 {
+			return "", AVError(n)
+		} else if int(n) <= len(buf) {
+			return C.GoString(&buf[0]), nil
+		}
+		buf = make([]C.char, n)
 	}
 }
 
