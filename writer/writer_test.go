@@ -680,15 +680,17 @@ func TestOpen_Errors(t *testing.T) {
 	}
 
 	// A file which can't be opened
-	other, err := writer.Create(&url.URL{Path: filepath.Join(t.TempDir(), "missing", "out.mp4")}, output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := other.Open(map[int]profile.Profile{0: audioStream(t)}); err == nil {
-		t.Error("expected an error")
-	}
-	if !other.Closed() {
-		t.Error("expected the writer to be closed")
+	for _, path := range []string{filepath.Join(t.TempDir(), "missing", "out.mp4"), ""} {
+		other, err := writer.Create(&url.URL{Path: path}, output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := other.Open(map[int]profile.Profile{0: audioStream(t)}); err == nil {
+			t.Errorf("%q: expected an error", path)
+		}
+		if !other.Closed() {
+			t.Errorf("%q: expected the writer to be closed", path)
+		}
 	}
 }
 

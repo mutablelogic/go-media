@@ -268,7 +268,7 @@ func (w *Writer) Open(streams map[int]profile.Profile) error {
 		}
 	}
 	w.streams = maps.Clone(streams)
-	if w.filename != "" {
+	if w.avio == nil {
 		if err := ff.AVFormat_open_output(w.output, w.filename); err != nil {
 			return errors.Join(err, w.Close())
 		}

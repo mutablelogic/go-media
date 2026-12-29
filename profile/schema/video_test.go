@@ -159,3 +159,26 @@ func TestVideoProfile_Set_Profile_PrivateOptionFallback(t *testing.T) {
 		t.Fatalf("Options() = %s, want it to contain the profile value", profile.Options())
 	}
 }
+
+// An option which isn't valid leaves the profile as it was
+func TestVideoProfile_InvalidAspectRatio(t *testing.T) {
+	profile, err := schema.NewVideoProfile("mpeg4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := profile.Set(schema.OptionSampleAspectRatio, "4:3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := profile.Set(schema.OptionSampleAspectRatio, "wide"); err == nil {
+		t.Error("expected an error")
+	}
+	if err := profile.Set(schema.OptionWidth, uint64(640)); err != nil {
+		t.Error(err)
+	}
+	if _, err := profile.Clone(); err != nil {
+		t.Error(err)
+	}
+	if got := *profile.SampleAspectRatio; got != "4:3" {
+		t.Errorf("unexpected ratio %q", got)
+	}
+}
