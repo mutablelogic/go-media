@@ -18,12 +18,31 @@ type parser struct {
 	text  string
 	pos   int
 	graph *Graph
-	links []Link          // In the order they're made
+	links []Link          // From labels, in the order they're made
+	joins []join          // From chains, in the order they're made
 	outs  map[string]Pad  // Outputs whose label isn't on an input yet
 	ins   map[string]Pad  // Inputs whose label isn't on an output yet
 	names map[string]bool // Nodes of the filters read so far
 	named map[string]bool // The graph's nodes, and those the text names with "@"
+	pads  PadsFunc        // How many pads a filter has, or nil when it isn't known
+	from  func(Pad) Pad   // The output pad a link is from, or nil when it's as it is
 }
+
+// join is where a chain links a filter to the next: each output pad without a
+// label or link to an input pad without one. Which those are is known once
+// all the text is read, as a label after it may name one of the pads.
+type join struct {
+	at       int // How many links from labels come before it
+	from, to string
+	fromPad  int // The first output pad without a label
+	toPad    int // The first input pad without a label
+	outputs  int // How many output pads there are, or -1 when it isn't known
+	inputs   int // How many input pads there are, or -1 when it isn't known
+}
+
+// PadsFunc returns how many input and output pads a filter node has, or an
+// error when it isn't valid
+type PadsFunc func(node Node) (inputs, outputs int, err error)
 
 ////////////////////////////////////////////////////////////////////////////////
 // GLOBALS
@@ -53,9 +72,23 @@ const (
 // How many pads a filter has isn't known here, so a chain links one output
 // pad of each filter to the next: in "split,hstack", FFmpeg links both of
 // split's, and here the second needs labels, as in "split[a][b];[a][b]hstack".
-// Options for the whole graph, as in "sws_flags=bilinear;", are an error.
+// ParseFunc links them all. Options for the whole graph, as in
+// "sws_flags=bilinear;", are an error.
 func (g *Graph) Parse(text string) error {
-	clone := g.clone()
+	return g.ParseFunc(text, nil, nil)
+}
+
+// ParseFunc is Parse, with a function which returns how many pads a filter
+// has. A chain then links filters as FFmpeg does: each output pad without a
+// label, to the next filter's first input pad which has no label or link.
+// Pads which are left over aren't linked, and more labels than a filter has
+// pads is an error.
+//
+// The second function returns the output pad which a link is from, for a pad
+// which has another name, such as a source's "v", before the link is compared
+// with the others. Either function may be nil.
+func (g *Graph) ParseFunc(text string, pads PadsFunc, from func(Pad) Pad) error {
+	clone := g.Clone()
 	nodes, links := len(clone.Nodes), len(clone.Links)
 	p := &parser{
 		text:  text,
@@ -64,6 +97,8 @@ func (g *Graph) Parse(text string) error {
 		ins:   make(map[string]Pad),
 		names: make(map[string]bool),
 		named: namedNodes(text),
+		pads:  pads,
+		from:  from,
 	}
 	for _, n := range clone.Nodes {
 		p.named[n.Name] = true
@@ -127,7 +162,7 @@ func (p *parser) parse() error {
 
 	// Link the pads, now every filter is known. Cycles are checked once,
 	// for all the links.
-	for _, link := range p.links {
+	for _, link := range p.allLinks() {
 		if slices.Contains(p.graph.Links, link) {
 			continue
 		} else if err := p.graph.checkLink(link); err != nil {
@@ -141,11 +176,59 @@ func (p *parser) parse() error {
 	return nil
 }
 
-// chain reads filters separated by ",", each of whose next output pad
-// is linked to the next filter's next input pad
+// allLinks returns the links from labels, with those from chains, which link
+// the pads that are left, where they were made
+func (p *parser) allLinks() []Link {
+	linked := make(map[Pad]bool) // Of either direction, by node, as "out" or "in"
+	key := func(direction string, pad Pad) Pad { return Pad{Node: direction + ":" + pad.Node, Pad: pad.Pad} }
+	for i := range p.links {
+		link := &p.links[i]
+		if p.from != nil {
+			link.From = p.from(link.From)
+		}
+		linked[key("out", link.From)], linked[key("in", link.To)] = true, true
+	}
+
+	// The next pad which isn't linked, from an index
+	next := func(direction, node string, index, count int) (int, bool) {
+		for ; count < 0 || index < count; index++ {
+			if !linked[key(direction, NewPad(node, index))] {
+				return index, true
+			}
+		}
+		return index, false
+	}
+
+	result := make([]Link, 0, len(p.links)+len(p.joins))
+	at := 0
+	for _, j := range p.joins {
+		result = append(result, p.links[at:j.at]...)
+		at = j.at
+		for {
+			from, ok := next("out", j.from, j.fromPad, j.outputs)
+			if !ok {
+				break
+			}
+			to, ok := next("in", j.to, j.toPad, j.inputs)
+			if !ok {
+				break
+			}
+			link := Link{From: NewPad(j.from, from), To: NewPad(j.to, to)}
+			linked[key("out", link.From)], linked[key("in", link.To)] = true, true
+			result = append(result, link)
+			if j.outputs < 0 || j.inputs < 0 {
+				break // One link, when how many there are isn't known
+			}
+		}
+	}
+	return append(result, p.links[at:]...)
+}
+
+// chain reads filters separated by ",", each of whose output pads without a
+// label are linked to the next filter's input pads without one
 func (p *parser) chain() error {
-	var carry *Pad
-	for {
+	var prev *join // From the previous filter
+	for first := true; ; first = false {
 		ins, err := p.labels()
 		if err != nil {
 			return err
@@ -156,7 +239,7 @@ func (p *parser) chain() error {
 		// Two labels on their own link two pads
 		if name == "" {
 			p.skipSpace()
-			if carry != nil || len(ins) != 2 || !(p.eof() || p.peek() == ';') {
+			if !first || len(ins) != 2 || !(p.eof() || p.peek() == ';') {
 				return p.errorf("expected a filter")
 			}
 			from, err := ParsePad(ins[0])
@@ -193,20 +276,37 @@ func (p *parser) chain() error {
 		if err != nil {
 			return err
 		}
-		if _, err := p.graph.Add(NewFilter(node, filter, opts...)); err != nil {
+		added, err := p.graph.Add(NewFilter(node, filter, opts...))
+		if err != nil {
 			p.pos = start
 			return p.errorf("%v", err)
 		}
 
-		// Labelled inputs come first, then the input linked in the chain,
+		// How many pads it has
+		inputs, outputs := -1, -1
+		if p.pads != nil {
+			if inputs, outputs, err = p.pads(*added); err != nil {
+				p.pos = start
+				return p.errorf("%w", err)
+			} else if len(ins) > inputs {
+				p.pos = start
+				return p.errorf("%s: %d labels for %d input pads", node, len(ins), inputs)
+			} else if len(outs) > outputs {
+				p.pos = start
+				return p.errorf("%s: %d labels for %d output pads", node, len(outs), outputs)
+			}
+		}
+
+		// Labelled inputs come first, then the inputs linked in the chain,
 		// as FFmpeg links them
 		for i, label := range ins {
 			if err := p.input(label, NewPad(node, i)); err != nil {
 				return err
 			}
 		}
-		if carry != nil {
-			p.links = append(p.links, Link{From: *carry, To: NewPad(node, len(ins))})
+		if prev != nil {
+			prev.at, prev.to, prev.toPad, prev.inputs = len(p.links), node, len(ins), inputs
+			p.joins = append(p.joins, *prev)
 		}
 		for i, label := range outs {
 			if err := p.output(label, NewPad(node, i)); err != nil {
@@ -214,14 +314,13 @@ func (p *parser) chain() error {
 			}
 		}
 
-		// The next output pad is linked to the next filter in the chain
+		// The other output pads are linked to the next filter in the chain
 		p.skipSpace()
 		if p.eof() || p.peek() != ',' {
 			return nil
 		}
 		p.pos++
-		next := NewPad(node, len(outs))
-		carry = &next
+		prev = &join{from: node, fromPad: len(outs), outputs: outputs}
 	}
 }
 
@@ -317,7 +416,7 @@ func (p *parser) peek() byte {
 }
 
 func (p *parser) errorf(format string, args ...any) error {
-	return gomedia.ErrBadParameter.Withf("graph text, at %d: %s", p.pos, fmt.Sprintf(format, args...))
+	return fmt.Errorf("%w: graph text, at %d: %w", gomedia.ErrBadParameter, p.pos, fmt.Errorf(format, args...))
 }
 
 ////////////////////////////////////////////////////////////////////////////////

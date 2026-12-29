@@ -148,6 +148,20 @@ func (g *Graph) Validate() error {
 	return result
 }
 
+// Clone returns a copy of the graph, whose nodes can be changed without
+// changing the graph's
+func (g *Graph) Clone() *Graph {
+	clone := &Graph{Nodes: make([]*Node, 0, len(g.Nodes)), Links: slices.Clone(g.Links)}
+	for _, n := range g.Nodes {
+		if n != nil {
+			node := *n
+			node.Options = slices.Clone(n.Options)
+			clone.Nodes = append(clone.Nodes, &node)
+		}
+	}
+	return clone
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
@@ -232,20 +246,6 @@ func (g *Graph) cycle() string {
 		}
 	}
 	return ""
-}
-
-// clone returns a copy of the graph, whose nodes can be changed without
-// changing the graph's
-func (g *Graph) clone() *Graph {
-	clone := &Graph{Nodes: make([]*Node, 0, len(g.Nodes)), Links: slices.Clone(g.Links)}
-	for _, n := range g.Nodes {
-		if n != nil {
-			node := *n
-			node.Options = slices.Clone(n.Options)
-			clone.Nodes = append(clone.Nodes, &node)
-		}
-	}
-	return clone
 }
 
 ////////////////////////////////////////////////////////////////////////////////

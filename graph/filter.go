@@ -1,6 +1,6 @@
-// Package graph has what FFmpeg knows about the filters of a graph, whose
-// structure is in graph/schema: which filters are built in, their options
-// and pads, and those of a graph's nodes.
+// Package graph has a graph of sources, FFmpeg's filters and targets, whose
+// structure is in graph/schema, and what FFmpeg knows about its filters:
+// which are built in, and their options and pads.
 package graph
 
 import (

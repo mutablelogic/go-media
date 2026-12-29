@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"sort"
@@ -224,6 +225,11 @@ func (w *Writer) Close() error {
 
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
+
+// Streams returns the profile of each stream, by its id
+func (w *Writer) Streams() map[int]profile.Profile {
+	return maps.Clone(w.streams)
+}
 
 // Encode converts f via its stream's resampler (built in open(), if the
 // stream is audio/video) into the exact format its codec was opened with,
