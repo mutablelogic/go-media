@@ -6,5 +6,4 @@ build/*
 tmp
 
 # Not built, and not needed in the image
-_old
 .git
