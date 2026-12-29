@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"unsafe"
 
@@ -491,6 +492,14 @@ func withoutFiles(filter string, opts []schema.Option) ([]schema.Option, error) 
 		opts = append(opts, schema.Opt(name, os.DevNull))
 	}
 	return opts, nil
+}
+
+// writesFiles returns whether any filter is one which writes a file
+func (s *state) writesFiles() bool {
+	return slices.ContainsFunc(s.list(), func(n *Node) bool {
+		_, exists := fileOptions[n.node.Filter]
+		return exists
+	})
 }
 
 // checkFile returns an error when a file can't be written, without changing

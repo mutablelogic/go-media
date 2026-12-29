@@ -587,3 +587,21 @@ func Test_Run_cancel_slow(t *testing.T) {
 	assert.ErrorIs(t, g.Run(ctx), context.Canceled)
 	assert.Less(t, time.Since(at), 4*time.Second)
 }
+
+// A filter's file isn't replaced when the encoder can't be opened
+func Test_Run_invalid_files(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stats.log")
+	require.NoError(t, os.WriteFile(path, []byte("before"), 0o600))
+	g := newGraph(t)
+	require.NoError(t, g.Remove("out"))
+	w, err := writer.NewWriter(new(bytes.Buffer), profile.OutputWithName("matroska"))
+	require.NoError(t, err)
+	_, err = g.AddTarget("file", w, graph.WithProfile(videoProfile(t, "mpeg4", map[string]any{profile.OptionWidth: uint64(32)})))
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("[cam:v]split[a][b];[a][b]psnr@stats[file:0]"))
+	require.NoError(t, g.Node("stats").Set("stats_file", path))
+	require.Error(t, g.Run(t.Context()))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "before", string(data))
+}

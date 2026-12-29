@@ -58,7 +58,7 @@ const flushTime = 2 * time.Second
 // are passed to the targets, and the context's error is returned. Any other
 // error stops the graph, and has the name of the node it's from. A source
 // which is waiting for its input, such as a network stream, stops when that
-// returns.
+// returns, and opening a writer's output, such as to a network, isn't cancelled.
 //
 // A filter which is a source, such as "testsrc2", is run by FFmpeg until a
 // target has a frame, so cancelling waits for one. The frames which are in a
@@ -101,6 +101,12 @@ func (g *Graph) start(cancel context.CancelFunc) (*run, error) {
 	g.checkStructure(v)
 	if len(v.Problems) > 0 {
 		return nil, v.Err()
+	}
+	if g.writesFiles() {
+		// Before a filter replaces its file, as the encoders may not open
+		if g.check(v); len(v.Problems) > 0 {
+			return nil, v.Err()
+		}
 	}
 	b := newBuild(&g.state, g.threads, false, v)
 	if b == nil {
