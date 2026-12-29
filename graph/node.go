@@ -34,7 +34,7 @@ type Node struct {
 	live   bool // A source which can't wait
 	shared bool // A source whose clock others share
 
-	ran   bool // A source which has been read, or a target whose writer is closed
+	ran   bool // A source which has been read
 	ended bool // A source which was read to its end
 }
 

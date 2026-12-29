@@ -178,7 +178,6 @@ func (r *run) openTarget(n *Node) error {
 	if n.writer != nil && n.open {
 		// It's closed when there's an error
 		if err := logged(func() error { return n.writer.Open(profiles) }); err != nil {
-			n.ran = true
 			return err
 		}
 	}
@@ -409,8 +408,7 @@ func (r *run) flush() error {
 func (r *run) closeTargets() error {
 	var result error
 	for _, s := range r.sinks {
-		if n := s.node; n.writer != nil && !n.ran {
-			n.ran = true
+		if n := s.node; n.writer != nil && !n.writer.Closed() {
 			if err := logged(n.writer.Close); err != nil {
 				result = errors.Join(result, nodeError(n.node.Name, err))
 			}
