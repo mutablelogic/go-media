@@ -376,3 +376,46 @@ func TestReader_CheckDecoder(t *testing.T) {
 		t.Error("expected an error when it's closed")
 	}
 }
+
+// A stream which is removed while it's read isn't decoded any more, and the
+// others are
+func TestDecoder_Remove(t *testing.T) {
+	count := func(remove bool) (video, audio int) {
+		r, err := reader.Open("../etc/test/sample.mp4")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		var decoder *reader.Decoder
+		decoder, err = reader.NewDecoder(func(f frame.Frame) error {
+			if _, ok := f.(*frame.VideoFrame); !ok {
+				audio++
+			} else if video++; remove {
+				decoder.Remove(f.Stream())
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for stream := range r.Streams() {
+			if err := decoder.Add(stream); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := r.Decode(context.Background(), nil, decoder); err != nil {
+			t.Fatal(err)
+		}
+		return video, audio
+	}
+	allVideo, allAudio := count(false)
+	video, audio := count(true)
+	if audio != allAudio || audio == 0 {
+		t.Errorf("expected %d audio frames, got %d", allAudio, audio)
+	}
+
+	// The packet which gave the first may give more
+	if video == 0 || video > allVideo/10 {
+		t.Errorf("expected few of %d video frames, got %d", allVideo, video)
+	}
+}

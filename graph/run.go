@@ -356,12 +356,11 @@ func (r *run) next(s *sink) (bool, error) {
 func (r *run) stopUnused() {
 	for _, s := range r.sources {
 		for _, p := range s.pads {
-			if found, active := r.reaches(p.pad, make(map[string]bool)); found && !active {
-				p.closed = true
+			if p.closed {
+				continue
+			} else if found, active := r.reaches(p.pad, make(map[string]bool)); found && !active {
+				s.closePad(p)
 			}
-		}
-		if s.closed() {
-			s.stop()
 		}
 	}
 }
@@ -445,10 +444,7 @@ func (r *run) add(s *source, f frame.Frame) error {
 	})
 	if errors.Is(err, io.EOF) {
 		// The filters it's linked to have ended, such as "trim"
-		p.closed = true
-		if s.closed() {
-			s.stop()
-		}
+		s.closePad(p)
 		return nil
 	}
 	return err
