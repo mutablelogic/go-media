@@ -39,7 +39,7 @@ func TestPad(t *testing.T) {
 	assert.False(t, ok)
 	pad(t, "cam:a")
 
-	for _, s := range []string{"cam", "cam:", ":0", "cam:x", "cam:-1", "1cam:0", "cam:0:1"} {
+	for _, s := range []string{"cam", "cam:", ":0", "cam:x", "cam:-1", "1cam:0", "cam:0:1", "cam:00", "cam:01", "cam:32768", "cam:9223372036854775807"} {
 		_, err := schema.ParsePad(s)
 		assert.Error(t, err, s)
 	}
@@ -113,6 +113,7 @@ func TestGraph_Link(t *testing.T) {
 		{"big:0", "out:v"},   // So is a target's
 		{"big:0", "out:0"},   // out:0 is linked
 		{"small:0", "big:1"}, // small:0 is linked
+		{"big:0", "big:1"},   // A cycle
 	} {
 		assert.Error(t, g.Link(pad(t, link[0]), pad(t, link[1])), link)
 	}
@@ -150,4 +151,37 @@ func TestGraph_Validate(t *testing.T) {
 	assert.ErrorContains(t, err, "a: more than one node has the name")
 	assert.ErrorContains(t, err, "cam:0 -> a:0 is linked more than once")
 	assert.ErrorContains(t, err, "its links make a cycle")
+}
+
+func TestGraph_Cycle(t *testing.T) {
+	g := newGraph(t)
+	for _, name := range []string{"a", "b"} {
+		_, err := g.Add(schema.NewFilter(name, "null"))
+		require.NoError(t, err)
+	}
+	require.NoError(t, g.Link(pad(t, "a:0"), pad(t, "b:0")))
+	assert.ErrorContains(t, g.Link(pad(t, "b:0"), pad(t, "a:0")), "cycle")
+	assert.Equal(t, []string{"a:0 -> b:0"}, links(g))
+}
+
+func TestGraph_Null(t *testing.T) {
+	// A null node in JSON is an error, and doesn't panic
+	var g schema.Graph
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"nodes": [null],
+		"links": [{"from": "a:0", "to": "b:0"}]
+	}`), &g))
+	assert.ErrorContains(t, g.Validate(), "a node is nil")
+	assert.Nil(t, g.Node("a"))
+	assert.Error(t, g.Remove("a"))
+}
+
+func TestGraph_PadIndex(t *testing.T) {
+	// The greatest index can be written as text, and one past it isn't a pad
+	g := newGraph(t)
+	_, err := g.Add(schema.NewFilter("m", "amix"))
+	require.NoError(t, err)
+	assert.Error(t, g.Link(pad(t, "cam:0"), schema.NewPad("m", 32768)))
+	require.NoError(t, g.Link(pad(t, "cam:0"), schema.NewPad("m", 32767)))
+	roundTrip(t, g)
 }

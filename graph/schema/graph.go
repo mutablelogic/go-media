@@ -46,7 +46,7 @@ func (g Graph) String() string {
 // Node returns the node with a name, or nil
 func (g *Graph) Node(name string) *Node {
 	for _, n := range g.Nodes {
-		if n.Name == name {
+		if n != nil && n.Name == name {
 			return n
 		}
 	}
@@ -68,7 +68,7 @@ func (g *Graph) Add(node Node) (*Node, error) {
 
 // Remove removes a node, and its links
 func (g *Graph) Remove(name string) error {
-	i := slices.IndexFunc(g.Nodes, func(n *Node) bool { return n.Name == name })
+	i := slices.IndexFunc(g.Nodes, func(n *Node) bool { return n != nil && n.Name == name })
 	if i < 0 {
 		return gomedia.ErrNotFound.Withf("%s: no node has the name", name)
 	}
@@ -79,8 +79,8 @@ func (g *Graph) Remove(name string) error {
 	return nil
 }
 
-// Link links an output pad to an input pad. Linking pads which are linked
-// already does nothing.
+// Link links an output pad to an input pad, unless that makes a cycle.
+// Linking pads which are linked already does nothing.
 func (g *Graph) Link(from, to Pad) error {
 	link := Link{From: from, To: to}
 	if slices.Contains(g.Links, link) {
@@ -88,7 +88,11 @@ func (g *Graph) Link(from, to Pad) error {
 	} else if err := g.checkLink(link); err != nil {
 		return err
 	}
-	g.Links = append(g.Links, link)
+	check := Graph{Nodes: g.Nodes, Links: append(slices.Clone(g.Links), link)}
+	if check.cycle() != "" {
+		return gomedia.ErrBadParameter.Withf("%s: the links make a cycle", link)
+	}
+	g.Links = check.Links
 	return nil
 }
 

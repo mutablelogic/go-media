@@ -20,7 +20,8 @@ type parser struct {
 	links []textLink      // In the order they're read
 	outs  map[string]Pad  // Outputs with a label of the text's own
 	ins   map[string]bool // Labels of the text's own on inputs
-	names map[string]bool // Nodes the text names itself, with "@"
+	names map[string]bool // Nodes of the filters read so far
+	named map[string]bool // Nodes the text names itself, with "@"
 }
 
 // textLink is a link read from text, whose output pad may be a label of
@@ -54,6 +55,11 @@ const (
 //
 // Two labels on their own, as in "[cam:1][out:1]", link the first's output
 // pad to the second's input pad, as a "null" or "anull" filter would.
+//
+// How many pads a filter has isn't known here, so a chain links one output
+// pad of each filter to the next: in "split,hstack", FFmpeg links both of
+// split's, and here the second needs labels, as in "split[a][b];[a][b]hstack".
+// Options for the whole graph, as in "sws_flags=bilinear;", are an error.
 func (g *Graph) Parse(text string) error {
 	clone := g.clone()
 	nodes, links := len(clone.Nodes), len(clone.Links)
@@ -63,6 +69,7 @@ func (g *Graph) Parse(text string) error {
 		outs:  make(map[string]Pad),
 		ins:   make(map[string]bool),
 		names: make(map[string]bool),
+		named: namedNodes(text),
 	}
 	if err := p.parse(); err != nil {
 		return err
@@ -100,6 +107,10 @@ func (g *Graph) Text() (string, error) {
 // PRIVATE METHODS - PARSE
 
 func (p *parser) parse() error {
+	p.skipSpace()
+	if strings.HasPrefix(p.text[p.pos:], "sws_flags=") {
+		return p.errorf("sws_flags for the whole graph isn't supported: set a scale filter's flags")
+	}
 	for {
 		p.skipSpace()
 		if p.eof() {
@@ -270,12 +281,13 @@ func (p *parser) output(label string, from Pad) error {
 	return nil
 }
 
-// name returns a name for a filter's node, which no node has: the filter's
-// name and the first number which makes it so
+// name returns a name for a filter's node, which no node has, and which
+// isn't named in the text: the filter's name and the first number which
+// makes it so
 func (p *parser) name(filter string) string {
 	for i := 0; ; i++ {
 		name := filter + strconv.Itoa(i)
-		if p.graph.Node(name) == nil && !p.names[name] {
+		if p.graph.Node(name) == nil && !p.named[name] {
 			return name
 		}
 	}
@@ -369,20 +381,45 @@ func (g *Graph) padLinks(node string, pad func(Link) Pad) []*Link {
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
 
+// namedNodes returns the names given to filters with "@" in text
+func namedNodes(text string) map[string]bool {
+	result := make(map[string]bool)
+	p := &parser{text: text}
+	for !p.eof() {
+		if _, node, ok := strings.Cut(p.token("=,;["), "@"); ok {
+			result[node] = true
+		}
+		if p.eof() {
+			break
+		}
+		switch p.peek() {
+		case '=':
+			p.pos++
+			p.token("[],;")
+		case '[':
+			p.pos++
+			p.token("]")
+			p.pos++
+		default:
+			p.pos++
+		}
+	}
+	return result
+}
+
 // parseOptions reads a filter's options, as "key=value" or a value on its
-// own, separated by ":", as FFmpeg does
+// own, separated by ":", as FFmpeg does, with whitespace around the key
+// left out
 func parseOptions(text string) ([]Option, error) {
 	var result []Option
 	for pos := 0; pos < len(text); {
 		// A key, if there's one, then "="
 		var opt Option
-		key := pos
-		for key < len(text) && validOption(text[pos:key+1]) {
-			key++
-		}
-		if key > pos && key < len(text) && text[key] == '=' {
-			opt.Name = text[pos:key]
-			pos = key + 1
+		if key, _, ok := strings.Cut(text[pos:], "="); ok {
+			if name := strings.Trim(key, whitespace); validOption(name) {
+				opt.Name = name
+				pos += len(key) + 1
+			}
 		}
 
 		// The value
@@ -402,11 +439,15 @@ func parseOptions(text string) ([]Option, error) {
 	return result, nil
 }
 
-// optionsText returns a filter's options as text, which parseOptions reads
+// optionsText returns a filter's options as text, which parseOptions reads.
+// An empty value given by its position is written as quotes, as it's
+// otherwise left out when it's the last.
 func optionsText(opts []Option) string {
 	result := make([]string, 0, len(opts))
 	for _, opt := range opts {
-		if opt.Name == "" {
+		if opt.Name == "" && opt.Value == "" {
+			result = append(result, "''")
+		} else if opt.Name == "" {
 			result = append(result, escape(opt.Value, ":="))
 		} else {
 			result = append(result, opt.Name+"="+escape(opt.Value, ":"))

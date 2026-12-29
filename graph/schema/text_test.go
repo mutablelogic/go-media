@@ -136,6 +136,8 @@ func TestParse_Errors(t *testing.T) {
 		`scale=w=1:2`,                             // A value by position after a name
 		`scale scale`,                             // Expected ";"
 		`[cam:x]scale`,                            // Not a pad
+		`[f:0]null@f`,                             // A cycle
+		` sws_flags=bilinear;[cam:0]scale`,        // Options for the whole graph
 	} {
 		g := newGraph(t)
 		assert.Error(t, g.Parse(text), text)
@@ -152,5 +154,37 @@ func TestParse_Unlinked(t *testing.T) {
 	g := newGraph(t)
 	require.NoError(t, g.Parse(`[x][cam:0]overlay@o[out:0]`))
 	assert.Equal(t, []string{"cam:0 -> o:1", "o:0 -> out:0"}, links(g))
+	roundTrip(t, g)
+}
+
+func TestParse_OptionSpace(t *testing.T) {
+	// Whitespace around an option's name is left out, as in FFmpeg
+	g := newGraph(t)
+	require.NoError(t, g.Parse(`scale@s=w=320: h =240`))
+	assert.Equal(t, []schema.Option{schema.Opt("w", "320"), schema.Opt("h", "240")}, g.Node("s").Options)
+	roundTrip(t, g)
+}
+
+func TestParse_EmptyOption(t *testing.T) {
+	// Empty values are kept, wherever they are
+	for _, opts := range [][]schema.Option{
+		{{Value: ""}},
+		{{Value: "640"}, {Value: ""}},
+		{{Value: ""}, {Value: "-2"}},
+		{{Value: ""}, schema.Opt("h", "")},
+	} {
+		g := newGraph(t)
+		_, err := g.Add(schema.NewFilter("s", "scale", opts...))
+		require.NoError(t, err)
+		roundTrip(t, g)
+	}
+}
+
+func TestParse_Names(t *testing.T) {
+	// A filter isn't given a name which the text gives to a later one
+	g := newGraph(t)
+	require.NoError(t, g.Parse(`[cam:0]scale=640:-2[x];[x]hflip@scale0[out:0]`))
+	assert.Equal(t, "hflip", g.Node("scale0").Filter)
+	assert.Equal(t, "scale", g.Node("scale1").Filter)
 	roundTrip(t, g)
 }
