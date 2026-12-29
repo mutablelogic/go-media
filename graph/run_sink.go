@@ -19,6 +19,7 @@ type sink struct {
 	timebase ff.AVRational // The encoder's
 	next     int64         // After the last frame, in the timebase
 	started  bool          // It has had a frame
+	at       float64       // When the last frame starts, in seconds
 	ended    bool
 }
 

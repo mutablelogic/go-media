@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -489,4 +490,100 @@ func Test_Run_custom_layout(t *testing.T) {
 	layout := w.Streams()[0].Par().ChannelLayout()
 	assert.Zero(t, layout.NumChannels())
 	assert.NotZero(t, decode(t, path)[0].samples)
+}
+
+// A function which panics leaves the graph as it is without
+func Test_Run_panic(t *testing.T) {
+	g := newGraph(t)
+	require.NoError(t, g.Remove("out"))
+	_, err := g.AddFrameTarget("out", func(frame.Frame) error { panic("stop") })
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("[cam:v]null[out:0]"))
+	assert.PanicsWithValue(t, "stop", func() { g.Run(t.Context()) })
+	_, err = g.Validate()
+	assert.NoError(t, err)
+	assert.NoError(t, g.Close())
+}
+
+// A target which cancels the graph as it ends
+func Test_Run_cancel_ends(t *testing.T) {
+	g := newGraph(t)
+	require.NoError(t, g.Remove("out"))
+	ctx, cancel := context.WithCancel(t.Context())
+	_, err := g.AddFrameTarget("out", func(frame.Frame) error {
+		cancel()
+		return io.EOF
+	})
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("[cam:v]null[out:0]"))
+	assert.ErrorIs(t, g.Run(ctx), context.Canceled)
+}
+
+// stalling reads data, then waits until it's released
+type stalling struct {
+	io.Reader
+	release chan struct{}
+}
+
+func (s stalling) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if n == 0 {
+		<-s.release
+	}
+	return n, err
+}
+
+// A target which ended doesn't hold up another, though its source is waiting
+func Test_Run_target_ended(t *testing.T) {
+	data, err := os.ReadFile(samplePath("jfk.wav"))
+	require.NoError(t, err)
+	release := make(chan struct{})
+	r, err := reader.NewReader(stalling{io.LimitReader(bytes.NewReader(data), 200000), release})
+	require.NoError(t, err)
+	g := newGraph(t)
+	require.NoError(t, g.Remove("out"))
+	_, err = g.AddSource("net", r)
+	require.NoError(t, err)
+	_, err = g.AddFrameTarget("first", func(frame.Frame) error { return io.EOF })
+	require.NoError(t, err)
+	var once sync.Once
+	defer once.Do(func() { close(release) })
+	n, want := 0, 100
+	_, err = g.AddFrameTarget("other", func(frame.Frame) error {
+		if n++; n == want {
+			once.Do(func() { close(release) }) // The source ends once it isn't waiting
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("[net:a]anull[first:0];[cam:v]null[other:0]"))
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	go func() {
+		<-ctx.Done()
+		once.Do(func() { close(release) })
+	}()
+	require.NoError(t, g.Run(ctx))
+	assert.GreaterOrEqual(t, n, want)
+}
+
+// Cancelling doesn't wait for a target to take every frame
+func Test_Run_cancel_slow(t *testing.T) {
+	g := newGraph(t)
+	require.NoError(t, g.Remove("out"))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var at time.Time
+	_, err := g.AddFrameTarget("out", func(frame.Frame) error {
+		if at.IsZero() {
+			at = time.Now()
+			cancel()
+		}
+		time.Sleep(200 * time.Millisecond)
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("[cam:v]split[a][b];[a]nullsink;[b]loop=loop=-1:size=1[out:0]"))
+	assert.ErrorIs(t, g.Run(ctx), context.Canceled)
+	assert.Less(t, time.Since(at), 4*time.Second)
 }
