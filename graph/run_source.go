@@ -2,9 +2,7 @@ package graph
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"math"
 	"slices"
@@ -23,19 +21,19 @@ import (
 
 // source reads the frames of a source's streams which are linked
 type source struct {
-	node     *Node
-	pads     map[int]*sourcePad // By stream
-	first    int                // The stream which starts first
-	start    time.Duration      // When it starts
-	clock    *clock
-	frames   chan frame.Frame            // Closed when it's stopped
-	queue    *liveQueue                  // In place of frames, for one which can't wait
-	generate func() (frame.Frame, error) // In place of frames, for a filter
-	taken    frame.Frame                 // The next, when it was taken to look at
-	err      error                       // Why it stopped, once there are no more frames
-	stop     context.CancelFunc
-	decoder  *reader.Decoder
-	ended    bool // It was read to its end
+	node      *Node
+	pads      map[int]*sourcePad // By stream
+	first     int                // The stream which starts first
+	start     time.Duration      // When it starts
+	clock     *clock
+	frames    chan frame.Frame // Closed when it's stopped
+	queue     *liveQueue       // In place of frames, for one which can't wait
+	generator *generator       // In place of frames, for a filter with no inputs
+	taken     frame.Frame      // The next, when it was taken to look at
+	err       error            // Why it stopped, once there are no more frames
+	stop      context.CancelFunc
+	decoder   *reader.Decoder
+	ended     bool // It was read to its end
 }
 
 // sourcePad is a source's stream, and the buffer source its frames go to
@@ -55,7 +53,8 @@ type sourcePad struct {
 type clock struct {
 	begin   time.Duration
 	set     bool
-	waiting []*source // Those whose first frame it needs
+	end     time.Duration // Of the frames before it's set, which have no timestamp
+	waiting []*source     // Those whose first frame it needs
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -155,7 +154,7 @@ func (s *source) rewind() error {
 
 // run reads frames in a goroutine, until the source ends or is stopped
 func (s *source) run(ctx context.Context) {
-	if s.generate != nil {
+	if s.generator != nil {
 		return
 	}
 	ctx, s.stop = context.WithCancel(ctx)
@@ -193,12 +192,6 @@ func (s *source) take(ctx context.Context) (frame.Frame, bool) {
 		return f, true
 	} else if s.queue != nil {
 		return s.queue.pop(ctx)
-	} else if s.generate != nil {
-		f, err := s.generate()
-		if err != nil && !errors.Is(err, io.EOF) {
-			s.err = err
-		}
-		return f, err == nil
 	}
 	select {
 	case <-ctx.Done():
@@ -249,7 +242,7 @@ func (s *source) closePad(p *sourcePad) {
 	p.closed = true
 	if s.closed() {
 		s.stop()
-	} else if index, ok := p.pad.Index(); ok {
+	} else if index, ok := p.pad.Index(); ok && s.decoder != nil {
 		s.decoder.Remove(index)
 	}
 }
@@ -301,7 +294,7 @@ func (p *sourcePad) prepare(f *ff.AVFrame) error {
 	f.SetPts(pts)
 	f.SetTimeBase(p.timebase)
 	f.SetDuration(duration)
-	p.next = pts + duration
+	p.ended(pts + duration)
 	return nil
 }
 
@@ -317,13 +310,21 @@ func (p *sourcePad) duration(f *ff.AVFrame) int64 {
 	return 1
 }
 
+// ended sets when the pad's last frame ends, in its timebase
+func (p *sourcePad) ended(at int64) {
+	p.next = at
+	if !p.clock.set {
+		p.clock.end = max(p.clock.end, time.Duration(ff.AVUtil_rational_rescale_q(at, p.timebase, nanoseconds)))
+	}
+}
+
 // from returns a timestamp from when the clock begins, in the pad's timebase.
 // When the first frame had no timestamp, the clock begins so that the first
-// which has one follows the frames before it.
+// which has one follows the frames before it, from any pad.
 func (p *sourcePad) from(ts int64, timebase ff.AVRational) int64 {
 	if !p.clock.set {
 		at := ff.AVUtil_rational_rescale_q(ts, timebase, nanoseconds)
-		p.clock.earliest(time.Duration(at - ff.AVUtil_rational_rescale_q(p.next, p.timebase, nanoseconds)))
+		p.clock.earliest(time.Duration(at) - p.clock.end)
 	}
 	return p.clock.from(ts, timebase, p.timebase)
 }

@@ -158,9 +158,7 @@ func (r *run) open() error {
 	shared := new(clock)
 	for _, n := range r.state.list() {
 		if n.isGenerator() {
-			for _, pad := range n.outputs {
-				r.sources = append(r.sources, newGenerated(r.build, n, pad))
-			}
+			r.sources = append(r.sources, newGenerated(r.build, n))
 		}
 		if n.node.Type != schema.NodeSource {
 			continue
@@ -401,6 +399,10 @@ func (r *run) read(ctx context.Context) error {
 		return gomedia.ErrInternalError.With("the graph is waiting for frames, and its sources have ended")
 	}
 
+	if from.generator != nil {
+		return r.generate(from)
+	}
+
 	// Its timestamps may depend on when other sources start
 	if !from.clock.wait(ctx) {
 		return nil
@@ -424,7 +426,7 @@ func (r *run) add(s *source, f frame.Frame) error {
 	if p == nil || p.closed || raw == nil {
 		return nil
 	}
-	if s.generate != nil {
+	if s.generator != nil {
 		p.generated(raw)
 	} else if err := p.prepare(raw); err != nil {
 		return nodeError(s.node.node.Name, err)
@@ -443,17 +445,26 @@ func (r *run) add(s *source, f frame.Frame) error {
 // closePads ends each of a source's pads
 func (r *run) closePads(s *source) error {
 	for _, p := range s.pads {
-		if p.closed {
-			continue
-		}
-		p.closed = true
-		if err := r.build.call(func() error {
-			return ff.AVBufferSrc_close(p.ctx, p.next, ff.AV_BUFFERSRC_FLAG_PUSH)
-		}); err != nil && !errors.Is(err, io.EOF) {
+		if err := r.closePad(p); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// closePad ends a source's pad, unless it has
+func (r *run) closePad(p *sourcePad) error {
+	if p.closed {
+		return nil
+	}
+	p.closed = true
+	err := r.build.call(func() error {
+		return ff.AVBufferSrc_close(p.ctx, p.next, ff.AV_BUFFERSRC_FLAG_PUSH)
+	})
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
 }
 
 // flush ends the sources, and passes the frames which are in the graph to the
@@ -495,7 +506,7 @@ func (r *run) stopSources() {
 		s.stop()
 	}
 	for _, s := range r.sources {
-		if s.generate != nil {
+		if s.generator != nil {
 			continue
 		}
 		for f, ok := s.take(context.Background()); ok; f, ok = s.take(context.Background()) {

@@ -125,12 +125,14 @@ func Test_frameSize(t *testing.T) {
 	}
 }
 
-// Frames without timestamps, then one which has one, which follows them
+// Frames without timestamps, then those which have one, which follow them, from
+// either of a source's streams
 func Test_sourcePad_untimed(t *testing.T) {
-	ms := ff.AVUtil_rational(1, 1000)
-	p := &sourcePad{timebase: ms, clock: new(clock), next: 20}
-	assert.Equal(t, int64(20), p.from(10020, ms))
-	assert.Equal(t, int64(40), p.from(10040, ms))
+	ms, c := ff.AVUtil_rational(1, 1000), new(clock)
+	audio, video := &sourcePad{timebase: ms, clock: c}, &sourcePad{timebase: ms, clock: c}
+	audio.ended(60)
+	assert.Equal(t, int64(60), video.from(10040, ms))
+	assert.Equal(t, int64(80), audio.from(10060, ms))
 }
 
 func Test_clock(t *testing.T) {

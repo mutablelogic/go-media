@@ -3,7 +3,9 @@ package graph
 import (
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
+	"syscall"
 	"unsafe"
 
 	// Packages
@@ -21,6 +23,17 @@ import (
 type generator struct {
 	graph *ff.AVFilterGraph
 	sinks map[schema.Pad]*ff.AVFilterContext
+}
+
+// sinkFormat is the format of the frames which a buffer sink takes
+type sinkFormat struct {
+	media  ff.AVMediaType
+	pixel  ff.AVPixelFormat
+	space  ff.AVColorSpace
+	levels ff.AVColorRange
+	sample ff.AVSampleFormat
+	rate   int
+	layout string
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -45,23 +58,36 @@ func (b *build) addGenerators(s *state, threads int, v *schema.Validation) {
 	}
 
 	// A filter may make frames in the format which those after it need, such
-	// as one which has transparency, so find which it is in the whole graph
+	// as one which has transparency, so find which it is in the whole graph.
+	// That's closed first, as a filter's input, such as a device, may only be
+	// opened once at a time.
 	whole := newBuild(s, 1, true, v)
 	if whole == nil {
 		return
 	}
-	defer whole.close()
-	defer whole.release()
+	formats := make(map[schema.Pad]sinkFormat)
 	for _, n := range nodes {
-		b.try(v, n.node.Name, func() error {
-			return b.addGenerator(n, whole.filters[n.node.Name], threads)
-		})
+		for _, pad := range n.outputs {
+			index, _ := pad.Pad.Index()
+			b.try(v, n.node.Name, func() (err error) {
+				formats[pad.Pad], err = newSinkFormat(whole.filters[n.node.Name].OutputLink(uint(index)))
+				return err
+			})
+		}
+	}
+	whole.release()
+	whole.close()
+	if len(v.Problems) > 0 {
+		return
+	}
+	for _, n := range nodes {
+		b.try(v, n.node.Name, func() error { return b.addGenerator(n, formats, threads) })
 	}
 }
 
 // addGenerator builds a filter with no inputs, whose outputs have the formats
 // which they have in the whole graph
-func (b *build) addGenerator(n *Node, whole *ff.AVFilterContext, threads int) error {
+func (b *build) addGenerator(n *Node, formats map[schema.Pad]sinkFormat, threads int) error {
 	g := &generator{graph: ff.AVFilterGraph_alloc(), sinks: make(map[schema.Pad]*ff.AVFilterContext)}
 	if g.graph == nil {
 		return fmt.Errorf("unable to allocate a filter graph")
@@ -79,7 +105,7 @@ func (b *build) addGenerator(n *Node, whole *ff.AVFilterContext, threads int) er
 			return err
 		}
 		g.sinks[pad.Pad] = sink
-		if err := limitTo(sink, whole.OutputLink(uint(index))); err != nil {
+		if err := formats[pad.Pad].limit(sink); err != nil {
 			return err
 		} else if err := ff.AVFilterContext_init_dict(sink, nil); err != nil {
 			return err
@@ -115,6 +141,7 @@ func (b *build) generated(n *Node, pad Pad, sink *ff.AVFilterContext) (*ff.AVFil
 		params.SetFrameRate(ff.AVBufferSink_get_frame_rate(sink))
 		params.SetColorSpace(link.ColorSpace())
 		params.SetColorRange(link.ColorRange())
+		params.SetHWFramesContext(ff.AVBufferSink_get_hw_frames_ctx(sink))
 	} else {
 		params.SetSampleFormat(link.SampleFormat())
 		params.SetSampleRate(link.SampleRate())
@@ -125,27 +152,67 @@ func (b *build) generated(n *Node, pad Pad, sink *ff.AVFilterContext) (*ff.AVFil
 	return b.buffer(n, pad, params)
 }
 
-// newGenerated returns a source for one of the outputs of a filter with no
-// inputs. Its frames are made as they're taken, and keep their timestamps.
-func newGenerated(b *build, n *Node, pad Pad) *source {
-	index, _ := pad.Pad.Index()
-	ctx, sink := b.sources[pad.Pad], b.generators[n.node.Name].sinks[pad.Pad]
-	p := &sourcePad{pad: pad.Pad, ctx: ctx, timebase: ctx.OutputLink(0).TimeBase()}
-	if pad.Type == schema.MediaVideo {
-		p.rate = ff.AVBufferSink_get_frame_rate(sink)
+// newGenerated returns a source for a filter with no inputs, whose frames keep
+// their timestamps
+func newGenerated(b *build, n *Node) *source {
+	s := &source{
+		node:      n,
+		pads:      make(map[int]*sourcePad),
+		clock:     new(clock),
+		stop:      func() {},
+		generator: b.generators[n.node.Name],
 	}
-	return &source{
-		node:  n,
-		pads:  map[int]*sourcePad{index: p},
-		clock: new(clock),
-		stop:  func() {},
-		generate: func() (frame.Frame, error) {
-			f, err := b.frame(sink, index, 0)
-			if err != nil {
-				return nil, err
-			}
-			return f, nil
-		},
+	for _, pad := range n.outputs {
+		index, _ := pad.Pad.Index()
+		ctx := b.sources[pad.Pad]
+		p := &sourcePad{pad: pad.Pad, ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), clock: s.clock}
+		if pad.Type == schema.MediaVideo {
+			p.rate = ff.AVBufferSink_get_frame_rate(s.generator.sinks[pad.Pad])
+		}
+		s.pads[index] = p
+	}
+	return s
+}
+
+// generate runs a filter with no inputs until it has a frame, and adds the
+// frames from each of its outputs to the graph, so none are left to wait. Those
+// from an output which nothing takes are left out.
+func (r *run) generate(s *source) error {
+	err := r.build.call(func() error { return ff.AVFilterGraph_request_oldest(s.generator.graph) })
+	ended := errors.Is(err, io.EOF)
+	if err != nil && !ended {
+		return nodeError(s.node.node.Name, err)
+	}
+	for _, pad := range s.node.outputs {
+		index, _ := pad.Pad.Index()
+		if err := r.generatePad(s, index, s.generator.sinks[pad.Pad]); err != nil {
+			return err
+		}
+	}
+	if ended {
+		s.ended = true
+		return r.closePads(s)
+	}
+	return nil
+}
+
+// generatePad adds the frames which one of a filter's outputs has to the graph,
+// and ends its pad when the output has
+func (r *run) generatePad(s *source, index int, sink *ff.AVFilterContext) error {
+	for {
+		f, err := r.build.frame(sink, index, ff.AV_BUFFERSINK_FLAG_NO_REQUEST)
+		if errors.Is(err, io.EOF) {
+			return r.closePad(s.pads[index])
+		} else if errors.Is(err, syscall.EAGAIN) {
+			return nil
+		} else if err != nil {
+			return nodeError(s.node.node.Name, err)
+		}
+		err = r.add(s, f)
+		f.Close()
+		if err != nil {
+			return err
+		}
 	}
 }
 
@@ -181,27 +248,45 @@ func (b *build) frame(sink *ff.AVFilterContext, stream, flags int) (frame.Frame,
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
 
-// limitTo sets the format which a buffer sink takes to a link's, before it's
-// initialized
-func limitTo(sink *ff.AVFilterContext, link *ff.AVFilterLink) error {
+// newSinkFormat returns a link's format, which is valid once its graph is freed
+func newSinkFormat(link *ff.AVFilterLink) (sinkFormat, error) {
+	f := sinkFormat{media: link.Type()}
+	if f.media != ff.AVMEDIA_TYPE_AUDIO {
+		f.pixel, f.space, f.levels = link.PixelFormat(), link.ColorSpace(), link.ColorRange()
+		return f, nil
+	}
+	var err error
+	layout := link.ChannelLayout()
+	f.sample, f.rate = link.SampleFormat(), link.SampleRate()
+	f.layout, err = ff.AVUtil_channel_layout_describe(&layout)
+	return f, err
+}
+
+// limit sets the format which a buffer sink takes, before it's initialized
+func (f sinkFormat) limit(sink *ff.AVFilterContext) error {
 	obj, search := unsafe.Pointer(sink), ff.AV_OPT_SEARCH_CHILDREN
-	if link.Type() == ff.AVMEDIA_TYPE_AUDIO {
+	if f.media == ff.AVMEDIA_TYPE_AUDIO {
+		var layout ff.AVChannelLayout
+		if err := ff.AVUtil_channel_layout_from_string(&layout, f.layout); err != nil {
+			return err
+		}
+		defer ff.AVUtil_channel_layout_uninit(&layout)
 		return errors.Join(
-			ff.AVUtil_opt_set_array_sample_fmt(obj, "sample_formats", []ff.AVSampleFormat{link.SampleFormat()}, search),
-			ff.AVUtil_opt_set_array_int(obj, "samplerates", []int{link.SampleRate()}, search),
-			ff.AVUtil_opt_set_array_channel_layout(obj, "channel_layouts", []ff.AVChannelLayout{link.ChannelLayout()}, search),
+			ff.AVUtil_opt_set_array_sample_fmt(obj, "sample_formats", []ff.AVSampleFormat{f.sample}, search),
+			ff.AVUtil_opt_set_array_int(obj, "samplerates", []int{f.rate}, search),
+			ff.AVUtil_opt_set_array_channel_layout(obj, "channel_layouts", []ff.AVChannelLayout{layout}, search),
 		)
 	}
-	if err := ff.AVUtil_opt_set_array_pixel_fmt(obj, "pixel_formats", []ff.AVPixelFormat{link.PixelFormat()}, search); err != nil {
+	if err := ff.AVUtil_opt_set_array_pixel_fmt(obj, "pixel_formats", []ff.AVPixelFormat{f.pixel}, search); err != nil {
 		return err
 	}
-	if space := link.ColorSpace(); space != ff.AVCOL_SPC_UNSPECIFIED {
-		if err := ff.AVUtil_opt_set_array_int(obj, "colorspaces", []int{int(space)}, search); err != nil {
+	if f.space != ff.AVCOL_SPC_UNSPECIFIED {
+		if err := ff.AVUtil_opt_set_array_int(obj, "colorspaces", []int{int(f.space)}, search); err != nil {
 			return err
 		}
 	}
-	if r := link.ColorRange(); r != ff.AVCOL_RANGE_UNSPECIFIED {
-		return ff.AVUtil_opt_set_array_int(obj, "colorranges", []int{int(r)}, search)
+	if f.levels != ff.AVCOL_RANGE_UNSPECIFIED {
+		return ff.AVUtil_opt_set_array_int(obj, "colorranges", []int{int(f.levels)}, search)
 	}
 	return nil
 }

@@ -22,6 +22,9 @@ import "C"
 // buffer source. Those which aren't set don't change the buffer source.
 type AVBufferSrcParameters C.AVBufferSrcParameters
 
+// AVBufferRef is a reference to a buffer
+type AVBufferRef C.AVBufferRef
+
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
@@ -87,6 +90,12 @@ func (p *AVBufferSrcParameters) SetColorSpace(color_space AVColorSpace) {
 // Set the color range of video frames
 func (p *AVBufferSrcParameters) SetColorRange(color_range AVColorRange) {
 	p.color_range = C.enum_AVColorRange(color_range)
+}
+
+// Set the hardware frames context of video frames, which a hardware pixel
+// format needs. It isn't owned by the parameters.
+func (p *AVBufferSrcParameters) SetHWFramesContext(ctx *AVBufferRef) {
+	p.hw_frames_ctx = (*C.AVBufferRef)(ctx)
 }
 
 // Set the sample format of audio frames

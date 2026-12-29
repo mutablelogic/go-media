@@ -4,9 +4,13 @@ import (
 	"context"
 	"fmt"
 	"hash/crc32"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +36,11 @@ func pictures(to *[]string) func(frame.Frame) error {
 	}
 }
 
+// quote returns a path or URL as the value of a filter's option
+func quote(path string) string {
+	return "'" + strings.ReplaceAll(filepath.ToSlash(path), ":", `\:`) + "'"
+}
+
 // Frames are the same as when FFmpeg runs the graph
 func Test_Run_generators(t *testing.T) {
 	movie, err := filepath.Abs(samplePath("sample.mp4"))
@@ -42,7 +51,7 @@ func Test_Run_generators(t *testing.T) {
 		"joined":  "color=red:size=64x48:rate=10:duration=1[a];color=blue:size=64x48:rate=25:duration=1[b];[a][b]concat,format=rgba",
 		// Only transparent when it's in a format which has it
 		"transparent": "testsrc2=size=64x48:rate=10:duration=1[a];color=red@0.5:size=32x24:rate=10:duration=1,format=rgba[b];[a][b]overlay,format=rgba",
-		"movie":       "movie='" + filepath.ToSlash(movie) + "',scale=64:48,format=rgba",
+		"movie":       "movie=" + quote(movie) + ",scale=64:48,format=rgba",
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, err := reader.Open(text, reader.WithInput("lavfi"))
@@ -81,13 +90,47 @@ func Test_Run_generator_outputs(t *testing.T) {
 	g := graph.New()
 	defer g.Close()
 	got := collect(t, g)
-	require.NoError(t, g.Parse("movie='"+filepath.ToSlash(movie)+"':streams=dv+da[out:0][out:1]"))
+	require.NoError(t, g.Parse("movie="+quote(movie)+":streams=dv+da[out:0][out:1]"))
 	require.NoError(t, g.Run(t.Context()))
 	require.Len(t, got, 2)
 	for i := range got {
 		assert.Len(t, got[i].at, len(want[i].at))
 		assert.InDelta(t, want[i].last(), got[i].last(), 0.05)
 	}
+}
+
+// A filter's input is only opened once at a time, as a device's has to be
+func Test_Run_generator_input(t *testing.T) {
+	data, err := os.ReadFile(samplePath("jfk.wav"))
+	require.NoError(t, err)
+	one, overlaps := make(chan struct{}, 1), atomic.Int64{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case one <- struct{}{}:
+			defer func() { <-one }()
+		case <-time.After(2 * time.Second):
+			overlaps.Add(1)
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		w.Write(data)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	g := graph.New()
+	defer g.Close()
+	n := 0
+	_, err = g.AddFrameTarget("out", func(frame.Frame) error {
+		n++
+		return io.EOF
+	})
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("amovie="+quote(server.URL+"/jfk.wav")+":format_name=wav[out:0]"))
+	require.NoError(t, g.Run(t.Context()))
+	assert.Equal(t, 1, n)
+	assert.Zero(t, overlaps.Load())
 }
 
 // It's cancelled though a target never has a frame
@@ -141,7 +184,7 @@ func Test_Run_generator_error(t *testing.T) {
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "film.mp4")
 	require.NoError(t, os.WriteFile(path, data, 0o600))
-	require.NoError(t, g.Parse("movie@film='"+filepath.ToSlash(path)+"'[out:0]"))
+	require.NoError(t, g.Parse("movie@film="+quote(path)+"[out:0]"))
 	require.NoError(t, os.Remove(path))
 	err = g.Run(t.Context())
 	require.ErrorContains(t, err, "film: ")
