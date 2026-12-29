@@ -31,7 +31,7 @@ type Node struct {
 
 	profiles map[schema.MediaType]profile.Profile // For a writer without streams
 
-	ran   bool // A source which has been read, or a target whose writer is closed
+	ran   bool // A source which has been read
 	ended bool // A source which was read to its end
 }
 

@@ -379,8 +379,8 @@ func Test_Run_again(t *testing.T) {
 		require.NoError(t, g.Run(t.Context()))
 		assert.Len(t, decode(t, path)[0].at, n, i)
 	}
-	assert.Contains(t, problems(t, g)[0].Message, "the writer was closed")
-	assert.ErrorContains(t, g.Run(t.Context()), "the writer was closed")
+	assert.Contains(t, problems(t, g)[0].Message, "the writer is closed")
+	assert.ErrorContains(t, g.Run(t.Context()), "the writer is closed")
 }
 
 // A source which can't seek can't be read again

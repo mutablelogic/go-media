@@ -73,8 +73,8 @@ func (s *state) checkStructure(v *schema.Validation) {
 		switch n.node.Type {
 		case schema.NodeTarget:
 			ends = true
-			if n.writer != nil && n.ran {
-				v.Add(name, "the writer was closed when the graph ran: remove the target, and add one with another writer")
+			if n.writer != nil && n.writer.Closed() {
+				v.Add(name, "the writer is closed: remove the target, and add one with another writer")
 				continue
 			}
 			if n.open && !slices.ContainsFunc(s.schema.Links, func(l schema.Link) bool { return l.To.Node == name }) {

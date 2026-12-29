@@ -133,7 +133,7 @@ func Test_Target_no_default(t *testing.T) {
 	_, err := g.AddTarget("file", new(writer.Writer))
 	require.NoError(t, err)
 	require.NoError(t, g.Parse("[cam:v][file:0]"))
-	assert.Contains(t, problems(t, g)[0].Message, "no output format")
+	assert.Contains(t, problems(t, g)[0].Message, "the writer is closed")
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -293,5 +293,28 @@ func Test_Target_copied_streams(t *testing.T) {
 	require.Len(t, v.Problems, 2)
 	for _, problem := range v.Problems {
 		assert.Contains(t, problem.Message, "the writer copies the stream")
+	}
+}
+
+func Test_Target_closed(t *testing.T) {
+	for name, streams := range map[string][]writer.Opt{
+		"streams":    {writer.WithProfile(0, videoProfile(t, "mpeg4", map[string]any{profile.OptionPixelFormat: "yuv420p", profile.OptionWidth: uint64(64), profile.OptionHeight: uint64(48), profile.OptionFrameRate: 25.0}))},
+		"no streams": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGraph(t)
+			require.NoError(t, g.Remove("out"))
+			w, err := writer.NewWriter(new(bytes.Buffer), profile.OutputWithName("matroska"), streams...)
+			require.NoError(t, err)
+			_, err = g.AddTarget("file", w)
+			require.NoError(t, err)
+			require.NoError(t, g.Parse("[cam:v]scale=64:48[file:0]"))
+			validate(t, g)
+			require.NoError(t, w.Close())
+			assert.True(t, w.Closed())
+			assert.Equal(t, []schema.Problem{
+				{Node: "file", Message: "the writer is closed: remove the target, and add one with another writer"},
+			}, problems(t, g))
+		})
 	}
 }
