@@ -82,6 +82,14 @@ func WithProfile(p profile.Profile) TargetOpt {
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
+// release frees the copies of the target's profiles
+func (n *Node) release() {
+	for _, p := range n.profiles {
+		releaseProfile(p)
+	}
+	n.profiles = nil
+}
+
 // encoding returns the profile for a target's pad, which is nil for a frame
 // target: the writer's, or when it was made without any, the target's, or one
 // with the default codec of the writer's container
@@ -134,6 +142,7 @@ func (n *Node) encoding(pad schema.Pad, media schema.MediaType) (*encoding, erro
 
 	// Whether the container has the codec, when it's known
 	if codec := e.codec(); ff.AVFormat_query_codec(output.Context(), codec.ID(), ff.FF_COMPLIANCE_NORMAL) == 0 {
+		e.release()
 		return nil, fmt.Errorf("%s input %s: %s can't have %s", media, pad.Pad, output.Format, codec.Name())
 	}
 	return e, nil
@@ -348,9 +357,8 @@ func (e *encoding) tryOpen() error {
 // release frees what a profile which came from the graph holds, which isn't
 // used after it. A writer which is opened with the profile keeps it instead.
 func (e *encoding) release() {
-	if p, ok := e.profile.(*profile.AudioProfile); ok && e.open {
-		layout := p.Par().ChannelLayout()
-		ff.AVUtil_channel_layout_uninit(&layout)
+	if e.open {
+		releaseProfile(e.profile)
 	}
 }
 
@@ -367,6 +375,13 @@ func cloneProfile(p profile.Profile) (profile.Profile, error) {
 		return p.Clone()
 	}
 	return p, nil
+}
+
+// releaseProfile frees what a copy of a profile holds
+func releaseProfile(p profile.Profile) {
+	if p, ok := p.(*profile.AudioProfile); ok {
+		p.Release()
+	}
 }
 
 func frameRate(rate ff.AVRational) (float64, bool) {

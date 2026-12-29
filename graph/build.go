@@ -2,6 +2,7 @@ package graph
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"unsafe"
 
@@ -38,12 +39,37 @@ type buildLink struct {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// GLOBALS
+
+// fileOptions is the option of each filter which writes a file when it's
+// initialized, configured or freed, rather than for its frames
+var fileOptions = map[string]string{
+	"ametadata":     "file",
+	"curves":        "plot",
+	"deshake":       "filename",
+	"firequalizer":  "dumpfile",
+	"libvmaf":       "log_path",
+	"loudnorm":      "stats_file",
+	"metadata":      "file",
+	"paletteuse":    "debug_kdtree",
+	"psnr":          "stats_file",
+	"signature":     "filename",
+	"ssim":          "stats_file",
+	"ssim360":       "stats_file",
+	"vidstabdetect": "result",
+	"vmafmotion":    "stats_file",
+	"whisper":       "destination",
+	"xpsnr":         "stats_file",
+}
+
+////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
 // newBuild builds and configures the FFmpeg graph, with a number of threads
-// for its filters. The problems it has are added to the validation, and it's
-// nil when there are any.
-func newBuild(s *state, threads int, v *schema.Validation) *build {
+// for its filters. When it's only to be checked, its filters don't write files.
+// The problems it has are added to the validation, and it's nil when there are
+// any.
+func newBuild(s *state, threads int, check bool, v *schema.Validation) *build {
 	b := &build{
 		graph:   ff.AVFilterGraph_alloc(),
 		filters: make(map[string]*ff.AVFilterContext),
@@ -65,7 +91,7 @@ func newBuild(s *state, threads int, v *schema.Validation) *build {
 				return ff.AVUtil_opt_set(unsafe.Pointer(b.graph), "threads", strconv.Itoa(threads), 0)
 			})
 		},
-		func() { b.addNodes(s, v) },
+		func() { b.addNodes(s, check, v) },
 		func() { b.addLinks(s, v) },
 		func() { b.try(v, "", func() error { return ff.AVFilterGraph_config(b.graph) }) },
 		func() { b.addProfiles(s, v) },
@@ -134,7 +160,7 @@ func (b *build) addContext(node string, obj unsafe.Pointer) {
 	}
 }
 
-func (b *build) addNodes(s *state, v *schema.Validation) {
+func (b *build) addNodes(s *state, check bool, v *schema.Validation) {
 	// Filters
 	for _, n := range s.list() {
 		if n.node.Type != schema.NodeFilter {
@@ -148,6 +174,9 @@ func (b *build) addNodes(s *state, v *schema.Validation) {
 			opts, err := ResolveOptions(*n.node)
 			if err != nil {
 				return err
+			}
+			if check {
+				opts = withoutFiles(n.node.Filter, opts)
 			}
 			for _, opt := range opts {
 				if err := ff.AVUtil_opt_set(unsafe.Pointer(ctx), opt.Name, opt.Value, ff.AV_OPT_SEARCH_CHILDREN); err != nil {
@@ -209,6 +238,10 @@ func (b *build) source(n *Node, pad Pad) (*ff.AVFilterContext, error) {
 	par, timebase := stream.Par(), stream.TimeBase()
 	if err := n.reader.CheckDecoder(index); err != nil {
 		return nil, fmt.Errorf("stream %d can't be decoded: %w", index, err)
+	}
+
+	if timebase == nil {
+		return nil, fmt.Errorf("stream %d has no timebase", index)
 	}
 
 	params := ff.AVBufferSrc_parameters_alloc()
@@ -423,4 +456,25 @@ func rational(r ff.AVRational) string {
 		return ""
 	}
 	return fmt.Sprintf("%d/%d", r.Num(), r.Den())
+}
+
+// withoutFiles returns a filter's options, which have the filter's names, with
+// the null device in place of a file which it would write
+func withoutFiles(filter string, opts []schema.Option) []schema.Option {
+	name, exists := fileOptions[filter]
+	if !exists {
+		return opts
+	}
+	found := false
+	for i, opt := range opts {
+		if opt.Name == name && opt.Value != "" {
+			opts[i].Value, found = os.DevNull, true
+		}
+	}
+
+	// It has a file when it isn't given one
+	if filter == "vidstabdetect" && !found {
+		opts = append(opts, schema.Opt(name, os.DevNull))
+	}
+	return opts
 }

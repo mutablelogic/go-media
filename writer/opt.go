@@ -1,6 +1,8 @@
 package writer
 
 import (
+	"reflect"
+
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	profile "github.com/mutablelogic/go-media/profile/schema"
@@ -53,7 +55,7 @@ func WithProfile(stream int, profile profile.Profile) Opt {
 				}
 			}
 		}
-		if profile == nil {
+		if isNil(profile) {
 			return gomedia.ErrBadParameter.Withf("profile must be non-nil")
 		}
 		if _, exists := o.streams[stream]; exists {
@@ -62,4 +64,14 @@ func WithProfile(stream int, profile profile.Profile) Opt {
 		o.streams[stream] = profile
 		return nil
 	}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE FUNCTIONS
+
+// isNil returns true for a profile which is nil, or a nil pointer to one, whose
+// methods can't be called
+func isNil(p profile.Profile) bool {
+	v := reflect.ValueOf(p)
+	return !v.IsValid() || (v.Kind() == reflect.Pointer && v.IsNil())
 }

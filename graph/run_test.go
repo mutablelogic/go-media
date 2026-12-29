@@ -594,3 +594,51 @@ func Test_Run_running(t *testing.T) {
 	}
 	assert.Empty(t, g.Nodes(), fmt.Sprint(g))
 }
+
+// A source which was read to its end, though its target ended before it had
+// every frame
+func Test_Run_again_ended(t *testing.T) {
+	// A few large frames, which are more than the reader's buffer
+	path := filepath.Join(t.TempDir(), "large.avi")
+	w, err := writer.Create(&url.URL{Path: path}, profile.OutputWithName("avi"))
+	require.NoError(t, err)
+	from := graph.New()
+	defer from.Close()
+	_, err = from.AddTarget("file", w, graph.WithProfile(videoProfile(t, "rawvideo", nil)))
+	require.NoError(t, err)
+	require.NoError(t, from.Parse("testsrc2=size=640x480:rate=5:duration=1,format=yuv420p[file:0]"))
+	require.NoError(t, from.Run(t.Context()))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	r, err := reader.NewReader(io.MultiReader(bytes.NewReader(data)))
+	require.NoError(t, err)
+	g := graph.New()
+	defer g.Close()
+	_, err = g.AddSource("net", r)
+	require.NoError(t, err)
+	_, err = g.AddFrameTarget("out", func(frame.Frame) error {
+		time.Sleep(100 * time.Millisecond)
+		return io.EOF
+	})
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("[net:v][out:0]"))
+	require.NoError(t, g.Run(t.Context()))
+	assert.ErrorContains(t, g.Run(t.Context()), "net: the source ended")
+}
+
+// What a profile holds is freed once its writer is closed
+func Test_Run_custom_layout(t *testing.T) {
+	g := newGraph(t)
+	require.NoError(t, g.Remove("out"))
+	path := filepath.Join(t.TempDir(), "out.wav")
+	w, err := writer.Create(&url.URL{Path: path}, profile.OutputWithName("wav"))
+	require.NoError(t, err)
+	_, err = g.AddTarget("file", w, graph.WithProfile(audioProfile(t, "pcm_s16le", nil)))
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("[cam:a]aformat=channel_layouts=2 channels (FR+FL)[file:0]"))
+	require.NoError(t, g.Run(t.Context()))
+	layout := w.Streams()[0].Par().ChannelLayout()
+	assert.Zero(t, layout.NumChannels())
+	assert.NotZero(t, decode(t, path)[0].samples)
+}

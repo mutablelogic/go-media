@@ -249,6 +249,11 @@ func (ctx *AVCodecParameters) ChannelLayout() AVChannelLayout {
 	return AVChannelLayout(ctx.ch_layout)
 }
 
+// UninitChannelLayout frees the channel layout, which then has no channels
+func (ctx *AVCodecParameters) UninitChannelLayout() {
+	C.av_channel_layout_uninit((*C.struct_AVChannelLayout)(&ctx.ch_layout))
+}
+
 func (ctx *AVCodecParameters) SetChannelLayout(layout AVChannelLayout) error {
 	if !AVUtil_channel_layout_check(&layout) {
 		return errors.New("invalid channel layout")

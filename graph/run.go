@@ -58,6 +58,10 @@ const flushTime = 2 * time.Second
 // which is waiting for its input, such as a network stream, stops when that
 // returns.
 //
+// A filter which is a source, such as "testsrc2", is run by FFmpeg until a
+// target has a frame, so cancelling waits for one. The frames which are in a
+// graph with one aren't passed on when it's cancelled.
+//
 // Writers are closed when the graph stops, so their output is complete. To run
 // it again, replace the targets which have writers: a source is read from its
 // start, which is an error when it ended and can't seek.
@@ -83,6 +87,7 @@ func (g *Graph) Run(ctx context.Context) error {
 	// Complete the output before waiting for the sources
 	result := errors.Join(err, r.closeTargets())
 	r.stopSources()
+	r.build.release()
 	r.build.close()
 
 	g.mu.Lock()
@@ -111,7 +116,7 @@ func (g *Graph) start(cancel context.CancelFunc) (*run, error) {
 	if len(v.Problems) > 0 {
 		return nil, v.Err()
 	}
-	b := newBuild(&g.state, g.threads, v)
+	b := newBuild(&g.state, g.threads, false, v)
 	if b == nil {
 		return nil, v.Err()
 	}
@@ -123,6 +128,7 @@ func (g *Graph) start(cancel context.CancelFunc) (*run, error) {
 
 	r := &run{cancel: cancel, done: make(chan struct{}), build: b, state: g.state}
 	if err := r.open(); err != nil {
+		b.release()
 		b.close()
 		return nil, err
 	}
@@ -177,7 +183,7 @@ func (r *run) openTarget(n *Node) error {
 	}
 	if n.writer != nil && n.open {
 		// It's closed when there's an error
-		if err := logged(func() error { return n.writer.Open(profiles) }); err != nil {
+		if err := reported(func() error { return n.writer.Open(profiles) }); err != nil {
 			return err
 		}
 	}
@@ -409,7 +415,7 @@ func (r *run) closeTargets() error {
 	var result error
 	for _, s := range r.sinks {
 		if n := s.node; n.writer != nil && !n.writer.Closed() {
-			if err := logged(n.writer.Close); err != nil {
+			if err := reported(n.writer.Close); err != nil {
 				result = errors.Join(result, nodeError(n.node.Name, err))
 			}
 		}
@@ -425,6 +431,9 @@ func (r *run) stopSources() {
 		for f := range s.frames {
 			f.Close()
 		}
+
+		// It may have been read to its end before the graph stopped
+		s.ended = s.ended || s.err == nil
 	}
 }
 
