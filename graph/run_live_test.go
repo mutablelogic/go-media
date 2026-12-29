@@ -63,17 +63,33 @@ func Test_liveQueue_size(t *testing.T) {
 			q.frames[len(q.frames)-1].size, q.size = maxLiveSize/2, q.size+maxLiveSize/2
 		}
 	}
-
-	// The oldest is still there when it's looked at, and may then be left out
-	next := -1
-	assert.True(t, q.peek(t.Context(), func(f frame.Frame) { next = f.Stream() }))
-	assert.Equal(t, 1, next)
 	assert.Equal(t, maxLiveSize, q.size)
 	f, ok := q.pop(t.Context())
 	require.True(t, ok)
 	assert.Equal(t, 1, f.Stream())
 	assert.Equal(t, maxLiveSize/2, q.size)
 	assert.NoError(t, f.Close())
+}
+
+// Frames are late when nothing has been read since, but the newest is kept
+func Test_liveQueue_stalled(t *testing.T) {
+	q, at := newLiveQueue(), time.Now().Add(-10*maxDelay)
+	for i := range 3 {
+		f, err := frame.NewVideoFrame(i)
+		require.NoError(t, err)
+		f.AVFrame.SetBestEffortTs(int64(10 + i))
+		f.AVFrame.SetTimeBase(ff.AVUtil_rational(1, 1))
+		q.push(f, at)
+	}
+	f, ok := q.pop(t.Context())
+	require.True(t, ok)
+	assert.Equal(t, 2, f.Stream())
+	assert.NoError(t, f.Close())
+
+	// When it starts is still when the first was
+	begin, ok := q.start(t.Context())
+	require.True(t, ok)
+	assert.Equal(t, 10*time.Second, begin)
 }
 
 func Test_clock(t *testing.T) {

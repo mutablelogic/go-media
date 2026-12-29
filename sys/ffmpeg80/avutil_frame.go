@@ -325,6 +325,10 @@ func (ctx *AVFrame) BestEffortTs() int64 {
 	return int64(ctx.best_effort_timestamp)
 }
 
+func (ctx *AVFrame) SetBestEffortTs(ts int64) {
+	ctx.best_effort_timestamp = C.int64_t(ts)
+}
+
 func (ctx *AVFrame) TimeBase() AVRational {
 	return AVRational(ctx.time_base)
 }

@@ -3,7 +3,9 @@ package graph
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"time"
 
 	// Packages
@@ -75,6 +77,7 @@ func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *cloc
 	if n.live {
 		s.queue = newLiveQueue()
 	}
+	unknown := false // Whether a stream doesn't say when it starts
 	for _, pad := range n.outputs {
 		ctx := sources[pad.Pad]
 		if ctx == nil {
@@ -82,21 +85,23 @@ func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *cloc
 		}
 		index, _ := pad.Pad.Index()
 		s.pads[index] = &sourcePad{pad: pad.Pad, ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index), clock: s.clock}
-		if start := n.reader.StartTime(index); n.reader.HasStartTime(index) && start < s.start {
+		if !n.reader.HasStartTime(index) {
+			unknown = true
+		} else if start := n.reader.StartTime(index); start < s.start {
 			s.first, s.start = index, start
-		} else if len(s.pads) == 1 {
-			s.first = index
 		}
 	}
-	unknown := s.start == math.MaxInt64
-	if unknown {
-		s.start = 0
+	if len(s.pads) == 0 {
+		return s
 	}
+
+	// The clock begins at its earliest known start, or its first frame
 	if n.live || unknown {
-		if len(s.pads) > 0 {
-			s.clock.waiting = append(s.clock.waiting, s)
-		}
-	} else {
+		s.clock.waiting = append(s.clock.waiting, s)
+	}
+	if s.start == math.MaxInt64 {
+		s.first, s.start = slices.Min(slices.Collect(maps.Keys(s.pads))), 0
+	} else if !n.live {
 		s.clock.earliest(s.start)
 	}
 	return s
@@ -121,11 +126,9 @@ func (c *clock) from(ts int64, in, out ff.AVRational) int64 {
 // returns false when it's cancelled before they have one
 func (c *clock) wait(ctx context.Context) bool {
 	for len(c.waiting) > 0 {
-		c.waiting[0].peek(ctx, func(f frame.Frame) {
-			if raw := avframe(f); raw != nil && raw.BestEffortTs() != int64(ff.AV_NOPTS_VALUE) {
-				c.earliest(time.Duration(ff.AVUtil_rational_rescale_q(raw.BestEffortTs(), raw.TimeBase(), nanoseconds)))
-			}
-		})
+		if begin, ok := c.waiting[0].firstTime(ctx); ok {
+			c.earliest(begin)
+		}
 		if ctx.Err() != nil {
 			return false
 		}
@@ -193,16 +196,18 @@ func (s *source) take(ctx context.Context) (frame.Frame, bool) {
 	}
 }
 
-// peek waits for the source's next frame, and calls a function with it when
-// there's one, which is still the next. A live one may be left out before it's
-// taken.
-func (s *source) peek(ctx context.Context, fn func(frame.Frame)) {
+// firstTime waits for the source's first frame, and returns its timestamp, or
+// false when there's none. A live one may be left out before it's taken.
+func (s *source) firstTime(ctx context.Context) (time.Duration, bool) {
 	if s.queue != nil {
-		s.queue.peek(ctx, fn)
-	} else if f, ok := s.take(ctx); ok {
-		fn(f)
-		s.taken = f
+		return s.queue.start(ctx)
 	}
+	f, ok := s.take(ctx)
+	if !ok {
+		return 0, false
+	}
+	s.taken = f
+	return frameTime(f)
 }
 
 // newDecoder returns a decoder for the source's pads, which calls a function

@@ -7,6 +7,7 @@ import (
 
 	// Packages
 	frame "github.com/mutablelogic/go-media/frame"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -19,6 +20,9 @@ type liveQueue struct {
 	ready  chan struct{} // Has a value when there's a frame, or it's closed
 	frames []liveFrame
 	size   int // Of the frames, in bytes
+
+	begin  time.Duration // The timestamp of the first frame which was read
+	begun  bool          // It has been read, though it may have been left out
 	closed bool
 }
 
@@ -61,19 +65,28 @@ func (q *liveQueue) close() {
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// push adds a frame, which the queue then owns, without waiting, and closes
-// those which were read more than maxDelay before it, and the oldest when
-// there's more than maxLiveSize
+// push adds a frame, which the queue then owns, without waiting, and leaves
+// out those which are late, and the oldest when there's more than maxLiveSize
 func (q *liveQueue) push(f frame.Frame, at time.Time) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	size := frameSize(f)
-	for len(q.frames) > 0 && (at.Sub(q.frames[0].at) > maxDelay || q.size+size > maxLiveSize) {
-		q.shift().Close()
+	if ts, ok := frameTime(f); ok && !q.begun {
+		q.begin, q.begun = ts, true
 	}
+	size := frameSize(f)
 	q.frames = append(q.frames, liveFrame{f, at, size})
 	q.size += size
+	q.expire(at)
 	q.signal()
+}
+
+// expire closes the frames which were read more than maxDelay before a time,
+// and the oldest when there's more than maxLiveSize, but never the newest, as
+// the next may be a long time after it
+func (q *liveQueue) expire(now time.Time) {
+	for len(q.frames) > 1 && (now.Sub(q.frames[0].at) > maxDelay || q.size > maxLiveSize) {
+		q.shift().Close()
+	}
 }
 
 // shift removes the oldest frame, and returns it
@@ -85,30 +98,41 @@ func (q *liveQueue) shift() frame.Frame {
 	return f.Frame
 }
 
-// peek waits for a frame, and calls a function with it, without taking it. It
-// returns false when the queue has ended, or it's cancelled.
-func (q *liveQueue) peek(ctx context.Context, fn func(frame.Frame)) bool {
-	return q.wait(ctx, func() { fn(q.frames[0].Frame) })
+// start waits for the timestamp of the first frame which is read, and returns
+// false when the queue has ended without one, or it's cancelled
+func (q *liveQueue) start(ctx context.Context) (begin time.Duration, ok bool) {
+	ok = q.wait(ctx, func() bool {
+		begin = q.begin
+		return q.begun
+	})
+	return begin, ok
 }
 
 // pop waits for a frame, and returns false when the queue has ended, or it's
-// cancelled
+// cancelled. Every frame which is left at the end is returned.
 func (q *liveQueue) pop(ctx context.Context) (f frame.Frame, ok bool) {
-	ok = q.wait(ctx, func() { f = q.shift() })
+	ok = q.wait(ctx, func() bool {
+		if !q.closed {
+			q.expire(time.Now())
+		}
+		if len(q.frames) == 0 {
+			return false
+		}
+		f = q.shift()
+		return true
+	})
 	return f, ok
 }
 
-// wait calls a function, with the queue locked, when there's a frame
-func (q *liveQueue) wait(ctx context.Context, fn func()) bool {
+// wait calls a function, with the queue locked, until it returns true, or the
+// queue has ended, or it's cancelled
+func (q *liveQueue) wait(ctx context.Context, fn func() bool) bool {
 	for {
 		q.mu.Lock()
-		ready, closed := len(q.frames) > 0, q.closed
-		if ready {
-			fn()
-		}
+		ok, closed := fn(), q.closed
 		q.mu.Unlock()
-		if ready || closed {
-			return ready
+		if ok || closed {
+			return ok
 		}
 		select {
 		case <-ctx.Done():
@@ -137,4 +161,13 @@ func frameSize(f frame.Frame) int {
 		}
 	}
 	return size
+}
+
+// frameTime returns a frame's timestamp, and false when it has none
+func frameTime(f frame.Frame) (time.Duration, bool) {
+	raw := avframe(f)
+	if raw == nil || raw.BestEffortTs() == int64(ff.AV_NOPTS_VALUE) {
+		return 0, false
+	}
+	return time.Duration(ff.AVUtil_rational_rescale_q(raw.BestEffortTs(), raw.TimeBase(), nanoseconds)), true
 }
