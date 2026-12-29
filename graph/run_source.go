@@ -23,8 +23,11 @@ type source struct {
 	pads   map[int]*sourcePad // By stream
 	first  int                // The stream which starts first
 	start  time.Duration      // When it starts
-	frames chan frame.Frame   // Closed when it's stopped
-	err    error              // Why it stopped, once frames is closed
+	clock  *clock
+	frames chan frame.Frame // Closed when it's stopped
+	queue  *liveQueue       // In place of frames, for one which can't wait
+	taken  frame.Frame      // Its first frame, when it was taken for the clock
+	err    error            // Why it stopped, once there are no more frames
 	stop   context.CancelFunc
 	ended  bool // It was read to its end
 }
@@ -40,13 +43,13 @@ type sourcePad struct {
 	closed   bool
 }
 
-// clock is when timestamps are from. It's the earliest start of the sources
-// which have it, or the first frame's, when one of them is live, and may have
-// started long before the graph runs, or doesn't say when it starts.
+// clock is when timestamps are from, which is the earliest start of the sources
+// which have it. That's the time of its first frame for one which is live, and
+// may have started long before the graph runs, or doesn't say when it starts.
 type clock struct {
-	begin time.Duration
-	set   bool
-	first bool // It's the first frame's
+	begin   time.Duration
+	set     bool
+	waiting []*source // Those whose first frame it needs
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -55,15 +58,21 @@ type clock struct {
 // maxFrames is how many frames a source reads before the graph needs them
 const maxFrames = 8
 
+// nanoseconds is the timebase of a time.Duration
+var nanoseconds = ff.AVUtil_rational(1, int(time.Second))
+
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
 func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *clock) *source {
 	s := &source{node: n, pads: make(map[int]*sourcePad), frames: make(chan frame.Frame, maxFrames), stop: func() {}}
 	s.start = math.MaxInt64
-	from := new(clock)
+	s.clock = new(clock)
 	if n.shared {
-		from = shared
+		s.clock = shared
+	}
+	if n.live {
+		s.queue = newLiveQueue()
 	}
 	for _, pad := range n.outputs {
 		ctx := sources[pad.Pad]
@@ -71,7 +80,7 @@ func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *cloc
 			continue
 		}
 		index, _ := pad.Pad.Index()
-		s.pads[index] = &sourcePad{pad: pad.Pad, ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index), clock: from}
+		s.pads[index] = &sourcePad{pad: pad.Pad, ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index), clock: s.clock}
 		if start := n.reader.StartTime(index); n.reader.HasStartTime(index) && start < s.start {
 			s.first, s.start = index, start
 		} else if len(s.pads) == 1 {
@@ -82,8 +91,12 @@ func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *cloc
 	if unknown {
 		s.start = 0
 	}
-	if len(s.pads) > 0 {
-		from.add(s.start, n.live || unknown)
+	if n.live || unknown {
+		if len(s.pads) > 0 {
+			s.clock.waiting = append(s.clock.waiting, s)
+		}
+	} else {
+		s.clock.earliest(s.start)
 	}
 	return s
 }
@@ -91,24 +104,37 @@ func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *cloc
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// add adds a source which has the clock, and when it starts, or whether that's
-// at its first frame
-func (c *clock) add(start time.Duration, first bool) {
-	if c.first = c.first || first; c.first {
-		c.set = false
-	} else if !c.set || start < c.begin {
+// earliest sets when the clock begins, unless it's earlier already
+func (c *clock) earliest(start time.Duration) {
+	if !c.set || start < c.begin {
 		c.begin, c.set = start, true
 	}
 }
 
-// from returns a timestamp from when the clock begins, which may be at the
-// first
+// from returns a timestamp from when the clock begins
 func (c *clock) from(ts int64, in, out ff.AVRational) int64 {
-	ns := ff.AVUtil_rational(1, int(time.Second))
-	if !c.set {
-		c.begin, c.set = time.Duration(ff.AVUtil_rational_rescale_q(ts, in, ns)), true
+	return ff.AVUtil_rational_rescale_q(ts, in, out) - ff.AVUtil_rational_rescale_q(int64(c.begin), nanoseconds, out)
+}
+
+// wait takes the first frame of each source which the clock needs, and
+// returns false when it's cancelled before they have one
+func (c *clock) wait(ctx context.Context) bool {
+	for len(c.waiting) > 0 {
+		s := c.waiting[0]
+		f, ok := s.take(ctx)
+		if ctx.Err() != nil {
+			s.taken = f
+			return false
+		}
+		if ok {
+			s.taken = f
+			if raw := avframe(f); raw != nil && raw.BestEffortTs() != int64(ff.AV_NOPTS_VALUE) {
+				c.earliest(time.Duration(ff.AVUtil_rational_rescale_q(raw.BestEffortTs(), raw.TimeBase(), nanoseconds)))
+			}
+		}
+		c.waiting = c.waiting[1:]
 	}
-	return ff.AVUtil_rational_rescale_q(ts, in, out) - ff.AVUtil_rational_rescale_q(int64(c.begin), ns, out)
+	return true
 }
 
 // rewind seeks to the start of a source which a run has read. A live
@@ -128,39 +154,46 @@ func (s *source) rewind() error {
 func (s *source) run(ctx context.Context) {
 	ctx, s.stop = context.WithCancel(ctx)
 
-	// Pass a frame to the graph, which waits until it has room
-	send := func(f frame.Frame) error {
-		select {
-		case s.frames <- f:
-			return nil
-		case <-ctx.Done():
-			f.Close()
-			return ctx.Err()
-		}
-	}
-	if !s.node.live {
+	if s.queue != nil {
+		// Read without waiting
 		go func() {
-			defer close(s.frames)
-			s.err = s.decode(ctx, send)
+			defer s.queue.close()
+			s.err = s.decode(ctx, func(f frame.Frame) error {
+				s.queue.push(f, time.Now())
+				return nil
+			})
 		}()
 		return
 	}
-
-	// Read without waiting, and pass frames from the queue
-	queue := newLiveQueue()
-	go func() {
-		defer queue.close()
-		s.err = s.decode(ctx, func(f frame.Frame) error {
-			queue.push(f, time.Now())
-			return nil
-		})
-	}()
 	go func() {
 		defer close(s.frames)
-		for f, ok := queue.pop(); ok; f, ok = queue.pop() {
-			send(f) // Closes the frame when the source is stopped
-		}
+		s.err = s.decode(ctx, func(f frame.Frame) error {
+			select {
+			case s.frames <- f:
+				return nil
+			case <-ctx.Done():
+				f.Close()
+				return ctx.Err()
+			}
+		})
 	}()
+}
+
+// take waits for the source's next frame, which the caller then owns, and
+// returns false when there are no more, or it's cancelled
+func (s *source) take(ctx context.Context) (frame.Frame, bool) {
+	if f := s.taken; f != nil {
+		s.taken = nil
+		return f, true
+	} else if s.queue != nil {
+		return s.queue.pop(ctx)
+	}
+	select {
+	case <-ctx.Done():
+		return nil, false
+	case f, ok := <-s.frames:
+		return f, ok
+	}
 }
 
 // decode calls a function with each frame, which it owns

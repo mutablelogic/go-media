@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -29,37 +30,34 @@ func Test_liveQueue(t *testing.T) {
 	// What's left is taken in order, after the end too
 	q.close()
 	for i := 1; i <= 3; i++ {
-		f, ok := q.pop()
+		f, ok := q.pop(t.Context())
 		require.True(t, ok)
 		assert.Equal(t, i, f.Stream())
 		assert.NoError(t, f.Close())
 	}
-	_, ok := q.pop()
+	_, ok := q.pop(t.Context())
 	assert.False(t, ok)
 
 	// Waiting ends with the queue
 	q = newLiveQueue()
 	done := make(chan bool)
-	go func() { _, ok := q.pop(); done <- ok }()
+	go func() { _, ok := q.pop(t.Context()); done <- ok }()
 	q.close()
 	assert.False(t, <-done)
+
+	// Or when it's cancelled
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, ok = newLiveQueue().pop(ctx)
+	assert.False(t, ok)
 }
 
 func Test_clock(t *testing.T) {
 	ms, us := ff.AVUtil_rational(1, 1000), ff.AVUtil_rational(1, 1000000)
-	for name, test := range map[string]struct {
-		starts []time.Duration
-		first  bool
-		want   int64
-	}{
-		"earliest": {starts: []time.Duration{10 * time.Second, 9 * time.Second, 12 * time.Second}, want: 3000000},
-		"first":    {starts: []time.Duration{0, 9 * time.Second}, first: true, want: 0},
-	} {
-		c := new(clock)
-		for i, start := range test.starts {
-			c.add(start, test.first && i == 0)
-		}
-		assert.Equal(t, test.want, c.from(12000, ms, us), name)
-		assert.Equal(t, test.want+500000, c.from(12500, ms, us), name)
+	c := new(clock)
+	for _, start := range []time.Duration{10 * time.Second, 9 * time.Second, 12 * time.Second} {
+		c.earliest(start)
 	}
+	assert.Equal(t, int64(3000000), c.from(12000, ms, us))
+	assert.Equal(t, int64(3500000), c.from(12500, ms, us))
 }

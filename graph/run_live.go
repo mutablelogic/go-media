@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 // when the graph is behind
 type liveQueue struct {
 	mu     sync.Mutex
-	ready  *sync.Cond
+	ready  chan struct{} // Has a value when there's a frame, or it's closed
 	frames []liveFrame
 	closed bool
 }
@@ -36,9 +37,7 @@ const maxDelay = time.Second
 // LIFECYCLE
 
 func newLiveQueue() *liveQueue {
-	q := new(liveQueue)
-	q.ready = sync.NewCond(&q.mu)
-	return q
+	return &liveQueue{ready: make(chan struct{}, 1)}
 }
 
 // close ends the queue, once the frames in it are taken
@@ -46,7 +45,7 @@ func (q *liveQueue) close() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.closed = true
-	q.ready.Signal()
+	q.signal()
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -64,21 +63,40 @@ func (q *liveQueue) push(f frame.Frame, at time.Time) {
 		late++
 	}
 	q.frames = append(q.frames[late:], liveFrame{f, at})
-	q.ready.Signal()
+	q.signal()
 }
 
-// pop waits for a frame, and returns false when the queue has ended
-func (q *liveQueue) pop() (frame.Frame, bool) {
+// pop waits for a frame, and returns false when the queue has ended, or it's
+// cancelled
+func (q *liveQueue) pop(ctx context.Context) (frame.Frame, bool) {
+	for {
+		if f, closed := q.next(); f != nil || closed {
+			return f, f != nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-q.ready:
+		}
+	}
+}
+
+// next returns the oldest frame, or nil, and whether there are no more
+func (q *liveQueue) next() (frame.Frame, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	for len(q.frames) == 0 && !q.closed {
-		q.ready.Wait()
-	}
 	if len(q.frames) == 0 {
-		return nil, false
+		return nil, q.closed
 	}
 	f := q.frames[0].Frame
 	q.frames[0].Frame = nil
 	q.frames = q.frames[1:]
-	return f, true
+	return f, false
+}
+
+func (q *liveQueue) signal() {
+	select {
+	case q.ready <- struct{}{}:
+	default:
+	}
 }

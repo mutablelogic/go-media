@@ -407,21 +407,21 @@ func (r *run) read(ctx context.Context) error {
 		return gomedia.ErrInternalError.With("the graph is waiting for frames, and its sources have ended")
 	}
 
-	select {
-	case <-ctx.Done():
+	// Its timestamps may depend on when other sources start
+	if !from.clock.wait(ctx) {
 		return nil
-	case f, ok := <-from.frames:
-		if ok {
-			defer f.Close()
-			return r.add(from, f)
-		} else if ctx.Err() != nil {
-			return nil
-		} else if from.err != nil {
-			return nodeError(from.node.node.Name, from.err)
-		}
-		from.ended = true
-		return r.closePads(from)
 	}
+	f, ok := from.take(ctx)
+	if ok {
+		defer f.Close()
+		return r.add(from, f)
+	} else if ctx.Err() != nil {
+		return nil
+	} else if from.err != nil {
+		return nodeError(from.node.node.Name, from.err)
+	}
+	from.ended = true
+	return r.closePads(from)
 }
 
 // add adds a source's frame to the graph
@@ -508,7 +508,7 @@ func (r *run) stopSources() {
 		s.stop()
 	}
 	for _, s := range r.sources {
-		for f := range s.frames {
+		for f, ok := s.take(context.Background()); ok; f, ok = s.take(context.Background()) {
 			f.Close()
 		}
 

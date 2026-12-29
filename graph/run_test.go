@@ -350,7 +350,11 @@ func Test_Run_shared_clock(t *testing.T) {
 	for _, test := range []struct {
 		opts []graph.SourceOpt
 		want float64
-	}{{nil, 0}, {[]graph.SourceOpt{graph.WithSharedClock()}, 0.5}} {
+	}{
+		{nil, 0},
+		{[]graph.SourceOpt{graph.WithSharedClock()}, 0.5},
+		{[]graph.SourceOpt{graph.WithSharedClock(), graph.WithLive()}, 0.5},
+	} {
 		g := graph.New()
 		addSource(t, g, "second", second, test.opts...)
 		addSource(t, g, "first", first, test.opts...)
@@ -404,6 +408,9 @@ func Test_Run_live(t *testing.T) {
 			}
 			if test.gap {
 				assert.Greater(t, gap, 0.3)
+
+				// The next frame isn't one from before it waited
+				assert.Greater(t, got.at[5]-got.at[4], 0.3)
 			} else {
 				assert.InDelta(t, 0.02, gap, 0.001)
 			}

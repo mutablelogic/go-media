@@ -82,7 +82,8 @@ func WithLive() SourceOpt {
 // WithSharedClock says that a source's timestamps are from the same clock as
 // those of the graph's other sources with this option, such as recordings of
 // one event, so the time between them is kept. The first of them to start is
-// at zero. Without it, each source starts at zero.
+// at zero, so when one's live, the graph waits until they have each started.
+// Without it, each source starts at zero.
 func WithSharedClock() SourceOpt {
 	return func(o *sourceOpts) error {
 		o.shared = true
