@@ -81,6 +81,16 @@ func (d *Decoder) Add(stream int, opts ...string) error {
 	return nil
 }
 
+// Remove stops decoding a stream, which may be while Reader.Decode is reading,
+// from any goroutine: its next packets are left alone, as if it was never
+// registered. Removing one which isn't registered does nothing.
+func (d *Decoder) Remove(stream int) {
+	d.Lock()
+	defer d.Unlock()
+	delete(d.include, stream)
+	delete(d.options, stream)
+}
+
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - used by Reader.Decode
 
@@ -170,8 +180,9 @@ func (d *Decoder) close() error {
 func (d *Decoder) decode(stream int, packet *ff.AVPacket) error {
 	d.RLock()
 	ctx, ok := d.codecs[stream]
+	included := d.include[stream]
 	d.RUnlock()
-	if !ok {
+	if !ok || !included {
 		return nil
 	}
 

@@ -19,14 +19,15 @@ import (
 
 // source reads the frames of a source's streams which are linked
 type source struct {
-	node   *Node
-	pads   map[int]*sourcePad // By stream
-	first  int                // The stream which starts first
-	begin  time.Duration      // When it starts
-	frames chan frame.Frame   // Closed when it's stopped
-	err    error              // Why it stopped, once frames is closed
-	stop   context.CancelFunc
-	ended  bool // It was read to its end
+	node    *Node
+	pads    map[int]*sourcePad // By stream
+	first   int                // The stream which starts first
+	begin   time.Duration      // When it starts
+	frames  chan frame.Frame   // Closed when it's stopped
+	err     error              // Why it stopped, once frames is closed
+	stop    context.CancelFunc
+	decoder *reader.Decoder
+	ended   bool // It was read to its end
 }
 
 // sourcePad is a source's stream, and the buffer source its frames go to
@@ -87,35 +88,54 @@ func (s *source) rewind() error {
 // start reads frames in a goroutine, until the source ends or is stopped
 func (s *source) start(ctx context.Context) {
 	ctx, s.stop = context.WithCancel(ctx)
+	if s.decoder, s.err = s.newDecoder(func(f frame.Frame) error {
+		select {
+		case s.frames <- f:
+			return nil
+		case <-ctx.Done():
+			f.Close()
+			return ctx.Err()
+		}
+	}); s.err != nil {
+		close(s.frames)
+		return
+	}
 	go func() {
 		defer close(s.frames)
-		s.err = s.decode(ctx)
+		s.err = s.node.reader.Decode(ctx, nil, s.decoder)
 	}()
 }
 
-func (s *source) decode(ctx context.Context) error {
+// newDecoder returns a decoder for the source's pads, which calls a function
+// with each frame, which it owns
+func (s *source) newDecoder(fn reader.FrameFn) (*reader.Decoder, error) {
 	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
 		ref, err := refFrame(f)
 		if err != nil {
 			return err
 		}
-		select {
-		case s.frames <- ref:
-			return nil
-		case <-ctx.Done():
-			ref.Close()
-			return ctx.Err()
-		}
+		return fn(ref)
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for index := range s.pads {
 		if err := decoder.Add(index); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return s.node.reader.Decode(ctx, nil, decoder)
+	return decoder, nil
+}
+
+// closePad stops decoding a pad's stream, as nothing takes its frames, and the
+// source when it was the last
+func (s *source) closePad(p *sourcePad) {
+	p.closed = true
+	if s.closed() {
+		s.stop()
+	} else if index, ok := p.pad.Index(); ok {
+		s.decoder.Remove(index)
+	}
 }
 
 func (s *source) closed() bool {
