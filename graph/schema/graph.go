@@ -166,8 +166,8 @@ func (g *Graph) checkLink(link Link) error {
 		return gomedia.ErrNotFound.Withf("%s: no node has the name", link.From.Node)
 	case from.Type == NodeTarget:
 		return gomedia.ErrBadParameter.Withf("%s: a target has no output pads", link.From)
-	case from.Type == NodeFilter && !isIndex(link.From):
-		return gomedia.ErrBadParameter.Withf("%s: a filter's pad is an index", link.From)
+	case from.Type == NodeFilter && !isFilterPad(link.From):
+		return gomedia.ErrBadParameter.Withf("%s: a filter's pad is an index up to %d", link.From, maxPad)
 	}
 
 	// The input pad is a filter's or a target's
@@ -177,8 +177,10 @@ func (g *Graph) checkLink(link Link) error {
 		return gomedia.ErrNotFound.Withf("%s: no node has the name", link.To.Node)
 	case to.Type == NodeSource:
 		return gomedia.ErrBadParameter.Withf("%s: a source has no input pads", link.To)
+	case to.Type == NodeFilter && !isFilterPad(link.To):
+		return gomedia.ErrBadParameter.Withf("%s: a filter's pad is an index up to %d", link.To, maxPad)
 	case !isIndex(link.To):
-		return gomedia.ErrBadParameter.Withf("%s: a filter's or target's pad is an index", link.To)
+		return gomedia.ErrBadParameter.Withf("%s: a target's pad is an index", link.To)
 	}
 
 	// An input pad has one link, and a filter's output pad has one
@@ -252,4 +254,9 @@ func (g *Graph) clone() *Graph {
 func isIndex(p Pad) bool {
 	_, ok := p.Index()
 	return ok
+}
+
+func isFilterPad(p Pad) bool {
+	index, ok := p.Index()
+	return ok && index <= maxPad
 }

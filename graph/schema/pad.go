@@ -34,8 +34,8 @@ const (
 	PadAudio = "a" // A source's first audio stream
 )
 
-// maxPad is the greatest index a pad may have, which is the most inputs
-// FFmpeg's filters take
+// maxPad is the greatest index a filter's pad may have, which is the most
+// inputs FFmpeg's filters take. A target's stream ids may be greater.
 const maxPad = 32767
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -99,7 +99,7 @@ func (p Pad) Index() (int, bool) {
 		return 0, false
 	}
 	index, err := strconv.Atoi(p.Pad)
-	if err != nil || index > maxPad || strconv.Itoa(index) != p.Pad {
+	if err != nil || strconv.Itoa(index) != p.Pad {
 		return 0, false
 	}
 	return index, true
@@ -114,7 +114,7 @@ func (p Pad) validate() error {
 		return gomedia.ErrBadParameter.Withf("pad %q: invalid node name", p)
 	}
 	if _, ok := p.Index(); !ok && p.Pad != PadVideo && p.Pad != PadAudio {
-		return gomedia.ErrBadParameter.Withf("pad %q: the pad is an index up to %d, %q or %q", p, maxPad, PadVideo, PadAudio)
+		return gomedia.ErrBadParameter.Withf("pad %q: the pad is an index, %q or %q", p, PadVideo, PadAudio)
 	}
 	return nil
 }

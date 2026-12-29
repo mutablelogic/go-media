@@ -39,7 +39,7 @@ func TestPad(t *testing.T) {
 	assert.False(t, ok)
 	pad(t, "cam:a")
 
-	for _, s := range []string{"cam", "cam:", ":0", "cam:x", "cam:-1", "1cam:0", "cam:0:1", "cam:00", "cam:01", "cam:32768", "cam:9223372036854775807"} {
+	for _, s := range []string{"cam", "cam:", ":0", "cam:x", "cam:-1", "1cam:0", "cam:0:1", "cam:00", "cam:01", "cam:99999999999999999999"} {
 		_, err := schema.ParsePad(s)
 		assert.Error(t, err, s)
 	}
@@ -183,12 +183,18 @@ func TestGraph_Null(t *testing.T) {
 }
 
 func TestGraph_PadIndex(t *testing.T) {
-	// The greatest index can be written as text, and one past it isn't a pad
+	// A filter's greatest index can be written as text, and one past it is an
+	// error
 	g := newGraph(t)
 	_, err := g.Add(schema.NewFilter("m", "amix"))
 	require.NoError(t, err)
 	assert.Error(t, g.Link(pad(t, "cam:0"), schema.NewPad("m", 32768)))
+	assert.Error(t, g.Link(schema.NewPad("m", 32768), pad(t, "out:0")))
 	require.NoError(t, g.Link(pad(t, "cam:0"), schema.NewPad("m", 32767)))
+
+	// A target's pads are its writer's stream ids, which may be greater
+	require.NoError(t, g.Link(pad(t, "m:0"), pad(t, "out:65536")))
+	require.NoError(t, g.Link(pad(t, "cam:1"), pad(t, "out:65537")))
 	roundTrip(t, g)
 }
 
