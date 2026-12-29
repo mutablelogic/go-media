@@ -19,8 +19,6 @@ This Go module provides CGO bindings to several media C libraries, layered consi
    - `gomedia/cmd/` - `kong`-based CLI command definitions, wrapped by `cmd/gomedia`
 4. **cmd/** - thin `main()`s built with `go-server`'s `cmd.Main(...)`: `cmd/gomedia` (CLI, client and server) and `cmd/segmenter` (local `segment`, `stream` and `classify` commands)
 
-Older code, including the previous high-level FFmpeg API (`pkg/ffmpeg`) and the SDL2 player (`pkg/sdl`), is archived under `_old/`, which Go ignores. Don't assume any of it is built or tested.
-
 ## Critical Build Workflow
 
 **First build ALWAYS requires the full `make`** - it builds several C dependencies as static libraries before compiling Go:
