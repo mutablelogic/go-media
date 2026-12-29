@@ -18,7 +18,8 @@ import (
 // Every input of a filter, every output of a filter, and every stream of a
 // target's writer is linked: an output which isn't used ends with a
 // "nullsink" or "anullsink" filter. When they are, the graph is built as it
-// is to run, without reading its sources.
+// is to run, without reading its sources, or writing the files which filters
+// such as "psnr" have.
 func (g *Graph) Validate() (*schema.Validation, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -27,7 +28,7 @@ func (g *Graph) Validate() (*schema.Validation, error) {
 	g.checkStructure(v)
 	if len(v.Problems) == 0 {
 		// No frames pass through it, so it has one thread
-		if b := newBuild(&g.state, 1, v); b != nil {
+		if b := newBuild(&g.state, 1, true, v); b != nil {
 			v.Links = b.formats()
 			b.close()
 		}
