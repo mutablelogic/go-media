@@ -55,7 +55,7 @@ func (g *Graph) Node(name string) *Node {
 
 // Add adds a node, whose name isn't one of the graph's, and returns it
 func (g *Graph) Add(node Node) (*Node, error) {
-	if err := node.validate(); err != nil {
+	if err := node.Validate(); err != nil {
 		return nil, err
 	} else if g.Node(node.Name) != nil {
 		return nil, gomedia.ErrBadParameter.Withf("%s: a node has the name", node.Name)
@@ -120,7 +120,7 @@ func (g *Graph) Validate() error {
 			result = errors.Join(result, gomedia.ErrBadParameter.With("a node is nil"))
 			continue
 		}
-		if err := n.validate(); err != nil {
+		if err := n.Validate(); err != nil {
 			result = errors.Join(result, err)
 		} else if names[n.Name] {
 			result = errors.Join(result, gomedia.ErrBadParameter.Withf("%s: more than one node has the name", n.Name))

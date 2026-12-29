@@ -109,24 +109,9 @@ func (n *Node) Delete(name string) bool {
 	return true
 }
 
-////////////////////////////////////////////////////////////////////////////////
-// PRIVATE METHODS
-
-// option returns the index of the last option with a name, or -1. An option
-// given by its position has no name, so it isn't found.
-func (n *Node) option(name string) int {
-	if name != "" {
-		for i := len(n.Options) - 1; i >= 0; i-- {
-			if n.Options[i].Name == name {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
-// validate returns an error when the node isn't well formed
-func (n Node) validate() error {
+// Validate returns an error when the node isn't well formed. Whether its
+// filter exists, and has its options, isn't checked.
+func (n Node) Validate() error {
 	if !validName(n.Name) {
 		return gomedia.ErrBadParameter.Withf("invalid node name %q", n.Name)
 	}
@@ -154,6 +139,22 @@ func (n Node) validate() error {
 		return gomedia.ErrBadParameter.Withf("%s: invalid node type %q", n.Name, n.Type)
 	}
 	return nil
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+// option returns the index of the last option with a name, or -1. An option
+// given by its position has no name, so it isn't found.
+func (n *Node) option(name string) int {
+	if name != "" {
+		for i := len(n.Options) - 1; i >= 0; i-- {
+			if n.Options[i].Name == name {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 ////////////////////////////////////////////////////////////////////////////////
