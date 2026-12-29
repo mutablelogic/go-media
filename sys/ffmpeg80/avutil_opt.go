@@ -75,32 +75,42 @@ func (o *AVOption) Max() float64 {
 
 // DefaultVal returns the default value as an interface{}, type depends on the option type.
 // For const options, returns their constant value; returns nil if no default is set or the type is unsupported.
+// A duration is in microseconds. A video rate, image size, color, channel layout, dictionary or binary value,
+// and an array of any type, is the string it's parsed from.
 func (o *AVOption) DefaultVal() interface{} {
 	opt := (*C.struct_AVOption)(unsafe.Pointer(o))
+	if o.Type()&AV_OPT_TYPE_FLAG_ARRAY != 0 {
+		// The union has a pointer to the array's definition
+		arr := *(**C.struct_AVOptionArrayDef)(unsafe.Pointer(&opt.default_val))
+		if arr == nil || arr.def == nil {
+			return nil
+		}
+		return C.GoString(arr.def)
+	}
 	switch o.Type() {
-	case AV_OPT_TYPE_INT, AV_OPT_TYPE_INT64, AV_OPT_TYPE_UINT64:
+	case AV_OPT_TYPE_INT, AV_OPT_TYPE_INT64, AV_OPT_TYPE_UINT64, AV_OPT_TYPE_DURATION:
 		// Cast the union bytes to int64
 		return int64(*(*C.int64_t)(unsafe.Pointer(&opt.default_val)))
 	case AV_OPT_TYPE_UINT:
 		// Cast the union bytes to uint
 		return uint(*(*C.int64_t)(unsafe.Pointer(&opt.default_val)))
-	case AV_OPT_TYPE_DOUBLE, AV_OPT_TYPE_DURATION:
+	case AV_OPT_TYPE_DOUBLE:
 		// Cast the union bytes to double
 		return float64(*(*C.double)(unsafe.Pointer(&opt.default_val)))
 	case AV_OPT_TYPE_FLOAT:
 		// Cast the union bytes to double (FFmpeg stores float as double in union)
 		return float32(*(*C.double)(unsafe.Pointer(&opt.default_val)))
-	case AV_OPT_TYPE_STRING:
+	case AV_OPT_TYPE_STRING, AV_OPT_TYPE_VIDEO_RATE, AV_OPT_TYPE_IMAGE_SIZE, AV_OPT_TYPE_COLOR,
+		AV_OPT_TYPE_CHLAYOUT, AV_OPT_TYPE_DICT, AV_OPT_TYPE_BINARY:
 		// Cast the union bytes to string pointer
 		strPtr := *(**C.char)(unsafe.Pointer(&opt.default_val))
 		if strPtr != nil {
 			return C.GoString(strPtr)
 		}
 		return nil
-	case AV_OPT_TYPE_RATIONAL, AV_OPT_TYPE_VIDEO_RATE:
-		// Cast the union bytes to AVRational
-		q := *(*C.AVRational)(unsafe.Pointer(&opt.default_val))
-		return AVRational(q)
+	case AV_OPT_TYPE_RATIONAL:
+		// FFmpeg stores a rational as double in the union
+		return AVUtil_rational_d2q(float64(*(*C.double)(unsafe.Pointer(&opt.default_val))), math.MaxInt32)
 	case AV_OPT_TYPE_FLAGS:
 		// Cast the union bytes to uint
 		return uint(*(*C.int64_t)(unsafe.Pointer(&opt.default_val)))
@@ -211,7 +221,11 @@ func (t AVOptionType) MarshalJSON() ([]byte, error) {
 }
 
 // String returns the string representation of AVOptionType.
+// An array of a type is the type with "_array" after it.
 func (t AVOptionType) String() string {
+	if t&AV_OPT_TYPE_FLAG_ARRAY != 0 && t != AV_OPT_TYPE_FLAG_ARRAY {
+		return (t &^ AV_OPT_TYPE_FLAG_ARRAY).String() + "_array"
+	}
 	var s string
 	switch t {
 	case AV_OPT_TYPE_FLAGS:
@@ -274,6 +288,25 @@ const (
 
 	// Allow to pass options as flags instead of values.
 	AV_OPT_FLAG_IMPLICIT_KEY = C.AV_OPT_FLAG_IMPLICIT_KEY
+)
+
+////////////////////////////////////////////////////////////////////////////////
+// CONSTANTS - Option flags
+
+// Flags returned by AVOption.Flags
+const (
+	AV_OPT_FLAG_ENCODING_PARAM  = C.AV_OPT_FLAG_ENCODING_PARAM  // A muxer or encoder option
+	AV_OPT_FLAG_DECODING_PARAM  = C.AV_OPT_FLAG_DECODING_PARAM  // A demuxer or decoder option
+	AV_OPT_FLAG_AUDIO_PARAM     = C.AV_OPT_FLAG_AUDIO_PARAM     // An option for audio
+	AV_OPT_FLAG_VIDEO_PARAM     = C.AV_OPT_FLAG_VIDEO_PARAM     // An option for video
+	AV_OPT_FLAG_SUBTITLE_PARAM  = C.AV_OPT_FLAG_SUBTITLE_PARAM  // An option for subtitles
+	AV_OPT_FLAG_EXPORT          = C.AV_OPT_FLAG_EXPORT          // A value which is exported
+	AV_OPT_FLAG_READONLY        = C.AV_OPT_FLAG_READONLY        // The option can't be set
+	AV_OPT_FLAG_BSF_PARAM       = C.AV_OPT_FLAG_BSF_PARAM       // A bitstream filter option
+	AV_OPT_FLAG_RUNTIME_PARAM   = C.AV_OPT_FLAG_RUNTIME_PARAM   // The option can be set while running
+	AV_OPT_FLAG_FILTERING_PARAM = C.AV_OPT_FLAG_FILTERING_PARAM // A filter option
+	AV_OPT_FLAG_DEPRECATED      = C.AV_OPT_FLAG_DEPRECATED      // The option is deprecated
+	AV_OPT_FLAG_CHILD_CONSTS    = C.AV_OPT_FLAG_CHILD_CONSTS    // The option's constants may be in child objects
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -726,6 +759,21 @@ func AVUtil_opt_list_from_class(class *AVClass) []*AVOption {
 	// The FAKE_OBJ trick: cast AVClass* to void* and use it as an object
 	// This works because the first field of every AVClass-based object is AVClass*
 	return AVUtil_opt_list(unsafe.Pointer(&class))
+}
+
+// AVUtil_opt_list_consts_from_class returns the named constants for a unit of
+// an AVClass, which are the values an option with the unit takes by name.
+func AVUtil_opt_list_consts_from_class(class *AVClass, unit string) []*AVOption {
+	if unit == "" {
+		return nil
+	}
+	var consts []*AVOption
+	for _, opt := range AVUtil_opt_list_from_class(class) {
+		if opt.Type() == AV_OPT_TYPE_CONST && opt.Unit() == unit {
+			consts = append(consts, opt)
+		}
+	}
+	return consts
 }
 
 ////////////////////////////////////////////////////////////////////////////////

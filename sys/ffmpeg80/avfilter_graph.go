@@ -87,6 +87,35 @@ func AVFilterGraph_dump(graph *AVFilterGraph) string {
 	return C.GoString(cStr)
 }
 
+// Allocate a filter in the graph, without initializing it, so its options can be
+// set first. It's initialized with AVFilterContext_init_str or
+// AVFilterContext_init_dict, and freed with the graph. Returns nil if the filter
+// is nil, or can't be allocated.
+func AVFilterGraph_alloc_filter(graph *AVFilterGraph, filter *AVFilter, name string) *AVFilterContext {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	return (*AVFilterContext)(C.avfilter_graph_alloc_filter((*C.AVFilterGraph)(graph), (*C.AVFilter)(filter), cName))
+}
+
+// Get a filter in the graph by its name, or nil if there's none.
+func AVFilterGraph_get_filter(graph *AVFilterGraph, name string) *AVFilterContext {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	return (*AVFilterContext)(C.avfilter_graph_get_filter((*C.AVFilterGraph)(graph), cName))
+}
+
+// Request a frame from the sink whose last frame is the oldest, which passes
+// frames through the graph. The graph must be configured, with at least one sink.
+// Returns an AVError which IsEAGAIN when a buffer source needs a frame, which is
+// the one with the most failed requests: see AVBufferSrc_get_nb_failed_requests.
+// Returns AVERROR_EOF when every sink has ended.
+func AVFilterGraph_request_oldest(graph *AVFilterGraph) error {
+	if ret := C.avfilter_graph_request_oldest((*C.AVFilterGraph)(graph)); ret < 0 {
+		return AVError(ret)
+	}
+	return nil
+}
+
 // Allocate and initialize a filter in a single step.
 // The filter instance is created from the filter and inited with the parameter args.
 func AVFilterGraph_create_filter(graph *AVFilterGraph, filter *AVFilter, name, args string) (*AVFilterContext, error) {
