@@ -469,3 +469,15 @@ func Test_Graph_concurrent(t *testing.T) {
 	assert.Len(t, links(g), 8)
 	assert.False(t, slices.Contains(g.Nodes(), nil))
 }
+
+// A source's "v" is its stream's index before links are compared, so the
+// same link again does nothing, by either name
+func Test_Graph_Parse_again(t *testing.T) {
+	g := newGraph(t)
+	video, _ := streams(t, g)
+	require.NoError(t, g.Parse("[cam:v][out:0]"))
+	require.NoError(t, g.Parse("[cam:v][out:0]"))
+	require.NoError(t, g.Parse("["+video+"][out:0];[cam:v][out:0]"))
+	assert.Len(t, links(g), 1)
+	assert.ErrorIs(t, g.Parse("[cam:a][out:0]"), gomedia.ErrBadParameter)
+}
