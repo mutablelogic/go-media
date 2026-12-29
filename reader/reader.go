@@ -203,6 +203,16 @@ func (r *Reader) StartTime(stream int) time.Duration {
 	return time.Duration(ff.AVUtil_rational_rescale_q(ctx.StartTime(), ctx.TimeBase(), ff.AVUtil_rational(1, int(time.Second))))
 }
 
+// HasStartTime returns whether the time of the first frame of a stream is
+// known
+func (r *Reader) HasStartTime(stream int) bool {
+	if r.input == nil {
+		return false
+	}
+	ctx := r.input.Stream(stream)
+	return ctx != nil && ctx.StartTime() != int64(ff.AV_NOPTS_VALUE)
+}
+
 // SampleAspectRatio returns the sample aspect ratio of a video stream, the
 // width of a pixel divided by its height: the container's if it gives one,
 // such as from Matroska's display size, or the codec's, as
@@ -349,6 +359,17 @@ func (r *Reader) Format() *profile.Format {
 		return nil
 	}
 	return profile.NewInputFormat(r.input.Input())
+}
+
+// IsDevice returns true if the media is from a device which captures it, such as
+// a camera or microphone. FFmpeg's "lavfi" device, which makes it with filters,
+// isn't one.
+func (r *Reader) IsDevice() bool {
+	if r.input == nil {
+		return false
+	}
+	format := r.input.Input()
+	return format != nil && format.IsDevice() && format.Name() != "lavfi"
 }
 
 // Return every stream in the media file as profiles, keyed by their real

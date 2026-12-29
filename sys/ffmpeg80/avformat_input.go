@@ -83,6 +83,19 @@ func (ctx *AVInputFormat) Extensions() string {
 	return C.GoString(ctx.extensions)
 }
 
+// IsDevice returns true if the format is a device, such as a camera, rather
+// than a file's
+func (ctx *AVInputFormat) IsDevice() bool {
+	if ctx.priv_class == nil {
+		return false
+	}
+	switch ctx.priv_class.category {
+	case C.AV_CLASS_CATEGORY_DEVICE_VIDEO_INPUT, C.AV_CLASS_CATEGORY_DEVICE_AUDIO_INPUT, C.AV_CLASS_CATEGORY_DEVICE_INPUT:
+		return true
+	}
+	return false
+}
+
 func (ctx *AVInputFormat) PrivClass() *AVClass {
 	return (*AVClass)(ctx.priv_class)
 }

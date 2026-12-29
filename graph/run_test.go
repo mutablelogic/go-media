@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -257,6 +258,164 @@ func Test_Run_concat(t *testing.T) {
 	require.NoError(t, g.Run(t.Context()))
 	want := decode(t, samplePath("sample.mp4"))[0]
 	assert.Len(t, got[0].at, 2*len(want.at))
+}
+
+// makeFile writes a file with a graph which has no source
+func makeFile(t *testing.T, text string) string {
+	t.Helper()
+	g := graph.New()
+	defer g.Close()
+	path := addPath(t, g, "matroska")
+	require.NoError(t, g.Parse(text))
+	require.NoError(t, g.Run(t.Context()))
+	return path
+}
+
+func addSource(t *testing.T, g *graph.Graph, name, path string, opts ...graph.SourceOpt) {
+	t.Helper()
+	r, err := reader.Open(path)
+	require.NoError(t, err)
+	_, err = g.AddSource(name, r, opts...)
+	require.NoError(t, err)
+}
+
+// Sources of different frame rates and lengths
+func Test_Run_rates(t *testing.T) {
+	slow := makeFile(t, "testsrc2=size=64x48:rate=10:duration=3[file:0];sine=sample_rate=8000:duration=3[file:1]")
+	fast := makeFile(t, "testsrc2=size=64x48:rate=30:duration=1[file:0];sine=sample_rate=48000:duration=1[file:1]")
+	for text, want := range map[string]struct {
+		frames int
+		last   float64
+	}{
+		"[slow:v][fast:v]overlay[file:0];[slow:a][fast:a]amix[file:1]":                    {30, 2.9},
+		"[fast:v][slow:v]overlay[file:0];[slow:a][fast:a]amix[file:1]":                    {50, 2.9}, // The last of the first is kept, at the times of the second
+		"[slow:v][slow:a][fast:v][fast:a]concat=n=2:v=1:a=1[v][file:1];[v]fps=30[file:0]": {120, 4},
+		"[fast:v][fast:a][slow:v][slow:a]concat=n=2:v=1:a=1[v][file:1];[v]fps=10[file:0]": {40, 4},
+	} {
+		g := graph.New()
+		addSource(t, g, "slow", slow)
+		addSource(t, g, "fast", fast)
+		path := addPath(t, g, "matroska")
+		require.NoError(t, g.Parse(text), text)
+		require.NoError(t, g.Run(t.Context()), text)
+		require.NoError(t, g.Close())
+		got := decode(t, path)
+		assert.InDelta(t, want.frames, len(got[0].at), 3, text)
+		assert.InDelta(t, want.last, got[0].last(), 0.15, text)
+		assert.InDelta(t, want.last, got[1].last(), 0.15, text)
+	}
+}
+
+// counter counts what's read
+type counter struct {
+	*bytes.Reader
+	n atomic.Int64
+}
+
+func (c *counter) Read(p []byte) (int, error) {
+	n, err := c.Reader.Read(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
+// A source which isn't needed yet waits
+func Test_Run_waits(t *testing.T) {
+	data, err := os.ReadFile(samplePath("jfk.wav"))
+	require.NoError(t, err)
+	later := &counter{Reader: bytes.NewReader(data)}
+	r, err := reader.NewReader(later)
+	require.NoError(t, err)
+	g := graph.New()
+	defer g.Close()
+	addSource(t, g, "now", samplePath("jfk.wav"))
+	_, err = g.AddSource("later", r)
+	require.NoError(t, err)
+	samples, most := 0, int64(0)
+	_, err = g.AddFrameTarget("out", func(f frame.Frame) error {
+		if samples += f.(*frame.AudioFrame).NumSamples(); samples < 16000*10 {
+			most = later.n.Load()
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("[now:a][later:a]concat=v=0:a=1[out:0]"))
+	require.NoError(t, g.Run(t.Context()))
+	assert.Equal(t, 2*176000, samples)
+	assert.Less(t, most, int64(len(data)/2))
+}
+
+func Test_Run_shared_clock(t *testing.T) {
+	first := makeFile(t, "testsrc2=size=64x48:rate=10:duration=1,setpts=PTS+10/TB[file:0]")
+	second := makeFile(t, "testsrc2=size=64x48:rate=10:duration=1,setpts=PTS+10.5/TB[file:0]")
+	for _, test := range []struct {
+		opts []graph.SourceOpt
+		want float64
+	}{
+		{nil, 0},
+		{[]graph.SourceOpt{graph.WithSharedClock()}, 0.5},
+		{[]graph.SourceOpt{graph.WithSharedClock(), graph.WithLive()}, 0.5},
+	} {
+		g := graph.New()
+		addSource(t, g, "second", second, test.opts...)
+		addSource(t, g, "first", first, test.opts...)
+		got := collect(t, g)
+		require.NoError(t, g.Parse("[first:v][out:0];[second:v][out:1]"))
+		require.NoError(t, g.Run(t.Context()))
+		require.NoError(t, g.Close())
+		assert.InDelta(t, 0, got[0].at[0], 0.001)
+		assert.InDelta(t, test.want, got[1].at[0], 0.001)
+	}
+}
+
+// A live source doesn't wait for a target which is slow, whose frames have a
+// gap, and one which isn't live does
+func Test_Run_live(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		opts []graph.SourceOpt
+		gap  bool
+	}{{"live", []graph.SourceOpt{graph.WithLive()}, true}, {"waits", nil, false}} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			r, err := reader.Open("testsrc2=size=64x48:rate=50,realtime", reader.WithInput("lavfi"))
+			if err != nil {
+				t.Skip("lavfi isn't built in: ", err)
+			}
+			assert.False(t, r.IsDevice())
+			g := graph.New()
+			defer g.Close()
+			_, err = g.AddSource("cam", r, test.opts...)
+			require.NoError(t, err)
+
+			// It started before the graph runs
+			time.Sleep(100 * time.Millisecond)
+			var got track
+			_, err = g.AddFrameTarget("out", func(f frame.Frame) error {
+				if got.add(f); len(got.at) == 5 {
+					time.Sleep(2 * time.Second)
+				} else if len(got.at) == 60 {
+					return io.EOF
+				}
+				return nil
+			})
+			require.NoError(t, err)
+			require.NoError(t, g.Parse("[cam:v][out:0]"))
+			require.NoError(t, g.Run(t.Context()))
+			assert.Zero(t, got.at[0])
+			gap := 0.0
+			for i := 1; i < len(got.at); i++ {
+				gap = max(gap, got.at[i]-got.at[i-1])
+			}
+			if test.gap {
+				assert.Greater(t, gap, 0.3)
+
+				// The next frame isn't one from before it waited
+				assert.Greater(t, got.at[5]-got.at[4], 0.3)
+			} else {
+				assert.InDelta(t, 0.02, gap, 0.001)
+			}
+		})
+	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////
