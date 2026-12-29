@@ -1,4 +1,4 @@
-# gomedia.exe and its MinGW runtime DLLs are built natively on the runner
+# gomedia.exe is built, with the MSYS2 DLLs it needs, natively on the runner
 # (see release.yaml's windows job) - this Dockerfile only packages the
 # already-built output into a container image, the same split go-omodie's
 # Dockerfile.windows uses for its own (much simpler, CGO_ENABLED=0) binary.
