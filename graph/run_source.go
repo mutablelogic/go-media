@@ -275,7 +275,7 @@ func (p *sourcePad) prepare(f *ff.AVFrame) error {
 	// The decoder's estimate, or when it has none, the end of the last frame
 	pts, tick := p.next, int64(0)
 	if ts := f.BestEffortTs(); ts != int64(ff.AV_NOPTS_VALUE) {
-		pts = p.clock.from(ts, f.TimeBase(), p.timebase)
+		pts = p.from(ts, f.TimeBase())
 		tick = ff.AVUtil_rational_rescale_q(1, f.TimeBase(), p.timebase) + 1
 	}
 	var duration int64
@@ -297,6 +297,17 @@ func (p *sourcePad) prepare(f *ff.AVFrame) error {
 	f.SetDuration(duration)
 	p.next = pts + duration
 	return nil
+}
+
+// from returns a timestamp from when the clock begins, in the pad's timebase.
+// When the first frame had no timestamp, the clock begins so that the first
+// which has one follows the frames before it.
+func (p *sourcePad) from(ts int64, timebase ff.AVRational) int64 {
+	if !p.clock.set {
+		at := ff.AVUtil_rational_rescale_q(ts, timebase, nanoseconds)
+		p.clock.earliest(time.Duration(at - ff.AVUtil_rational_rescale_q(p.next, p.timebase, nanoseconds)))
+	}
+	return p.clock.from(ts, timebase, p.timebase)
 }
 
 ////////////////////////////////////////////////////////////////////////////////

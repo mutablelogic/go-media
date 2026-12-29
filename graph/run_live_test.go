@@ -108,6 +108,31 @@ func Test_liveQueue_untimed(t *testing.T) {
 	assert.NoError(t, ctx.Err())
 }
 
+// Each channel is counted once, though there are more than a frame's planes
+func Test_frameSize(t *testing.T) {
+	for _, channels := range []int{1, 2, 12} {
+		for _, format := range []ff.AVSampleFormat{ff.AV_SAMPLE_FMT_FLTP, ff.AV_SAMPLE_FMT_FLT} {
+			f, err := frame.NewAudioFrame(0)
+			require.NoError(t, err)
+			var layout ff.AVChannelLayout
+			ff.AVUtil_channel_layout_default(&layout, channels)
+			require.NoError(t, f.AVFrame.SetChannelLayout(layout))
+			f.AVFrame.SetSampleFormat(format)
+			f.AVFrame.SetNumSamples(1024)
+			assert.Equal(t, 1024*4*channels, frameSize(f))
+			assert.NoError(t, f.Close())
+		}
+	}
+}
+
+// Frames without timestamps, then one which has one, which follows them
+func Test_sourcePad_untimed(t *testing.T) {
+	ms := ff.AVUtil_rational(1, 1000)
+	p := &sourcePad{timebase: ms, clock: new(clock), next: 20}
+	assert.Equal(t, int64(20), p.from(10020, ms))
+	assert.Equal(t, int64(40), p.from(10040, ms))
+}
+
 func Test_clock(t *testing.T) {
 	ms, us := ff.AVUtil_rational(1, 1000), ff.AVUtil_rational(1, 1000000)
 	c := new(clock)

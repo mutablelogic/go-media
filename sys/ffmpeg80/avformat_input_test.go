@@ -253,3 +253,13 @@ func Test_avformat_input_pattern_003(t *testing.T) {
 	// Not all formats have mime types, so we just verify some do
 	t.Logf("Total formats: %d, with mime types: %d", count, withMimeTypes)
 }
+
+func Test_avformat_input_IsDevice(t *testing.T) {
+	for name, want := range map[string]bool{"lavfi": true, "mp4": false, "mpegts": false} {
+		if format := AVFormat_find_input_format(name); format == nil {
+			t.Logf("%s isn't built in", name)
+		} else {
+			assert.Equal(t, want, format.IsDevice(), name)
+		}
+	}
+}
