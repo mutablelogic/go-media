@@ -51,7 +51,7 @@ func (s *sink) write(f frame.Frame, raw *ff.AVFrame) error {
 	} else {
 		s.retimeAudio(raw)
 	}
-	return logged(func() error { return s.node.writer.Encoder.Encode(f) })
+	return reported(func() error { return s.node.writer.Encoder.Encode(f) })
 }
 
 // retimeVideo sets a frame's timestamp in the encoder's timebase, one of which

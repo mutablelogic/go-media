@@ -77,7 +77,7 @@ func (s *source) rewind() error {
 	if !s.node.ran {
 		return nil
 	}
-	if err := logged(func() error { return s.node.reader.Seek(s.first, s.begin) }); err != nil && s.node.ended {
+	if err := reported(func() error { return s.node.reader.Seek(s.first, s.begin) }); err != nil && s.node.ended {
 		return fmt.Errorf("the source ended when the graph ran, and can't be read from its start: %w", err)
 	}
 	return nil
