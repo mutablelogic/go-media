@@ -68,6 +68,12 @@ func TestNode(t *testing.T) {
 	assert.False(t, n.Delete("w"))
 	assert.Error(t, n.Set("bad name", "1"))
 
+	// Only a filter has options
+	source, err := g.Add(schema.NewSource("cam"))
+	require.NoError(t, err)
+	assert.Error(t, source.Set("w", "640"))
+	assert.NoError(t, g.Validate())
+
 	// The graph's node is the one returned
 	assert.Same(t, n, g.Node("small"))
 	assert.Nil(t, g.Node("missing"))
@@ -184,4 +190,21 @@ func TestGraph_PadIndex(t *testing.T) {
 	assert.Error(t, g.Link(pad(t, "cam:0"), schema.NewPad("m", 32768)))
 	require.NoError(t, g.Link(pad(t, "cam:0"), schema.NewPad("m", 32767)))
 	roundTrip(t, g)
+}
+
+func TestNode_Repeated(t *testing.T) {
+	// When an option is given more than once, FFmpeg uses the last
+	g := schema.New()
+	require.NoError(t, g.Parse(`scale@s=1:w=320:h=240:w=640`))
+	n := g.Node("s")
+	value, _ := n.Get("w")
+	assert.Equal(t, "640", value)
+	require.NoError(t, n.Set("w", "1280"))
+	value, _ = n.Get("w")
+	assert.Equal(t, "1280", value)
+
+	// Deleting it removes them all, but not options given by position
+	assert.True(t, n.Delete("w"))
+	assert.False(t, n.Delete(""))
+	assert.Equal(t, []schema.Option{{Value: "1"}, schema.Opt("h", "240")}, n.Options)
 }

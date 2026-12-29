@@ -2,6 +2,7 @@ package schema
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,19 +18,11 @@ type parser struct {
 	text  string
 	pos   int
 	graph *Graph
-	links []textLink      // In the order they're read
-	outs  map[string]Pad  // Outputs with a label of the text's own
-	ins   map[string]bool // Labels of the text's own on inputs
+	links []Link          // In the order they're made
+	outs  map[string]Pad  // Outputs whose label isn't on an input yet
+	ins   map[string]Pad  // Inputs whose label isn't on an output yet
 	names map[string]bool // Nodes of the filters read so far
-	named map[string]bool // Nodes the text names itself, with "@"
-}
-
-// textLink is a link read from text, whose output pad may be a label of
-// the text's own, which is found once the text has been read
-type textLink struct {
-	from  Pad
-	label string // The output pad's label, when from isn't known yet
-	to    Pad
+	named map[string]bool // The graph's nodes, and those the text names with "@"
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -51,7 +44,8 @@ const (
 // links to a node in the graph: on a filter's input, from the node's
 // output pad, as in "[cam:0]", and on a filter's output, to the node's
 // input pad, as in "[out:0]". Other labels link the text's own filters,
-// as in FFmpeg, and a label which is only on one pad leaves it unlinked.
+// as in FFmpeg: a label may be used again once it's linked two pads, and one
+// which is only on one pad leaves it unlinked.
 //
 // Two labels on their own, as in "[cam:1][out:1]", link the first's output
 // pad to the second's input pad, as a "null" or "anull" filter would.
@@ -67,9 +61,12 @@ func (g *Graph) Parse(text string) error {
 		text:  text,
 		graph: clone,
 		outs:  make(map[string]Pad),
-		ins:   make(map[string]bool),
+		ins:   make(map[string]Pad),
 		names: make(map[string]bool),
 		named: namedNodes(text),
+	}
+	for _, n := range clone.Nodes {
+		p.named[n.Name] = true
 	}
 	if err := p.parse(); err != nil {
 		return err
@@ -128,18 +125,18 @@ func (p *parser) parse() error {
 		p.pos++
 	}
 
-	// Link the pads, now every label is known
+	// Link the pads, now every filter is known. Cycles are checked once,
+	// for all the links.
 	for _, link := range p.links {
-		if link.label != "" {
-			from, exists := p.outs[link.label]
-			if !exists {
-				continue // Only on the input, which isn't linked
-			}
-			link.from = from
-		}
-		if err := p.graph.Link(link.from, link.to); err != nil {
+		if slices.Contains(p.graph.Links, link) {
+			continue
+		} else if err := p.graph.checkLink(link); err != nil {
 			return err
 		}
+		p.graph.Links = append(p.graph.Links, link)
+	}
+	if node := p.graph.cycle(); node != "" {
+		return gomedia.ErrBadParameter.Withf("%s: its links make a cycle", node)
 	}
 	return nil
 }
@@ -170,7 +167,7 @@ func (p *parser) chain() error {
 			if err != nil {
 				return p.errorf("%v", err)
 			}
-			p.links = append(p.links, textLink{from: from, to: to})
+			p.links = append(p.links, Link{From: from, To: to})
 			return nil
 		}
 
@@ -209,7 +206,7 @@ func (p *parser) chain() error {
 			}
 		}
 		if carry != nil {
-			p.links = append(p.links, textLink{from: *carry, to: NewPad(node, len(ins))})
+			p.links = append(p.links, Link{From: *carry, To: NewPad(node, len(ins))})
 		}
 		for i, label := range outs {
 			if err := p.output(label, NewPad(node, i)); err != nil {
@@ -248,31 +245,37 @@ func (p *parser) labels() ([]string, error) {
 	}
 }
 
-// input links a label on an input pad
+// input links a label on an input pad. A label of the text's own links it
+// to the output which has it, and can then be used again.
 func (p *parser) input(label string, to Pad) error {
 	if strings.Contains(label, ":") {
 		from, err := ParsePad(label)
 		if err != nil {
 			return p.errorf("%v", err)
 		}
-		p.links = append(p.links, textLink{from: from, to: to})
-	} else if p.ins[label] {
+		p.links = append(p.links, Link{From: from, To: to})
+	} else if from, exists := p.outs[label]; exists {
+		delete(p.outs, label)
+		p.links = append(p.links, Link{From: from, To: to})
+	} else if _, exists := p.ins[label]; exists {
 		return p.errorf("label %q is on more than one input", label)
 	} else {
-		p.ins[label] = true
-		p.links = append(p.links, textLink{label: label, to: to})
+		p.ins[label] = to
 	}
 	return nil
 }
 
-// output links a label on an output pad
+// output links a label on an output pad, as input does
 func (p *parser) output(label string, from Pad) error {
 	if strings.Contains(label, ":") {
 		to, err := ParsePad(label)
 		if err != nil {
 			return p.errorf("%v", err)
 		}
-		p.links = append(p.links, textLink{from: from, to: to})
+		p.links = append(p.links, Link{From: from, To: to})
+	} else if to, exists := p.ins[label]; exists {
+		delete(p.ins, label)
+		p.links = append(p.links, Link{From: from, To: to})
 	} else if _, exists := p.outs[label]; exists {
 		return p.errorf("label %q is on more than one output", label)
 	} else {
@@ -287,7 +290,7 @@ func (p *parser) output(label string, from Pad) error {
 func (p *parser) name(filter string) string {
 	for i := 0; ; i++ {
 		name := filter + strconv.Itoa(i)
-		if p.graph.Node(name) == nil && !p.named[name] {
+		if !p.named[name] && !p.names[name] {
 			return name
 		}
 	}

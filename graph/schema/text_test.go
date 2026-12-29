@@ -188,3 +188,20 @@ func TestParse_Names(t *testing.T) {
 	assert.Equal(t, "scale", g.Node("scale1").Filter)
 	roundTrip(t, g)
 }
+
+func TestParse_LabelReuse(t *testing.T) {
+	// A label can be used again once it's linked two pads, whichever of
+	// them comes first
+	for _, text := range []string{
+		`[cam:0]null@a[x];[x]null@b[x];[x]null@c[out:0]`,
+		`[x]null@c[out:0];[cam:0]null@a[y];[y]null@b[x]`,
+		`[x]null@b[y];[cam:0]null@a[x];[x]null@c[out:0];[y]null@d[x]`,
+	} {
+		g := newGraph(t)
+		require.NoError(t, g.Parse(text), text)
+		assert.Contains(t, links(g), "a:0 -> b:0", text)
+		assert.Contains(t, links(g), "c:0 -> out:0", text)
+		assert.Contains(t, links(g), map[bool]string{true: "d:0 -> c:0", false: "b:0 -> c:0"}[g.Node("d") != nil], text)
+		roundTrip(t, g)
+	}
+}

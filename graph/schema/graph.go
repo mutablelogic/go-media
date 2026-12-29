@@ -88,11 +88,11 @@ func (g *Graph) Link(from, to Pad) error {
 	} else if err := g.checkLink(link); err != nil {
 		return err
 	}
-	check := Graph{Nodes: g.Nodes, Links: append(slices.Clone(g.Links), link)}
-	if check.cycle() != "" {
+	g.Links = append(g.Links, link)
+	if g.cycle() != "" {
+		g.Links = g.Links[:len(g.Links)-1]
 		return gomedia.ErrBadParameter.Withf("%s: the links make a cycle", link)
 	}
-	g.Links = check.Links
 	return nil
 }
 
@@ -201,6 +201,10 @@ func (g *Graph) cycle() string {
 		visited
 	)
 	state := make(map[string]int, len(g.Nodes))
+	next := make(map[string][]string, len(g.Nodes))
+	for _, link := range g.Links {
+		next[link.From.Node] = append(next[link.From.Node], link.To.Node)
+	}
 	var visit func(name string) string
 	visit = func(name string) string {
 		switch state[name] {
@@ -210,11 +214,9 @@ func (g *Graph) cycle() string {
 			return ""
 		}
 		state[name] = visiting
-		for _, link := range g.Links {
-			if link.From.Node == name {
-				if node := visit(link.To.Node); node != "" {
-					return node
-				}
+		for _, to := range next[name] {
+			if node := visit(to); node != "" {
+				return node
 			}
 		}
 		state[name] = visited

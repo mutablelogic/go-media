@@ -1,6 +1,8 @@
 package schema
 
 import (
+	"slices"
+
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	types "github.com/mutablelogic/go-server/pkg/types"
@@ -72,45 +74,56 @@ func (n Node) String() string {
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
-// Get returns a named option's value, and whether the node has it
+// Get returns a named option's value, and whether the node has it. When the
+// option is given more than once, it's the last, which is the one FFmpeg uses.
 func (n *Node) Get(name string) (string, bool) {
-	for _, opt := range n.Options {
-		if opt.Name == name {
-			return opt.Value, true
-		}
+	if i := n.option(name); i >= 0 {
+		return n.Options[i].Value, true
 	}
 	return "", false
 }
 
-// Set sets a named option's value, replacing it, or adding it after the
-// others
+// Set sets a filter node's named option, replacing its value, or adding it
+// after the others
 func (n *Node) Set(name, value string) error {
-	if !validOption(name) {
+	if n.Type != NodeFilter {
+		return gomedia.ErrBadParameter.Withf("%s: a %s has no options", n.Name, n.Type)
+	} else if !validOption(name) {
 		return gomedia.ErrBadParameter.Withf("invalid option name %q", name)
 	}
-	for i, opt := range n.Options {
-		if opt.Name == name {
-			n.Options[i].Value = value
-			return nil
-		}
+	if i := n.option(name); i >= 0 {
+		n.Options[i].Value = value
+	} else {
+		n.Options = append(n.Options, Opt(name, value))
 	}
-	n.Options = append(n.Options, Opt(name, value))
 	return nil
 }
 
-// Delete removes a named option, and returns whether the node had it
+// Delete removes a named option, each time it's given, and returns whether
+// the node had it
 func (n *Node) Delete(name string) bool {
-	for i, opt := range n.Options {
-		if opt.Name == name {
-			n.Options = append(n.Options[:i], n.Options[i+1:]...)
-			return true
-		}
+	if n.option(name) < 0 {
+		return false
 	}
-	return false
+	n.Options = slices.DeleteFunc(n.Options, func(opt Option) bool { return opt.Name == name })
+	return true
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// option returns the index of the last option with a name, or -1. An option
+// given by its position has no name, so it isn't found.
+func (n *Node) option(name string) int {
+	if name != "" {
+		for i := len(n.Options) - 1; i >= 0; i-- {
+			if n.Options[i].Name == name {
+				return i
+			}
+		}
+	}
+	return -1
+}
 
 // validate returns an error when the node isn't well formed
 func (n Node) validate() error {
