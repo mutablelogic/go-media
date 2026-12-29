@@ -303,6 +303,11 @@ func Test_avfilter_command(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "pong from:scale small\n", response)
 
+	// A long response, from every filter
+	response, err = ff.AVFilterGraph_send_command(graph, "all", "ping", "", ff.AVFILTER_CMD_FLAG_NONE)
+	require.NoError(t, err)
+	assert.Equal(t, "pong from:buffer src\npong from:scale small\npong from:buffersink sink\n", response)
+
 	// An option which can be changed while running
 	_, err = ff.AVFilterGraph_send_command(graph, "small", "w", "16", ff.AVFILTER_CMD_FLAG_ONE)
 	require.NoError(t, err)
