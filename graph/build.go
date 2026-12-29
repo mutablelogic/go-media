@@ -70,11 +70,19 @@ func newBuild(s *state, threads int, v *schema.Validation) *build {
 		func() { b.addProfiles(s, v) },
 	} {
 		if fn(); len(v.Problems) > count {
+			b.release()
 			b.close()
 			return nil
 		}
 	}
 	return b
+}
+
+// release frees the targets' profiles, when no writer is opened with them
+func (b *build) release() {
+	for _, e := range b.targets {
+		e.release()
+	}
 }
 
 func (b *build) close() {

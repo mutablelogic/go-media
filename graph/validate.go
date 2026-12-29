@@ -40,6 +40,7 @@ func (g *Graph) Validate() (*schema.Validation, error) {
 					v.Profiles = append(v.Profiles, e.schema(pad))
 				})
 			}
+			b.release()
 			b.close()
 		}
 	}

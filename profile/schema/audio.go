@@ -132,6 +132,17 @@ func (r AudioProfile) Options() json.RawMessage {
 	return r.Opts
 }
 
+// Clone returns a copy of the profile, whose codec parameters are its own, so
+// that setting an option of either doesn't change the other
+func (r *AudioProfile) Clone() (*AudioProfile, error) {
+	clone := *r
+	clone.par = ff.AVCodecParameters{}
+	if err := clone.setPar(); err != nil {
+		return nil, err
+	}
+	return &clone, nil
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - GET/SET OPTIONS
 
@@ -256,6 +267,7 @@ func (r *AudioProfileMeta) setPar() error {
 		if err := ff.AVUtil_channel_layout_from_string(&ch, channellayout); err != nil {
 			return gomedia.ErrBadParameter.Withf("invalid channel layout %q: %w", channellayout, err)
 		}
+		defer ff.AVUtil_channel_layout_uninit(&ch)
 		if err := r.par.SetChannelLayout(ch); err != nil {
 			return err
 		}
