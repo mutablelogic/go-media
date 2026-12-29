@@ -356,7 +356,7 @@ with their headers, pkg-config files and stamps:
 | --- | --- | --- |
 | `go-media-<version>-<license>-linux-amd64.tar.gz`, `...-linux-arm64.tar.gz` | Debian trixie, from the dev image | The Debian packages in `debian-packages.txt` |
 | `go-media-<version>-<license>-darwin-arm64.tar.gz` | macOS with Homebrew | The Homebrew formulae in `Brewfile` |
-| `go-media-<version>-<license>-windows-amd64.zip` | MSYS2's MinGW64 | MinGW64's toolchain, `libde265`, `aom` and `dav1d` |
+| `go-media-<version>-<license>-windows-amd64.zip` | MSYS2's UCRT64 | UCRT64's toolchain, `libde265`, `aom` and `dav1d` |
 
 Unpack one into `build/install`, so `make` doesn't build the libraries again, or anywhere else,
 as the pkg-config files are relative to where they are. Then install what they link with, and
