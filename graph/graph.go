@@ -47,9 +47,9 @@ func New() *Graph {
 // Close removes every node, and closes the readers and writers
 func (g *Graph) Close() error {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	nodes := g.list()
 	g.state = state{schema: schema.New(), nodes: make(map[string]*Node)}
-	g.mu.Unlock()
 
 	var result error
 	for _, n := range nodes {
@@ -96,11 +96,11 @@ func (g *Graph) AddSource(name string, r *reader.Reader, opts ...SourceOpt) (*No
 			return nil, err
 		}
 	}
-	pads, err := sourcePads(name, r, o)
-	if err != nil {
-		return nil, err
-	}
-	return g.add(schema.NewSource(name), &Node{reader: r, outputs: pads})
+	n := &Node{reader: r}
+	return g.add(schema.NewSource(name), n, func() (err error) {
+		n.outputs, err = sourcePads(name, r, o)
+		return err
+	})
 }
 
 // AddTarget adds a target, whose input pads are the writer's audio and video
@@ -120,16 +120,20 @@ func (g *Graph) AddTarget(name string, w *writer.Writer, opts ...TargetOpt) (*No
 			return nil, err
 		}
 	}
-	streams := w.Streams()
-	pads := streamPads(name, streams)
-	if len(streams) > 0 && len(pads) == 0 {
-		return nil, gomedia.ErrBadParameter.Withf("%s: the writer has no audio or video streams", name)
-	} else if len(streams) > 0 && len(o.profiles) > 0 {
-		return nil, gomedia.ErrBadParameter.Withf("%s: the writer's streams have their profiles", name)
-	}
+	n := &Node{writer: w, profiles: o.profiles}
+	return g.add(schema.NewTarget(name), n, func() error {
+		streams := w.Streams()
+		n.inputs = streamPads(name, streams)
+		if len(streams) > 0 && len(n.inputs) == 0 {
+			return gomedia.ErrBadParameter.Withf("%s: the writer has no audio or video streams", name)
+		} else if len(streams) > 0 && len(o.profiles) > 0 {
+			return gomedia.ErrBadParameter.Withf("%s: the writer's streams have their profiles", name)
+		}
 
-	// A writer whose streams aren't known yet can have any
-	return g.add(schema.NewTarget(name), &Node{writer: w, inputs: pads, open: len(streams) == 0, profiles: o.profiles})
+		// A writer whose streams aren't known yet can have any
+		n.open = len(streams) == 0
+		return nil
+	})
 }
 
 // AddFrameTarget adds a target which calls a function with each frame, for
@@ -139,7 +143,7 @@ func (g *Graph) AddFrameTarget(name string, fn reader.FrameFn) (*Node, error) {
 	if fn == nil {
 		return nil, gomedia.ErrBadParameter.Withf("%s: the function is nil", name)
 	}
-	return g.add(schema.NewTarget(name), &Node{fn: fn, open: true})
+	return g.add(schema.NewTarget(name), &Node{fn: fn, open: true}, nil)
 }
 
 // AddFilter adds a filter which is built in, with options
@@ -149,20 +153,19 @@ func (g *Graph) AddFilter(name, filter string, opts ...schema.Option) (*Node, er
 	if err != nil {
 		return nil, err
 	}
-	return g.add(node, &Node{inputs: inputs, outputs: outputs})
+	return g.add(node, &Node{inputs: inputs, outputs: outputs}, nil)
 }
 
 // Remove removes a node and its links, and closes its reader or writer. The
 // node is removed even when closing returns an error.
 func (g *Graph) Remove(name string) error {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	n := g.nodes[name]
 	if err := g.schema.Remove(name); err != nil {
-		g.mu.Unlock()
 		return err
 	}
 	delete(g.nodes, name)
-	g.mu.Unlock()
 	return n.close()
 }
 
@@ -287,23 +290,40 @@ func (g *Graph) edit(fn func(*state) error) error {
 	return nil
 }
 
-func (g *Graph) add(node schema.Node, n *Node) (*Node, error) {
+// add adds a node, after calling a function, if there's one, to set its pads.
+// The graph is locked, and the node's reader or writer isn't another node's,
+// so it isn't being closed by the graph.
+func (g *Graph) add(node schema.Node, n *Node, pads func() error) (*Node, error) {
 	n.graph = g
-	if err := g.edit(func(s *state) error { return s.add(node, n) }); err != nil {
+	if err := g.edit(func(s *state) error {
+		if err := s.checkOwner(node.Name, n); err != nil {
+			return err
+		}
+		if pads != nil {
+			if err := pads(); err != nil {
+				return err
+			}
+		}
+		return s.add(node, n)
+	}); err != nil {
 		return nil, err
 	}
 	return n, nil
 }
 
-// add adds a node, whose reader or writer isn't another node's
-func (s *state) add(node schema.Node, n *Node) error {
-	for name, other := range s.nodes {
+// checkOwner returns an error when a node's reader or writer is another's
+func (s *state) checkOwner(name string, n *Node) error {
+	for owner, other := range s.nodes {
 		if n.reader != nil && other.reader == n.reader {
-			return gomedia.ErrBadParameter.Withf("%s: the reader is the source %s's", node.Name, name)
+			return gomedia.ErrBadParameter.Withf("%s: the reader is the source %s's", name, owner)
 		} else if n.writer != nil && other.writer == n.writer {
-			return gomedia.ErrBadParameter.Withf("%s: the writer is the target %s's", node.Name, name)
+			return gomedia.ErrBadParameter.Withf("%s: the writer is the target %s's", name, owner)
 		}
 	}
+	return nil
+}
+
+func (s *state) add(node schema.Node, n *Node) error {
 	added, err := s.schema.Add(node)
 	if err != nil {
 		return err
@@ -326,7 +346,7 @@ func (s *state) link(from, to schema.Pad) error {
 func (s *state) resolve(pad schema.Pad) schema.Pad {
 	if n := s.nodes[pad.Node]; n != nil && n.reader != nil {
 		for _, p := range n.outputs {
-			if p.Name == pad.Pad {
+			if p.Name != "" && p.Name == pad.Pad {
 				return p.Pad
 			}
 		}
