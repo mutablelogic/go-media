@@ -186,7 +186,7 @@ func (g *Graph) Parse(text string) error {
 			inputs, outputs, err := filterPads(node)
 			nodes[node.Name] = &Node{graph: g, inputs: inputs, outputs: outputs}
 			return len(inputs), len(outputs), err
-		}); err != nil {
+		}, s.resolve); err != nil {
 			return err
 		}
 		for name, n := range nodes {
@@ -196,9 +196,7 @@ func (g *Graph) Parse(text string) error {
 
 		// Check the links it added, once every node is there
 		for i := links; i < len(s.schema.Links); i++ {
-			link := &s.schema.Links[i]
-			link.From = s.resolve(link.From)
-			if err := s.checkLink(*link); err != nil {
+			if err := s.checkLink(s.schema.Links[i]); err != nil {
 				return err
 			}
 		}

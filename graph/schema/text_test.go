@@ -227,14 +227,14 @@ func TestParseFunc(t *testing.T) {
 		{"nullsink,scale", nil},
 	} {
 		g := schema.New()
-		require.NoError(t, g.ParseFunc(test.text, pads), test.text)
+		require.NoError(t, g.ParseFunc(test.text, pads, nil), test.text)
 		assert.Equal(t, test.want, links(g), test.text)
 	}
 
 	g := schema.New()
-	assert.ErrorIs(t, g.ParseFunc("scale,missing", pads), gomedia.ErrNotFound)
-	assert.ErrorIs(t, g.ParseFunc("[a][b]scale", pads), gomedia.ErrBadParameter)
-	assert.ErrorIs(t, g.ParseFunc("nullsink[a]", pads), gomedia.ErrBadParameter)
-	assert.ErrorIs(t, g.ParseFunc("scale,", pads), gomedia.ErrBadParameter)
+	assert.ErrorIs(t, g.ParseFunc("scale,missing", pads, nil), gomedia.ErrNotFound)
+	assert.ErrorIs(t, g.ParseFunc("[a][b]scale", pads, nil), gomedia.ErrBadParameter)
+	assert.ErrorIs(t, g.ParseFunc("nullsink[a]", pads, nil), gomedia.ErrBadParameter)
+	assert.ErrorIs(t, g.ParseFunc("scale,", pads, nil), gomedia.ErrBadParameter)
 	assert.Empty(t, g.Nodes)
 }

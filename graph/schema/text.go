@@ -24,6 +24,7 @@ type parser struct {
 	names map[string]bool // Nodes of the filters read so far
 	named map[string]bool // The graph's nodes, and those the text names with "@"
 	pads  PadsFunc        // How many pads a filter has, or nil when it isn't known
+	from  func(Pad) Pad   // The output pad a link is from, or nil when it's as it is
 }
 
 // PadsFunc returns how many input and output pads a filter node has, or an
@@ -61,7 +62,7 @@ const (
 // ParseFunc links them all. Options for the whole graph, as in
 // "sws_flags=bilinear;", are an error.
 func (g *Graph) Parse(text string) error {
-	return g.ParseFunc(text, nil)
+	return g.ParseFunc(text, nil, nil)
 }
 
 // ParseFunc is Parse, with a function which returns how many pads a filter
@@ -69,7 +70,11 @@ func (g *Graph) Parse(text string) error {
 // label, to the next filter's first input pad which has no label or link.
 // Pads which are left over aren't linked, and more labels than a filter has
 // pads is an error.
-func (g *Graph) ParseFunc(text string, pads PadsFunc) error {
+//
+// The second function returns the output pad which a link is from, for a pad
+// which has another name, such as a source's "v", before the link is compared
+// with the others. Either function may be nil.
+func (g *Graph) ParseFunc(text string, pads PadsFunc, from func(Pad) Pad) error {
 	clone := g.Clone()
 	nodes, links := len(clone.Nodes), len(clone.Links)
 	p := &parser{
@@ -80,6 +85,7 @@ func (g *Graph) ParseFunc(text string, pads PadsFunc) error {
 		names: make(map[string]bool),
 		named: namedNodes(text),
 		pads:  pads,
+		from:  from,
 	}
 	for _, n := range clone.Nodes {
 		p.named[n.Name] = true
@@ -144,6 +150,9 @@ func (p *parser) parse() error {
 	// Link the pads, now every filter is known. Cycles are checked once,
 	// for all the links.
 	for _, link := range p.links {
+		if p.from != nil {
+			link.From = p.from(link.From)
+		}
 		if slices.Contains(p.graph.Links, link) {
 			continue
 		} else if err := p.graph.checkLink(link); err != nil {
