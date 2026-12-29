@@ -304,6 +304,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
+          # gomedia.exe doesn't start when a DLL it links with isn't in the
+          # image, so it's run before the image is published
+          docker run --rm $imageTag --version
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "gomedia.exe doesn't start in the image: exit code $LASTEXITCODE" -ErrorAction Continue
+            exit 1
+          }
           docker push $imageTag
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
