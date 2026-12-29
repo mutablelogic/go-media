@@ -22,15 +22,17 @@ import (
 // build is an FFmpeg graph of a graph's nodes: a buffer source for each
 // source pad which is linked, a filter for each filter node, and a buffer
 // sink for each target pad which is linked. A source pad with more than one
-// link has a "split" or "asplit" after it.
+// link has a "split" or "asplit" after it. When it's to run, a filter with no
+// inputs has a graph of its own, and buffer sources in this one.
 type build struct {
-	graph   *ff.AVFilterGraph
-	filters map[string]*ff.AVFilterContext     // Each filter node's
-	sources map[schema.Pad]*ff.AVFilterContext // Each source pad's
-	sinks   map[schema.Pad]*ff.AVFilterContext // Each target pad's
-	targets map[schema.Pad]*encoding           // Each target pad's, for a writer
-	links   []buildLink                        // For each of the graph's
-	nodes   map[unsafe.Pointer]string          // The node each context is for
+	graph      *ff.AVFilterGraph
+	generators map[string]*generator              // Each filter node's which has no inputs
+	filters    map[string]*ff.AVFilterContext     // Each filter node's
+	sources    map[schema.Pad]*ff.AVFilterContext // Each source pad's
+	sinks      map[schema.Pad]*ff.AVFilterContext // Each target pad's
+	targets    map[schema.Pad]*encoding           // Each target pad's, for a writer
+	links      []buildLink                        // For each of the graph's
+	nodes      map[unsafe.Pointer]string          // The node each context is for
 }
 
 // buildLink is where a link is in the FFmpeg graph
@@ -75,12 +77,13 @@ var fileOptions = map[string]string{
 // any.
 func newBuild(s *state, threads int, check bool, v *schema.Validation) *build {
 	b := &build{
-		graph:   ff.AVFilterGraph_alloc(),
-		filters: make(map[string]*ff.AVFilterContext),
-		sources: make(map[schema.Pad]*ff.AVFilterContext),
-		sinks:   make(map[schema.Pad]*ff.AVFilterContext),
-		targets: make(map[schema.Pad]*encoding),
-		nodes:   make(map[unsafe.Pointer]string),
+		graph:      ff.AVFilterGraph_alloc(),
+		generators: make(map[string]*generator),
+		filters:    make(map[string]*ff.AVFilterContext),
+		sources:    make(map[schema.Pad]*ff.AVFilterContext),
+		sinks:      make(map[schema.Pad]*ff.AVFilterContext),
+		targets:    make(map[schema.Pad]*encoding),
+		nodes:      make(map[unsafe.Pointer]string),
 	}
 	if b.graph == nil {
 		v.Add("", "unable to allocate a filter graph")
@@ -94,6 +97,11 @@ func newBuild(s *state, threads int, check bool, v *schema.Validation) *build {
 			b.try(v, "", func() error {
 				return ff.AVUtil_opt_set(unsafe.Pointer(b.graph), "threads", strconv.Itoa(threads), 0)
 			})
+		},
+		func() {
+			if !check {
+				b.addGenerators(s, threads, v)
+			}
 		},
 		func() { b.addNodes(s, check, v) },
 		func() { b.addLinks(s, v) },
@@ -117,7 +125,12 @@ func (b *build) release() {
 }
 
 func (b *build) close() {
-	quiet(func() { ff.AVFilterGraph_free(b.graph) })
+	quiet(func() {
+		ff.AVFilterGraph_free(b.graph)
+		for _, g := range b.generators {
+			ff.AVFilterGraph_free(g.graph)
+		}
+	})
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -144,9 +157,9 @@ func (b *build) try(v *schema.Validation, node string, fn func() error) {
 	}
 }
 
-// alloc allocates a filter for a node, without initializing it
-func (b *build) alloc(node, filter, name string) (*ff.AVFilterContext, error) {
-	ctx := ff.AVFilterGraph_alloc_filter(b.graph, ff.AVFilter_get_by_name(filter), name)
+// alloc allocates a filter for a node in a graph, without initializing it
+func (b *build) alloc(graph *ff.AVFilterGraph, node, filter, name string) (*ff.AVFilterContext, error) {
+	ctx := ff.AVFilterGraph_alloc_filter(graph, ff.AVFilter_get_by_name(filter), name)
 	if ctx == nil {
 		return nil, fmt.Errorf("unable to allocate filter %q", filter)
 	}
@@ -164,38 +177,42 @@ func (b *build) addContext(node string, obj unsafe.Pointer) {
 	}
 }
 
+// addFilter adds a filter node to a graph. When it's only to be checked, it
+// doesn't write files.
+func (b *build) addFilter(graph *ff.AVFilterGraph, n *Node, check bool) error {
+	ctx, err := b.alloc(graph, n.node.Name, n.node.Filter, n.node.Name)
+	if err != nil {
+		return err
+	}
+	opts, err := ResolveOptions(*n.node)
+	if err != nil {
+		return err
+	}
+	if check {
+		if opts, err = withoutFiles(n.node.Filter, opts); err != nil {
+			return err
+		}
+	}
+	for _, opt := range opts {
+		if err := ff.AVUtil_opt_set(unsafe.Pointer(ctx), opt.Name, opt.Value, ff.AV_OPT_SEARCH_CHILDREN); err != nil {
+			return err
+		}
+	}
+	b.filters[n.node.Name] = ctx
+	if err := ff.AVFilterContext_init_dict(ctx, nil); err != nil {
+		return err
+	}
+	b.addContext(n.node.Name, unsafe.Pointer(ctx))
+	return nil
+}
+
 func (b *build) addNodes(s *state, check bool, v *schema.Validation) {
 	// Filters
 	for _, n := range s.list() {
-		if n.node.Type != schema.NodeFilter {
+		if n.node.Type != schema.NodeFilter || b.generators[n.node.Name] != nil {
 			continue
 		}
-		b.try(v, n.node.Name, func() error {
-			ctx, err := b.alloc(n.node.Name, n.node.Filter, n.node.Name)
-			if err != nil {
-				return err
-			}
-			opts, err := ResolveOptions(*n.node)
-			if err != nil {
-				return err
-			}
-			if check {
-				if opts, err = withoutFiles(n.node.Filter, opts); err != nil {
-					return err
-				}
-			}
-			for _, opt := range opts {
-				if err := ff.AVUtil_opt_set(unsafe.Pointer(ctx), opt.Name, opt.Value, ff.AV_OPT_SEARCH_CHILDREN); err != nil {
-					return err
-				}
-			}
-			b.filters[n.node.Name] = ctx
-			if err := ff.AVFilterContext_init_dict(ctx, nil); err != nil {
-				return err
-			}
-			b.addContext(n.node.Name, unsafe.Pointer(ctx))
-			return nil
-		})
+		b.try(v, n.node.Name, func() error { return b.addFilter(b.graph, n, check) })
 	}
 
 	// Buffer sources and sinks, for each pad which is linked
@@ -216,7 +233,7 @@ func (b *build) addNodes(s *state, check bool, v *schema.Validation) {
 		}
 		if to := s.nodes[link.To.Node]; to.node.Type == schema.NodeTarget {
 			b.try(v, link.To.Node, func() error {
-				ctx, err := b.alloc(link.To.Node, prefix(pad.Type)+"buffersink", link.To.String())
+				ctx, err := b.alloc(b.graph, link.To.Node, prefix(pad.Type)+"buffersink", link.To.String())
 				if err != nil {
 					return err
 				}
@@ -287,7 +304,12 @@ func (b *build) source(n *Node, pad Pad) (*ff.AVFilterContext, error) {
 		}
 	}
 
-	ctx, err := b.alloc(n.node.Name, prefix(pad.Type)+"buffer", pad.Pad.String())
+	return b.buffer(n, pad, params)
+}
+
+// buffer returns a buffer source for a node's pad, with a format
+func (b *build) buffer(n *Node, pad Pad, params *ff.AVBufferSrcParameters) (*ff.AVFilterContext, error) {
+	ctx, err := b.alloc(b.graph, n.node.Name, prefix(pad.Type)+"buffer", pad.Pad.String())
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +371,7 @@ func (b *build) split(s *state, pad schema.Pad, source *ff.AVFilterContext, outp
 	if err != nil {
 		return nil, err
 	}
-	ctx, err := b.alloc(pad.Node, prefix(p.Type)+"split", pad.String()+":split")
+	ctx, err := b.alloc(b.graph, pad.Node, prefix(p.Type)+"split", pad.String()+":split")
 	if err != nil {
 		return nil, err
 	}

@@ -2,7 +2,9 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"slices"
@@ -21,18 +23,19 @@ import (
 
 // source reads the frames of a source's streams which are linked
 type source struct {
-	node    *Node
-	pads    map[int]*sourcePad // By stream
-	first   int                // The stream which starts first
-	start   time.Duration      // When it starts
-	clock   *clock
-	frames  chan frame.Frame // Closed when it's stopped
-	queue   *liveQueue       // In place of frames, for one which can't wait
-	taken   frame.Frame      // The next, when it was taken to look at
-	err     error            // Why it stopped, once there are no more frames
-	stop    context.CancelFunc
-	decoder *reader.Decoder
-	ended   bool // It was read to its end
+	node     *Node
+	pads     map[int]*sourcePad // By stream
+	first    int                // The stream which starts first
+	start    time.Duration      // When it starts
+	clock    *clock
+	frames   chan frame.Frame            // Closed when it's stopped
+	queue    *liveQueue                  // In place of frames, for one which can't wait
+	generate func() (frame.Frame, error) // In place of frames, for a filter
+	taken    frame.Frame                 // The next, when it was taken to look at
+	err      error                       // Why it stopped, once there are no more frames
+	stop     context.CancelFunc
+	decoder  *reader.Decoder
+	ended    bool // It was read to its end
 }
 
 // sourcePad is a source's stream, and the buffer source its frames go to
@@ -152,6 +155,9 @@ func (s *source) rewind() error {
 
 // run reads frames in a goroutine, until the source ends or is stopped
 func (s *source) run(ctx context.Context) {
+	if s.generate != nil {
+		return
+	}
 	ctx, s.stop = context.WithCancel(ctx)
 	push, end := func(f frame.Frame) error {
 		select {
@@ -187,6 +193,12 @@ func (s *source) take(ctx context.Context) (frame.Frame, bool) {
 		return f, true
 	} else if s.queue != nil {
 		return s.queue.pop(ctx)
+	} else if s.generate != nil {
+		f, err := s.generate()
+		if err != nil && !errors.Is(err, io.EOF) {
+			s.err = err
+		}
+		return f, err == nil
 	}
 	select {
 	case <-ctx.Done():
@@ -278,25 +290,31 @@ func (p *sourcePad) prepare(f *ff.AVFrame) error {
 		pts = p.from(ts, f.TimeBase())
 		tick = ff.AVUtil_rational_rescale_q(1, f.TimeBase(), p.timebase) + 1
 	}
-	var duration int64
 	if audio {
 		// A container's timestamps may be less exact than samples are, such
 		// as Matroska's milliseconds
 		if delta := pts - p.next; p.next > 0 && delta >= -tick && delta <= tick {
 			pts = p.next
 		}
-		duration = int64(f.NumSamples())
-	} else if duration = ff.AVUtil_rational_rescale_q(f.Duration(), f.TimeBase(), p.timebase); duration <= 0 {
-		duration = 1
-		if p.rate.Num() > 0 {
-			duration = max(1, ff.AVUtil_rational_rescale_q(1, ff.AVUtil_rational_invert(p.rate), p.timebase))
-		}
 	}
+	duration := p.duration(f)
 	f.SetPts(pts)
 	f.SetTimeBase(p.timebase)
 	f.SetDuration(duration)
 	p.next = pts + duration
 	return nil
+}
+
+// duration returns how long a frame is, in the pad's timebase
+func (p *sourcePad) duration(f *ff.AVFrame) int64 {
+	if samples := f.NumSamples(); samples > 0 {
+		return ff.AVUtil_rational_rescale_q(int64(samples), ff.AVUtil_rational(1, f.SampleRate()), p.timebase)
+	} else if duration := ff.AVUtil_rational_rescale_q(f.Duration(), f.TimeBase(), p.timebase); duration > 0 {
+		return duration
+	} else if p.rate.Num() > 0 {
+		return max(1, ff.AVUtil_rational_rescale_q(1, ff.AVUtil_rational_invert(p.rate), p.timebase))
+	}
+	return 1
 }
 
 // from returns a timestamp from when the clock begins, in the pad's timebase.

@@ -61,9 +61,9 @@ const flushTime = 2 * time.Second
 // which is waiting for its input, such as a network stream, stops when that
 // returns, and opening a writer's output, such as to a network, isn't cancelled.
 //
-// A filter which is a source, such as "testsrc2", is run by FFmpeg until a
-// target has a frame, so cancelling waits for one. The frames which are in a
-// graph with one aren't passed on when it's cancelled.
+// A filter with no inputs, such as "testsrc2", is also a source, which keeps
+// its own timestamps, and may not end: the graph then runs until it's
+// cancelled, or its targets end.
 //
 // Writers are closed when the graph stops, so their output is complete. To run
 // it again, replace the targets which have writers: a source is read from its
@@ -157,6 +157,11 @@ func (g *Graph) stop(r *run) error {
 func (r *run) open() error {
 	shared := new(clock)
 	for _, n := range r.state.list() {
+		if n.isGenerator() {
+			for _, pad := range n.outputs {
+				r.sources = append(r.sources, newGenerated(r.build, n, pad))
+			}
+		}
 		if n.node.Type != schema.NodeSource {
 			continue
 		}
@@ -300,26 +305,7 @@ func (r *run) drain() error {
 // next passes a frame which a sink has to its target, and returns whether it
 // had one
 func (r *run) next(s *sink) (bool, error) {
-	var f frame.Frame
-	var raw *ff.AVFrame
-	if ff.AVBufferSink_get_type(s.ctx) == ff.AVMEDIA_TYPE_VIDEO {
-		video, err := frame.NewVideoFrame(s.index)
-		if err != nil {
-			return false, err
-		}
-		f, raw = video, video.AVFrame
-	} else {
-		audio, err := frame.NewAudioFrame(s.index)
-		if err != nil {
-			return false, err
-		}
-		f, raw = audio, audio.AVFrame
-	}
-	defer f.Close()
-
-	err := r.build.call(func() error {
-		return ff.AVBufferSink_get_frame_flags(s.ctx, raw, ff.AV_BUFFERSINK_FLAG_NO_REQUEST)
-	})
+	f, err := r.build.frame(s.ctx, s.index, ff.AV_BUFFERSINK_FLAG_NO_REQUEST)
 	if errors.Is(err, io.EOF) {
 		s.ended = true
 		return false, nil
@@ -328,6 +314,8 @@ func (r *run) next(s *sink) (bool, error) {
 	} else if err != nil {
 		return false, err
 	}
+	defer f.Close()
+	raw := avframe(f)
 
 	// A target which has ended takes no more, but the graph may make them
 	if s.ended {
@@ -436,7 +424,9 @@ func (r *run) add(s *source, f frame.Frame) error {
 	if p == nil || p.closed || raw == nil {
 		return nil
 	}
-	if err := p.prepare(raw); err != nil {
+	if s.generate != nil {
+		p.generated(raw)
+	} else if err := p.prepare(raw); err != nil {
 		return nodeError(s.node.node.Name, err)
 	}
 	err := r.build.call(func() error {
@@ -479,12 +469,6 @@ func (r *run) flush() error {
 		return err
 	}
 
-	// A filter which is a source doesn't end
-	if slices.ContainsFunc(r.state.list(), func(n *Node) bool {
-		return n.node.Type == schema.NodeFilter && len(n.inputs) == 0
-	}) {
-		return nil
-	}
 	for time.Now().Before(r.deadline) {
 		if ended, waiting, err := r.request(); ended || waiting || err != nil || r.targetsEnded() {
 			return err
@@ -511,6 +495,9 @@ func (r *run) stopSources() {
 		s.stop()
 	}
 	for _, s := range r.sources {
+		if s.generate != nil {
+			continue
+		}
 		for f, ok := s.take(context.Background()); ok; f, ok = s.take(context.Background()) {
 			f.Close()
 		}
@@ -551,8 +538,21 @@ func (b *build) call(fn func() error) error {
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
 
+// namedError is an error with the name of the node it's from
+type namedError struct {
+	node string
+	error
+}
+
+func (e *namedError) Error() string { return e.node + ": " + e.error.Error() }
+func (e *namedError) Unwrap() error { return e.error }
+
+// nodeError returns an error with a node's name, unless it has one
 func nodeError(node string, err error) error {
-	return fmt.Errorf("%s: %w", node, err)
+	if _, named := err.(*namedError); named {
+		return err
+	}
+	return &namedError{node, err}
 }
 
 // avframe returns the frame of an audio or video frame, or nil
