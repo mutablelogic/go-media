@@ -147,3 +147,12 @@ func AVFormat_find_best_stream(ctx *AVFormatContext, t AVMediaType, wanted int, 
 		return ret, (*AVCodec)(codec), nil
 	}
 }
+
+////////////////////////////////////////////////////////////////////////////////
+// FUNCTIONS - av_guess_frame_rate
+
+// AVFormat_guess_frame_rate returns the frame rate of a stream, from the
+// container and codec, or 0/1 when it isn't known.
+func AVFormat_guess_frame_rate(ctx *AVFormatContext, stream *AVStream) AVRational {
+	return AVRational(C.av_guess_frame_rate((*C.AVFormatContext)(ctx), (*C.AVStream)(stream), nil))
+}

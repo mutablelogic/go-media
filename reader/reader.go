@@ -13,6 +13,7 @@ import (
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	frame "github.com/mutablelogic/go-media/frame"
 	profile "github.com/mutablelogic/go-media/profile/schema"
 	schema "github.com/mutablelogic/go-media/profile/schema"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
@@ -225,6 +226,23 @@ func (r *Reader) SampleAspectRatio(stream int) ff.AVRational {
 	return ff.AVUtil_rational(0, 1)
 }
 
+// FrameRate returns the frame rate of a video stream, from the container and
+// codec, as av_guess_frame_rate does. It's 0:1 if neither gives one, or the
+// stream isn't found.
+func (r *Reader) FrameRate(stream int) ff.AVRational {
+	if r.input == nil {
+		return ff.AVUtil_rational(0, 1)
+	}
+	ctx := r.input.Stream(stream)
+	if ctx == nil {
+		return ff.AVUtil_rational(0, 1)
+	}
+	if rate := ff.AVFormat_guess_frame_rate(r.input, ctx); rate.Num() > 0 && rate.Den() > 0 {
+		return rate
+	}
+	return ff.AVUtil_rational(0, 1)
+}
+
 // Rotation returns how a video stream is rotated to be displayed upright,
 // from its display matrix, in degrees clockwise: 0, 90, 180 or 270, or 0
 // when it has no display matrix, or one which isn't a quarter turn
@@ -359,6 +377,29 @@ func (r *Reader) Streams() map[int]profile.Profile {
 		result[sp.Index()] = sp
 	}
 	return result
+}
+
+// CheckDecoder returns an error when a stream's frames can't be decoded, as
+// there's no decoder for its codec, or it doesn't accept the codec's
+// parameters. It opens the decoder, without reading any packets. It's also an
+// error while Decode is reading, rather than waiting for it to end.
+func (r *Reader) CheckDecoder(stream int) error {
+	if !r.TryLock() {
+		return gomedia.ErrBadParameter.With("the reader is being read")
+	}
+	defer r.Unlock()
+	if r.input == nil {
+		return gomedia.ErrInternalError.With("reader is closed")
+	} else if r.input.Stream(stream) == nil {
+		return gomedia.ErrNotFound.Withf("stream %d", stream)
+	}
+	decoder, err := NewDecoder(func(frame.Frame) error { return nil })
+	if err != nil {
+		return err
+	} else if err := decoder.Add(stream); err != nil {
+		return err
+	}
+	return errors.Join(decoder.open(r.input), decoder.close())
 }
 
 // Decode packets from the media stream, calling packetfn for every packet

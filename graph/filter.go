@@ -127,7 +127,7 @@ func NodePads(node schema.Node) (inputs, outputs []schema.FilterPad, err error) 
 		return nil, nil, err
 	}
 	if i.filter.Flags()&(ff.AVFILTER_FLAG_DYNAMIC_INPUTS|ff.AVFILTER_FLAG_DYNAMIC_OUTPUTS) != 0 {
-		if err := ff.AVFilterContext_init_dict(i.ctx, nil); err != nil {
+		if err := logged(func() error { return ff.AVFilterContext_init_dict(i.ctx, nil) }); err != nil {
 			return nil, nil, gomedia.ErrBadParameter.Withf("%s: %s: %v", node.Name, node.Filter, err)
 		}
 	}

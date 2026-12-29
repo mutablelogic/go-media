@@ -61,6 +61,13 @@ const (
 	cBufSize = 32
 )
 
+const (
+	AV_CHANNEL_ORDER_UNSPEC    AVChannelOrder = C.AV_CHANNEL_ORDER_UNSPEC    // Only the number of channels is known
+	AV_CHANNEL_ORDER_NATIVE    AVChannelOrder = C.AV_CHANNEL_ORDER_NATIVE    // In the order of AVChannel
+	AV_CHANNEL_ORDER_CUSTOM    AVChannelOrder = C.AV_CHANNEL_ORDER_CUSTOM    // Any order
+	AV_CHANNEL_ORDER_AMBISONIC AVChannelOrder = C.AV_CHANNEL_ORDER_AMBISONIC // Ambisonic components
+)
+
 ////////////////////////////////////////////////////////////////////////////////
 // STRINGIFY
 
@@ -126,11 +133,16 @@ func AVUtil_channel_layout_standard(iterator *uintptr) *AVChannelLayout {
 
 // Get a human-readable string describing the channel layout properties.
 func AVUtil_channel_layout_describe(channel_layout *AVChannelLayout) (string, error) {
-	var buf [cBufSize]C.char
-	if n := C.av_channel_layout_describe((*C.struct_AVChannelLayout)(channel_layout), &buf[0], cBufSize); n < 0 {
-		return "", AVError(n)
-	} else {
-		return C.GoString(&buf[0]), nil
+	// It returns the size which it needs, with the zero byte
+	buf := make([]C.char, cBufSize)
+	for {
+		n := C.av_channel_layout_describe((*C.struct_AVChannelLayout)(channel_layout), &buf[0], C.size_t(len(buf)))
+		if n < 0 {
+			return "", AVError(n)
+		} else if int(n) <= len(buf) {
+			return C.GoString(&buf[0]), nil
+		}
+		buf = make([]C.char, n)
 	}
 }
 

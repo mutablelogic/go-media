@@ -322,3 +322,13 @@ func (ctx *AVCodecParameters) Height() int {
 func (ctx *AVCodecParameters) SetHeight(height int) {
 	ctx.height = C.int(height)
 }
+
+// Video only
+func (ctx *AVCodecParameters) ColorSpace() AVColorSpace {
+	return AVColorSpace(ctx.color_space)
+}
+
+// Video only
+func (ctx *AVCodecParameters) ColorRange() AVColorRange {
+	return AVColorRange(ctx.color_range)
+}
