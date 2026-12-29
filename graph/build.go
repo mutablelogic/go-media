@@ -29,6 +29,7 @@ type build struct {
 // buildLink is where a link is in the FFmpeg graph
 type buildLink struct {
 	link    schema.Link
+	source  *ff.AVFilterContext // The buffer source, when a split comes after it
 	from    *ff.AVFilterContext
 	fromPad uint
 	to      *ff.AVFilterContext
@@ -187,8 +188,8 @@ func (b *build) source(n *Node, pad Pad) (*ff.AVFilterContext, error) {
 		return nil, fmt.Errorf("stream %d isn't there, or the reader is closed", index)
 	}
 	par, timebase := stream.Par(), stream.TimeBase()
-	if ff.AVCodec_find_decoder(par.CodecID()) == nil {
-		return nil, fmt.Errorf("stream %d has no decoder for its codec", index)
+	if err := n.reader.CheckDecoder(index); err != nil {
+		return nil, fmt.Errorf("stream %d can't be decoded: %w", index, err)
 	}
 
 	params := ff.AVBufferSrc_parameters_alloc()
@@ -262,7 +263,7 @@ func (b *build) addLinks(s *state, v *schema.Validation) {
 					}
 					splits[link.From] = split
 				}
-				l.from, l.fromPad = splits[link.From], next[link.From]
+				l.source, l.from, l.fromPad = ctx, splits[link.From], next[link.From]
 				next[link.From]++
 			}
 
@@ -304,7 +305,13 @@ func (b *build) formats() []schema.LinkFormat {
 	for _, l := range b.links {
 		from, to := l.from.OutputLink(l.fromPad), l.to.InputLink(l.toPad)
 		f := schema.LinkFormat{Link: l.link, Format: newFormat(from)}
-		if from != to {
+		converted := from != to
+		if l.source != nil {
+			before := l.source.OutputLink(0)
+			f.Format = newFormat(before)
+			converted = converted || before != l.from.InputLink(0)
+		}
+		if converted {
 			// FFmpeg added a filter between them, to convert the frames
 			converted := newFormat(to)
 			f.Converted = &converted
