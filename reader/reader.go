@@ -10,6 +10,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -37,6 +38,10 @@ type Reader struct {
 // retryDelay is how long Decode waits to read again when no data is
 // available yet, such as from a capture device
 const retryDelay = 5 * time.Millisecond
+
+// maxFrameRate is the least frame rate which isn't taken as one, when it's
+// also what the stream's timebase counts
+const maxFrameRate = 1000
 
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
@@ -236,8 +241,8 @@ func (r *Reader) SampleAspectRatio(stream int) ff.AVRational {
 }
 
 // FrameRate returns the frame rate of a video stream, from the container and
-// codec, as av_guess_frame_rate does. It's 0:1 if neither gives one, or the
-// stream isn't found.
+// codec, as av_guess_frame_rate does, or the rate which a device was opened
+// with. It's 0:1 if none of them gives one, or the stream isn't found.
 func (r *Reader) FrameRate(stream int) ff.AVRational {
 	if r.input == nil {
 		return ff.AVUtil_rational(0, 1)
@@ -246,8 +251,35 @@ func (r *Reader) FrameRate(stream int) ff.AVRational {
 	if ctx == nil {
 		return ff.AVUtil_rational(0, 1)
 	}
-	if rate := ff.AVFormat_guess_frame_rate(r.input, ctx); rate.Num() > 0 && rate.Den() > 0 {
-		return rate
+	asked := ff.AVUtil_rational(0, 1)
+	if r.IsDevice() {
+		if value, err := ff.AVUtil_opt_get(unsafe.Pointer(r.input), "framerate", ff.AV_OPT_SEARCH_CHILDREN); err == nil && value != "" {
+			if rate, err := ff.AVUtil_parse_video_rate(value); err == nil {
+				asked = rate
+			}
+		}
+	}
+	return frameRate(ff.AVFormat_guess_frame_rate(r.input, ctx), ctx.TimeBase(), asked)
+}
+
+// frameRate returns the rate which FFmpeg guessed for a stream, or the one
+// which was asked for, when it's close to it, as the guess is from a few
+// frames, or there's no guess. FFmpeg's is the stream's timebase when it hasn't
+// read enough frames, as a camera's are large. It's 0:1 when there's neither.
+func frameRate(guess, timebase, asked ff.AVRational) ff.AVRational {
+	known := func(r ff.AVRational) bool { return r.Num() > 0 && r.Den() > 0 }
+	rate := 0.0
+	if known(guess) {
+		rate = ff.AVUtil_rational_q2d(guess)
+		if known(timebase) && rate >= maxFrameRate && math.Abs(rate*ff.AVUtil_rational_q2d(timebase)-1) < 1e-6 {
+			rate = 0
+		}
+	}
+	if known(asked) && math.Abs(ff.AVUtil_rational_q2d(asked)-rate) <= rate*0.05 || rate == 0 {
+		guess = asked
+	}
+	if known(guess) {
+		return guess
 	}
 	return ff.AVUtil_rational(0, 1)
 }
