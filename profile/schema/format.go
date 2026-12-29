@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	// Packages
+	gomedia "github.com/mutablelogic/go-media"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	pg "github.com/mutablelogic/go-pg"
 	types "github.com/mutablelogic/go-server/pkg/types"
 )
 
@@ -45,7 +45,7 @@ type FormatListRequest struct {
 	Ext      *string `json:"ext,omitempty" help:"Filter by file extension." placeholder:"mp4" example:"mp4"`
 	IsInput  *bool   `json:"is_input,omitempty" help:"Filter by input capability." example:"true"`
 	IsOutput *bool   `json:"is_output,omitempty" help:"Filter by output capability." example:"false"`
-	pg.OffsetLimit
+	gomedia.OffsetLimit
 }
 
 type FormatList struct {

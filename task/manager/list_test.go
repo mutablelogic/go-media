@@ -5,9 +5,9 @@ import (
 
 	// Packages
 	uuid "github.com/google/uuid"
+	gomedia "github.com/mutablelogic/go-media"
 	schema "github.com/mutablelogic/go-media/task/schema"
 	test "github.com/mutablelogic/go-media/task/test"
-	pg "github.com/mutablelogic/go-pg"
 	types "github.com/mutablelogic/go-server/pkg/types"
 	require "github.com/stretchr/testify/require"
 )
@@ -80,7 +80,7 @@ func TestManager_ListTasksPaging(t *testing.T) {
 	limit := uint64(2)
 	page, err := mgr.ListTasks(ctx, schema.TaskListRequest{
 		State:       &notStarted,
-		OffsetLimit: pg.OffsetLimit{Offset: before.Count, Limit: &limit},
+		OffsetLimit: gomedia.OffsetLimit{Offset: before.Count, Limit: &limit},
 	})
 	require.NoError(err)
 	require.Equal(before.Count+n, page.Count)
@@ -91,7 +91,7 @@ func TestManager_ListTasksPaging(t *testing.T) {
 	offset := before.Count + 2
 	rest, err := mgr.ListTasks(ctx, schema.TaskListRequest{
 		State:       &notStarted,
-		OffsetLimit: pg.OffsetLimit{Offset: offset, Limit: &limit},
+		OffsetLimit: gomedia.OffsetLimit{Offset: offset, Limit: &limit},
 	})
 	require.NoError(err)
 	require.Len(rest.Body, 1)

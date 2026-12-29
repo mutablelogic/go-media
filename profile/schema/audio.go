@@ -2,13 +2,11 @@ package schema
 
 import (
 	"encoding/json"
-	"strings"
 
 	// Packages
 	uuid "github.com/google/uuid"
 	gomedia "github.com/mutablelogic/go-media"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	pg "github.com/mutablelogic/go-pg"
 	types "github.com/mutablelogic/go-server/pkg/types"
 )
 
@@ -31,8 +29,6 @@ type AudioProfile struct {
 	Name string    `json:"codec"  arg:"" required:""` // "aac", "libmp3lame", "copy", ...
 	AudioProfileMeta
 }
-
-type AudioProfileUUID uuid.UUID
 
 var _ Profile = (*AudioProfile)(nil)
 
@@ -134,110 +130,6 @@ func (r AudioProfile) TimeBase() *ff.AVRational {
 
 func (r AudioProfile) Options() json.RawMessage {
 	return r.Opts
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - READER
-
-// Expected column order: id, codec, bitrate, profile, sample_rate, sample_format, channel_layout, opts.
-func (r *AudioProfile) Scan(row pg.Row) error {
-	if err := row.Scan(&r.Id, &r.Name, &r.Bitrate, &r.Profile, &r.SampleRate, &r.SampleFormat, &r.ChannelLayout, &r.Opts); err != nil {
-		return err
-	}
-
-	// Set context and options
-	encoder := ff.AVCodec_find_encoder_by_name(r.Name)
-	if encoder == nil {
-		return gomedia.ErrBadParameter.Withf("codec %q is not found", r.Name)
-	} else if encoder.Type() != ff.AVMEDIA_TYPE_AUDIO || encoder.IsEncoder() == false {
-		return gomedia.ErrBadParameter.Withf("codec %q is not an audio encoding codec", r.Name)
-	} else {
-		r.codec = encoder
-		r.opts = optionsForCodec(encoder)
-	}
-
-	// Set codec parameters and timebase
-	if err := r.setPar(); err != nil {
-		return err
-	}
-
-	// Return success
-	return nil
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - SELECTOR
-
-func (r AudioProfileUUID) Select(bind *pg.Bind, op pg.Op) (string, error) {
-	bind.Set("id", uuid.UUID(r))
-
-	switch op {
-	case pg.Get:
-		return bind.Query("profile.audio_get"), nil
-	case pg.Delete:
-		return bind.Query("profile.audio_delete"), nil
-	case pg.Update:
-		return bind.Query("profile.audio_update"), nil
-	default:
-		return "", gomedia.ErrInternalError.Withf("unsupported AudioProfileUUID operation %q", op)
-	}
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - WRITER
-
-// Insert binds values and returns the insert (or, if Id is set, upsert)
-// query for an audio profile row. Id is set to give a profile a known id;
-// a normal create leaves the database to generate one.
-func (r AudioProfile) Insert(bind *pg.Bind) (string, error) {
-	bind.Set("name", r.Name)
-	bind.Set("bitrate", r.Bitrate)
-	bind.Set("profile", r.Profile)
-	bind.Set(OptionSampleRate, r.SampleRate)
-	bind.Set(OptionSampleFormat, r.SampleFormat)
-	bind.Set(OptionChannelLayout, r.ChannelLayout)
-	if r.Opts == nil {
-		bind.Set("opts", map[string]any{})
-	} else {
-		bind.Set("opts", r.Opts)
-	}
-	if r.Id != uuid.Nil {
-		bind.Set("id", r.Id)
-		return bind.Query("profile.audio_upsert"), nil
-	}
-	return bind.Query("profile.audio_insert"), nil
-}
-
-// Update binds patch values for an audio profile row update. The codec name
-// is immutable once a profile is created, so it is never part of the patch.
-func (r AudioProfile) Update(bind *pg.Bind) error {
-	bind.Del("patch")
-
-	if bitrate := types.Value(r.Bitrate); bitrate > 0 {
-		bind.Append("patch", `"bitrate" = `+bind.Set("bitrate", bitrate))
-	}
-	if value := strings.TrimSpace(types.Value(r.Profile)); value != "" {
-		bind.Append("patch", `"profile" = `+bind.Set("profile", value))
-	}
-	if sampleRate := types.Value(r.SampleRate); sampleRate > 0 {
-		bind.Append("patch", `"`+OptionSampleRate+`" = `+bind.Set(OptionSampleRate, sampleRate))
-	}
-	if value := strings.TrimSpace(types.Value(r.SampleFormat)); value != "" {
-		bind.Append("patch", `"`+OptionSampleFormat+`" = `+bind.Set(OptionSampleFormat, value))
-	}
-	if value := strings.TrimSpace(types.Value(r.ChannelLayout)); value != "" {
-		bind.Append("patch", `"`+OptionChannelLayout+`" = `+bind.Set(OptionChannelLayout, value))
-	}
-	if r.Opts != nil {
-		bind.Append("patch", `"opts" = `+bind.Set("opts", r.Opts))
-	}
-	if patch := bind.Join("patch", ", "); patch == "" {
-		return gomedia.ErrBadParameter.With("no fields to update")
-	} else {
-		bind.Set("patch", patch)
-	}
-
-	return nil
 }
 
 ////////////////////////////////////////////////////////////////////////////////
