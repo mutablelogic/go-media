@@ -10,6 +10,10 @@ updates:
       opentelemetry:
         patterns:
           - "go.opentelemetry.io/*"
+      opentelemetry-security:
+        applies-to: security-updates
+        patterns:
+          - "go.opentelemetry.io/*"
       grpc:
         patterns:
           - "google.golang.org/grpc*"
