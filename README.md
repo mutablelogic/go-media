@@ -128,10 +128,13 @@ make test-heif        # sys/libheif
 make test-libfvad     # sys/libfvad, segmenter
 make test-musan       # Classify the MUSAN corpus with the segmenter (downloads 11GB)
 make test-profile     # the go-media package, profile/...
+make test-examples    # Build the examples, and run those which need no hardware
 make test-linkcheck   # Run a program which is linked with every library
 ```
 
 ## Usage
+
+[examples/](examples/README.md) has small programs which read, write, convert and record media.
 
 ### Reading Media
 
@@ -226,6 +229,8 @@ thumbnailer/         # Finding the scenes and thumbnails of a video, using reade
 graph/               # Filter graphs, from readers to writers or functions
 profile/             # Codecs, formats and devices, and profiles for encoding
 log/                 # How much FFmpeg logs
+
+examples/            # Programs which use the packages
 ```
 
 ## Library Images

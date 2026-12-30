@@ -1,0 +1,67 @@
+// extract-audio writes the sound of a video as M4A, with the video's tags and
+// artwork.
+//
+//	extract-audio <video> <output.m4a>
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+
+	// Packages
+	gomedia "github.com/mutablelogic/go-media"
+	graph "github.com/mutablelogic/go-media/graph"
+	profile "github.com/mutablelogic/go-media/profile"
+	reader "github.com/mutablelogic/go-media/reader"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
+	writer "github.com/mutablelogic/go-media/writer"
+)
+
+func main() {
+	ff.AVUtil_log_set_level(ff.AV_LOG_ERROR)
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	if len(os.Args) != 3 {
+		return errors.New("usage: extract-audio <video> <output.m4a>")
+	}
+	g := graph.New()
+	defer g.Close()
+	r, err := reader.Open(os.Args[1])
+	if err != nil {
+		return err
+	}
+	if _, err := g.AddSource("in", r); err != nil {
+		return errors.Join(err, r.Close())
+	}
+
+	aac, err := profile.NewAudioProfile("aac")
+	if err != nil {
+		return err
+	}
+	if err := aac.Set(profile.OptionAudioBitrate, 128000); err != nil {
+		return err
+	}
+
+	// "ipod" is FFmpeg's name for M4A
+	w, err := writer.Create(os.Args[2], profile.OutputWithName("ipod"),
+		writer.WithMetadata(r.Metadata()...),
+		writer.WithMetadata(r.Metadata(gomedia.MetaArtwork)...),
+	)
+	if err != nil {
+		return err
+	}
+	if _, err := g.AddTarget("out", w, graph.WithProfile(aac)); err != nil {
+		return errors.Join(err, w.Close())
+	}
+	if err := g.Parse("[in:a][out:0]"); err != nil {
+		return err
+	}
+	return g.Run(context.Background())
+}
