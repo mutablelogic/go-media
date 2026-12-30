@@ -34,6 +34,9 @@ func TestEncode_KeyframeInterval(t *testing.T) {
 		f.SetWidth(64)
 		f.SetHeight(64)
 		require.NoError(t, f.AllocateBuffers())
+		for plane := range 3 {
+			clear(f.Bytes(plane))
+		}
 		f.SetPts(int64(i))
 		f.SetTimeBase(ff.AVUtil_rational(1, 25))
 		err = w.Encode(f)
