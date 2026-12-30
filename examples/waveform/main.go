@@ -13,6 +13,7 @@ import (
 	"os/signal"
 
 	// Packages
+	file "github.com/mutablelogic/go-media/examples/internal/file"
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
 	log "github.com/mutablelogic/go-media/log"
@@ -36,7 +37,7 @@ func run() error {
 	if flag.NArg() != 2 {
 		return errors.New("usage: waveform [-color white] [-codec libx264] <input> <output>")
 	}
-	if err := sameFile(flag.Arg(1), flag.Arg(0)); err != nil {
+	if err := file.Same(flag.Arg(1), flag.Arg(0)); err != nil {
 		return err
 	}
 	g := graph.New()
@@ -96,21 +97,6 @@ func target(g *graph.Graph, name, path, codec string) error {
 	}
 	if _, err := g.AddTarget(name, w, graph.WithProfile(video)); err != nil {
 		return errors.Join(err, w.Close())
-	}
-	return nil
-}
-
-// sameFile returns an error when the output is one of the inputs, which writing
-// would destroy while it's still being read
-func sameFile(output string, inputs ...string) error {
-	out, err := os.Stat(output)
-	if err != nil {
-		return nil // It's a new file
-	}
-	for _, input := range inputs {
-		if in, err := os.Stat(input); err == nil && os.SameFile(in, out) {
-			return fmt.Errorf("%s is the input too", output)
-		}
 	}
 	return nil
 }

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	// Packages
+	file "github.com/mutablelogic/go-media/examples/internal/file"
 	graph "github.com/mutablelogic/go-media/graph"
 	log "github.com/mutablelogic/go-media/log"
 	profile "github.com/mutablelogic/go-media/profile"
@@ -39,7 +40,7 @@ func run() error {
 		return errors.New("usage: concat [-width 1280] [-height 720] [-codec libx264] <output> <input>...")
 	}
 	inputs := flag.Args()[1:]
-	if err := sameFile(flag.Arg(0), inputs...); err != nil {
+	if err := file.Same(flag.Arg(0), inputs...); err != nil {
 		return err
 	}
 	g := graph.New()
@@ -62,6 +63,8 @@ func run() error {
 			"pad=%[2]d:%[3]d:-1:-1,fps=25,format=yuv420p[v%[1]d];", i, *width, *height)
 		if _, exists := r.FirstStream(profile.Audio); exists {
 			fmt.Fprintf(&links, "[clip%d:a]", i)
+		} else if r.Duration() <= 0 {
+			return fmt.Errorf("%s has no sound, and its length isn't known", path)
 		} else {
 			fmt.Fprintf(&links, "anullsrc,atrim=duration=%g,", r.Duration().Seconds())
 		}
@@ -106,21 +109,6 @@ func target(g *graph.Graph, name, path, codec string) error {
 	}
 	if _, err := g.AddTarget(name, w, graph.WithProfile(video)); err != nil {
 		return errors.Join(err, w.Close())
-	}
-	return nil
-}
-
-// sameFile returns an error when the output is one of the inputs, which writing
-// would destroy while it's still being read
-func sameFile(output string, inputs ...string) error {
-	out, err := os.Stat(output)
-	if err != nil {
-		return nil // It's a new file
-	}
-	for _, input := range inputs {
-		if in, err := os.Stat(input); err == nil && os.SameFile(in, out) {
-			return fmt.Errorf("%s is the input too", output)
-		}
 	}
 	return nil
 }

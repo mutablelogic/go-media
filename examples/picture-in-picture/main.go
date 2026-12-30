@@ -14,6 +14,7 @@ import (
 	"os/signal"
 
 	// Packages
+	file "github.com/mutablelogic/go-media/examples/internal/file"
 	graph "github.com/mutablelogic/go-media/graph"
 	log "github.com/mutablelogic/go-media/log"
 	profile "github.com/mutablelogic/go-media/profile"
@@ -35,7 +36,7 @@ func run() error {
 	if flag.NArg() != 3 {
 		return errors.New("usage: picture-in-picture [-codec libx264] <video> <small video> <output>")
 	}
-	if err := sameFile(flag.Arg(2), flag.Arg(0), flag.Arg(1)); err != nil {
+	if err := file.Same(flag.Arg(2), flag.Arg(0), flag.Arg(1)); err != nil {
 		return err
 	}
 	g := graph.New()
@@ -53,8 +54,9 @@ func run() error {
 
 	// A quarter of the main video's width, with a border, in the bottom right
 	// corner. It goes when it ends, if that's before the main one does.
-	links := "[small:v][main:v]scale=w=rw/4:h=-2,setsar=1,pad=iw+4:ih+4:2:2:white[corner];" +
-		"[main:v]setsar=1[screen];" +
+	// Each is scaled to square pixels, so neither is squashed.
+	links := "[main:v]scale=-2:ih:reset_sar=1,split[screen][size];" +
+		"[small:v][size]scale=w=rw/4:h=-2:reset_sar=1,pad=iw+4:ih+4:2:2:white[corner];" +
 		"[screen][corner]overlay=W-w-20:H-h-20:eof_action=pass,format=yuv420p[out:0]"
 	if _, exists := r.FirstStream(profile.Audio); exists {
 		links += ";[main:a][out:1]"
@@ -97,21 +99,6 @@ func target(g *graph.Graph, name, path, codec string) error {
 	}
 	if _, err := g.AddTarget(name, w, graph.WithProfile(video)); err != nil {
 		return errors.Join(err, w.Close())
-	}
-	return nil
-}
-
-// sameFile returns an error when the output is one of the inputs, which writing
-// would destroy while it's still being read
-func sameFile(output string, inputs ...string) error {
-	out, err := os.Stat(output)
-	if err != nil {
-		return nil // It's a new file
-	}
-	for _, input := range inputs {
-		if in, err := os.Stat(input); err == nil && os.SameFile(in, out) {
-			return fmt.Errorf("%s is the input too", output)
-		}
 	}
 	return nil
 }

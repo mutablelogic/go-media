@@ -33,7 +33,7 @@ func run() error {
 	length := flag.Duration("length", 10*time.Second, "length of the video")
 	codec := flag.String("codec", "libx264", "video codec")
 	flag.Parse()
-	if flag.NArg() != 1 {
+	if flag.NArg() != 1 || *length <= 0 {
 		return errors.New("usage: test-card [-length 10s] [-codec libx264] <output>")
 	}
 	g := graph.New()

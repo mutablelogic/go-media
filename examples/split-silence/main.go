@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 
 	// Packages
+	file "github.com/mutablelogic/go-media/examples/internal/file"
 	frame "github.com/mutablelogic/go-media/frame"
 	log "github.com/mutablelogic/go-media/log"
 	profile "github.com/mutablelogic/go-media/profile"
@@ -58,7 +59,7 @@ func run() error {
 		}
 		n++
 		path := filepath.Join(flag.Arg(1), fmt.Sprintf("part-%03d.wav", n))
-		if err := sameFile(flag.Arg(0), path); err != nil {
+		if err := file.Same(path, flag.Arg(0)); err != nil {
 			return err
 		}
 		fmt.Printf("%s: %.2fs to %.2fs\n", path, s.Start.Seconds(), (s.Start + s.Duration).Seconds())
@@ -82,18 +83,6 @@ func loud(samples []float32, threshold float64) bool {
 		samples = samples[n:]
 	}
 	return false
-}
-
-// sameFile returns an error when the output is the input, which it would write over
-func sameFile(input, output string) error {
-	in, err := os.Stat(input)
-	if err != nil {
-		return nil // It's a URL
-	}
-	if out, err := os.Stat(output); err == nil && os.SameFile(in, out) {
-		return fmt.Errorf("%s is the input too", output)
-	}
-	return nil
 }
 
 // writeWAV writes mono samples as a 16-bit WAV file

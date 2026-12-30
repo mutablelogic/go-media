@@ -13,6 +13,7 @@ import (
 	"os/signal"
 
 	// Packages
+	file "github.com/mutablelogic/go-media/examples/internal/file"
 	graph "github.com/mutablelogic/go-media/graph"
 	log "github.com/mutablelogic/go-media/log"
 	profile "github.com/mutablelogic/go-media/profile"
@@ -32,7 +33,7 @@ func run() error {
 	if len(os.Args) != 4 {
 		return errors.New("usage: mix <voice> <music> <output>")
 	}
-	if err := sameFile(os.Args[3], os.Args[1], os.Args[2]); err != nil {
+	if err := file.Same(os.Args[3], os.Args[1], os.Args[2]); err != nil {
 		return err
 	}
 	g := graph.New()
@@ -80,21 +81,6 @@ func source(g *graph.Graph, name, path string) error {
 	}
 	if _, err := g.AddSource(name, r); err != nil {
 		return errors.Join(err, r.Close())
-	}
-	return nil
-}
-
-// sameFile returns an error when the output is one of the inputs, which writing
-// would destroy while it's still being read
-func sameFile(output string, inputs ...string) error {
-	out, err := os.Stat(output)
-	if err != nil {
-		return nil // It's a new file
-	}
-	for _, input := range inputs {
-		if in, err := os.Stat(input); err == nil && os.SameFile(in, out) {
-			return fmt.Errorf("%s is the input too", output)
-		}
 	}
 	return nil
 }

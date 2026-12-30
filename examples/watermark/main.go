@@ -14,6 +14,7 @@ import (
 	"os/signal"
 
 	// Packages
+	file "github.com/mutablelogic/go-media/examples/internal/file"
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
 	log "github.com/mutablelogic/go-media/log"
@@ -43,7 +44,7 @@ func run() error {
 	if flag.NArg() != 2 || (*flagLogo == "") == (*flagText == "") {
 		return errors.New("usage: watermark -logo logo.png | -text text -font font.ttf [-opacity 0.6] [-codec libx264] <input> <output>")
 	}
-	if err := sameFile(flag.Arg(1), flag.Arg(0), *flagLogo); err != nil {
+	if err := file.Same(flag.Arg(1), flag.Arg(0), *flagLogo); err != nil {
 		return err
 	}
 	g := graph.New()
@@ -58,12 +59,13 @@ func run() error {
 	var links string
 	if *flagLogo != "" {
 		// The logo is a sixth of the video's width, and is one frame, which
-		// overlay repeats
+		// overlay repeats. Its height allows for pixels which aren't square, as
+		// the video keeps its own.
 		if _, err := source(g, "logo", *flagLogo); err != nil {
 			return err
 		}
 		links = fmt.Sprintf("[logo:v]format=rgba,colorchannelmixer=aa=%g[logo];"+
-			"[logo][in:v]scale=w=rw/6:h=-1[mark];"+
+			"[logo][in:v]scale=w=rw/6:h=rw/6*ref_sar*ih/iw/sar[mark];"+
 			"[in:v][mark]overlay=W-w-20:H-h-20,format=yuv420p[out:0]", *flagOpacity)
 	} else {
 		// A filter which is added with its options has any text in them, which
@@ -124,21 +126,6 @@ func target(g *graph.Graph, name, path, codec string) error {
 	}
 	if _, err := g.AddTarget(name, w, graph.WithProfile(video)); err != nil {
 		return errors.Join(err, w.Close())
-	}
-	return nil
-}
-
-// sameFile returns an error when the output is one of the inputs, which writing
-// would destroy while it's still being read
-func sameFile(output string, inputs ...string) error {
-	out, err := os.Stat(output)
-	if err != nil {
-		return nil // It's a new file
-	}
-	for _, input := range inputs {
-		if in, err := os.Stat(input); err == nil && os.SameFile(in, out) {
-			return fmt.Errorf("%s is the input too", output)
-		}
 	}
 	return nil
 }

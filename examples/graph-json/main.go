@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	// Packages
+	file "github.com/mutablelogic/go-media/examples/internal/file"
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
 	log "github.com/mutablelogic/go-media/log"
@@ -47,6 +48,9 @@ func run() error {
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return err
 	}
+	if err := stored.Validate(); err != nil {
+		return err
+	}
 	files := make(map[string]string)
 	for _, arg := range flag.Args()[1:] {
 		name, path, found := strings.Cut(arg, "=")
@@ -54,6 +58,21 @@ func run() error {
 			return fmt.Errorf("%q isn't <node>=<file>", arg)
 		}
 		files[name] = path
+	}
+
+	// A target can't be the file of a source
+	var inputs []string
+	for _, node := range stored.Nodes {
+		if path, exists := files[node.Name]; exists && node.Type == schema.NodeSource {
+			inputs = append(inputs, path)
+		}
+	}
+	for _, node := range stored.Nodes {
+		if path, exists := files[node.Name]; exists && node.Type == schema.NodeTarget {
+			if err := file.Same(path, inputs...); err != nil {
+				return err
+			}
+		}
 	}
 
 	// The JSON has the names of the sources and targets, whose files are added

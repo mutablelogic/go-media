@@ -6,11 +6,14 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"image"
 	"image/color"
 	"image/jpeg"
 	"math"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +28,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
@@ -72,6 +76,53 @@ func run(t *testing.T, name string, args ...string) string {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	require.NoError(t, cmd.Run(), stderr.String())
 	return stdout.String()
+}
+
+// fails runs an example which returns an error, which is what it prints
+func fails(t *testing.T, name string, args ...string) error {
+	t.Helper()
+	var stderr bytes.Buffer
+	cmd := command(t, name, args...)
+	cmd.Stderr = &stderr
+	require.Error(t, cmd.Run())
+	return errors.New(stderr.String())
+}
+
+// video writes two seconds of video from a filter which is a source
+func video(t *testing.T, path, filter string) {
+	t.Helper()
+	p, err := profile.NewVideoProfile("mpeg4")
+	require.NoError(t, err)
+	w, err := writer.Create(path, profile.OutputWithName("matroska"))
+	require.NoError(t, err)
+	g := graph.New()
+	defer g.Close()
+	_, err = g.AddTarget("out", w, graph.WithProfile(p))
+	require.NoError(t, err)
+	require.NoError(t, g.Parse(filter+",format=yuv420p[out:0]"))
+	require.NoError(t, g.Run(t.Context()))
+}
+
+// bright returns the size of the part of a video's picture which is white, as it's
+// displayed
+func bright(t *testing.T, path string) (int, int) {
+	t.Helper()
+	picture := filepath.Join(t.TempDir(), "picture.jpg")
+	run(t, "frame-at", "-width", "1024", path, "1s", picture)
+	f, err := os.Open(picture)
+	require.NoError(t, err)
+	defer f.Close()
+	img, err := jpeg.Decode(f)
+	require.NoError(t, err)
+	var part image.Rectangle
+	for y := range img.Bounds().Dy() {
+		for x := range img.Bounds().Dx() {
+			if r, _, _, _ := img.At(x, y).RGBA(); r > 0x8000 {
+				part = part.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	return part.Dx(), part.Dy()
 }
 
 // check opens a file which an example wrote, and checks its duration, and the
@@ -209,6 +260,22 @@ func Test_SameFile(t *testing.T) {
 		after, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.True(t, bytes.Equal(data, after), name)
+	}
+
+	// Nor one which is given as a URL, for either
+	url := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(path), "/")}).String()
+	stored := filepath.Join(t.TempDir(), "graph.json")
+	require.NoError(t, os.WriteFile(stored, []byte(`{"nodes":[{"type":"source","name":"in"},{"type":"target","name":"out"}],"links":[{"from":"in:v","to":"out:0"}]}`), 0o600))
+	for _, args := range [][]string{
+		{"remux", url, path}, {"transcode", path, url}, {"scale", "-codec", "mpeg4", url, path}, {"scale", "-codec", "mpeg4", path, url},
+		{"concat", "-codec", "mpeg4", path, media + "rotated.mp4", url}, {"watermark", "-codec", "mpeg4", "-logo", media + "sample.png", url, path},
+		{"picture-in-picture", "-codec", "mpeg4", media + "rotated.mp4", url, path}, {"mix", url, path, path}, {"waveform", "-codec", "mpeg4", url, path},
+		{"graph-json", stored, "in=" + path, "out=" + path}, {"graph-json", stored, "in=" + url, "out=" + path},
+	} {
+		assert.ErrorContains(t, fails(t, args[0], args[1:]...), "is the input too", "%v", args)
+		after, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.True(t, bytes.Equal(data, after), "%v", args)
 	}
 
 	// Nor one of the files which are written to a folder
@@ -375,6 +442,19 @@ func Test_PictureInPicture(t *testing.T) {
 	assert.Greater(t, c.R, uint8(200))
 	assert.Less(t, c.G, uint8(60))
 	assert.Greater(t, corner("4s").G, uint8(60))
+
+	// Neither is squashed when its pixels aren't square: both are 16:9
+	dir := t.TempDir()
+	screen, small := filepath.Join(dir, "screen.mkv"), filepath.Join(dir, "small.mkv")
+	video(t, screen, "color=black:size=720x576:duration=2,setsar=64/45")
+	video(t, small, "color=white:size=720x576:duration=2,setsar=64/45")
+	run(t, "picture-in-picture", "-codec", "mpeg4", screen, small, path)
+	r := check(t, path, 2*time.Second, "mpeg4")
+	assert.Equal(t, 1024, r.Streams()[0].Par().Width())
+	assert.Equal(t, 576, r.Streams()[0].Par().Height())
+	width, height := bright(t, path)
+	assert.InDelta(t, 256+4, width, 4)
+	assert.InDelta(t, 144+4, height, 4)
 }
 
 func Test_Watermark(t *testing.T) {
@@ -382,10 +462,21 @@ func Test_Watermark(t *testing.T) {
 	run(t, "watermark", "-codec", "mpeg4", "-logo", media+"sample.png", media+"rotated.mp4", path)
 	check(t, path, 2*time.Second, "mpeg4")
 	assert.Error(t, command(t, "watermark", media+"rotated.mp4", path).Run())
+
+	// A square logo is square, on video whose pixels aren't
+	dir := t.TempDir()
+	in, logo := filepath.Join(dir, "in.mkv"), filepath.Join(dir, "logo.mkv")
+	video(t, in, "color=black:size=720x576:duration=2,setsar=64/45")
+	video(t, logo, "color=white:size=100x100:duration=2")
+	run(t, "watermark", "-codec", "mpeg4", "-opacity", "1", "-logo", logo, in, path)
+	width, height := bright(t, path)
+	assert.InDelta(t, 1024/6, width, 4)
+	assert.InDelta(t, width, height, 4)
 }
 
 func Test_TestCard(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "card.mp4")
+	assert.ErrorContains(t, fails(t, "test-card", "-codec", "mpeg4", "-length", "0", path), "usage")
 	run(t, "test-card", "-codec", "mpeg4", "-length", "2s", path)
 	check(t, path, 2*time.Second, "mpeg4", "aac")
 }
@@ -406,6 +497,9 @@ func Test_Concat(t *testing.T) {
 	run(t, "concat", "-codec", "mpeg4", "-width", "320", "-height", "180", path, media+"sample.mp4", media+"rotated.mp4")
 	check(t, path, 7312*time.Millisecond, "mpeg4", "aac")
 	assert.Error(t, command(t, "concat", path, media+"jfk.wav").Run())
+
+	// Silence for a picture, which has no length, would never end
+	assert.ErrorContains(t, fails(t, "concat", "-codec", "mpeg4", path, media+"sample.png"), "length isn't known")
 }
 
 func Test_Waveform(t *testing.T) {
@@ -425,6 +519,11 @@ func Test_GraphJSON(t *testing.T) {
 	run(t, "graph-json", args...)
 	check(t, path, 11*time.Second, "flac")
 	assert.Error(t, command(t, "graph-json", args[0], args[1]).Run())
+
+	// A node which isn't there
+	stored := filepath.Join(t.TempDir(), "graph.json")
+	require.NoError(t, os.WriteFile(stored, []byte(`{"nodes":[null]}`), 0o600))
+	assert.ErrorContains(t, fails(t, "graph-json", "-check", stored), "a node is nil")
 }
 
 func Test_List(t *testing.T) {

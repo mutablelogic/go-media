@@ -18,6 +18,7 @@ import (
 	"time"
 
 	// Packages
+	file "github.com/mutablelogic/go-media/examples/internal/file"
 	log "github.com/mutablelogic/go-media/log"
 	thumbnailer "github.com/mutablelogic/go-media/thumbnailer"
 	font "golang.org/x/image/font"
@@ -46,7 +47,7 @@ func run() error {
 	if flag.NArg() != 2 || *n < 1 || *columns < 1 || *width < 1 {
 		return errors.New("usage: contact-sheet [-n 12] [-columns 4] [-width 320] <video> <sheet.jpg>")
 	}
-	if err := sameFile(flag.Arg(0), flag.Arg(1)); err != nil {
+	if err := file.Same(flag.Arg(1), flag.Arg(0)); err != nil {
 		return err
 	}
 	t, err := thumbnailer.Open(flag.Arg(0), thumbnailer.WithSize(*width, 0))
@@ -85,18 +86,6 @@ func sheet(thumbnails []thumbnailer.Thumbnail, columns int) image.Image {
 		text.DrawString(thumbnail.Time.Round(100 * time.Millisecond).String())
 	}
 	return img
-}
-
-// sameFile returns an error when the output is the input, which it would write over
-func sameFile(input, output string) error {
-	in, err := os.Stat(input)
-	if err != nil {
-		return nil // It's a URL
-	}
-	if out, err := os.Stat(output); err == nil && os.SameFile(in, out) {
-		return fmt.Errorf("%s is the input too", output)
-	}
-	return nil
 }
 
 // writeJPEG writes a picture as JPEG

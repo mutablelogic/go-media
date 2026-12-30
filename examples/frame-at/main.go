@@ -16,6 +16,7 @@ import (
 	"time"
 
 	// Packages
+	file "github.com/mutablelogic/go-media/examples/internal/file"
 	log "github.com/mutablelogic/go-media/log"
 	thumbnailer "github.com/mutablelogic/go-media/thumbnailer"
 )
@@ -34,7 +35,7 @@ func run() error {
 	if flag.NArg() != 3 {
 		return errors.New("usage: frame-at [-width 640] <video> <time> <picture.jpg>")
 	}
-	if err := sameFile(flag.Arg(0), flag.Arg(2)); err != nil {
+	if err := file.Same(flag.Arg(2), flag.Arg(0)); err != nil {
 		return err
 	}
 	at, err := time.ParseDuration(flag.Arg(1))
@@ -53,18 +54,6 @@ func run() error {
 		return err
 	}
 	return writeJPEG(flag.Arg(2), img)
-}
-
-// sameFile returns an error when the output is the input, which it would write over
-func sameFile(input, output string) error {
-	in, err := os.Stat(input)
-	if err != nil {
-		return nil // It's a URL
-	}
-	if out, err := os.Stat(output); err == nil && os.SameFile(in, out) {
-		return fmt.Errorf("%s is the input too", output)
-	}
-	return nil
 }
 
 // writeJPEG writes a picture as JPEG
