@@ -4,19 +4,28 @@ package examples_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"image/jpeg"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	frame "github.com/mutablelogic/go-media/frame"
+	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
+	writer "github.com/mutablelogic/go-media/writer"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
 )
@@ -188,12 +197,60 @@ func Test_SameFile(t *testing.T) {
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "a.mp4")
 	require.NoError(t, os.WriteFile(path, data, 0o600))
-	for _, name := range []string{"remux", "transcode", "extract-audio"} {
-		assert.Error(t, command(t, name, path, path).Run(), name)
+	for _, name := range []string{"remux", "transcode", "extract-audio", "poster", "contact-sheet", "frame-at"} {
+		args := []string{path, path}
+		if name == "frame-at" {
+			args = []string{path, "1s", path}
+		}
+		assert.Error(t, command(t, name, args...).Run(), name)
 		after, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.True(t, bytes.Equal(data, after), name)
 	}
+
+	// Nor one of the files which are written to a folder
+	data, err = os.ReadFile(media + "jfk.wav")
+	require.NoError(t, err)
+	for name, file := range map[string]string{"split-times": "part-001.wav", "split-silence": "part-001.wav", "speech-chunks": "chunk-001.wav"} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, file)
+		require.NoError(t, os.WriteFile(path, data, 0o600))
+		args := []string{path, dir}
+		if name == "split-times" {
+			args = append(args, "5s")
+		}
+		assert.Error(t, command(t, name, args...).Run(), name)
+		after, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.True(t, bytes.Equal(data, after), name)
+	}
+}
+
+// writeAudio writes mono 16 kHz samples as a WAV file, with any metadata
+func writeAudio(t *testing.T, path string, samples []float32, meta ...gomedia.Metadata) {
+	t.Helper()
+	p, err := profile.NewAudioProfile("pcm_s16le")
+	require.NoError(t, err)
+	require.NoError(t, p.Set(profile.OptionSampleRate, 16000))
+	require.NoError(t, p.Set(profile.OptionSampleFormat, "s16"))
+	require.NoError(t, p.Set(profile.OptionChannelLayout, "mono"))
+	f, err := frame.NewAudioFrame(0)
+	require.NoError(t, err)
+	defer f.Close()
+	require.NoError(t, f.FromFloat32(samples, 16000, 1))
+	w, err := writer.Create(path, profile.OutputWithName("matroska"), writer.WithProfile(0, p), writer.WithMetadata(meta...))
+	require.NoError(t, err)
+	require.NoError(t, w.Encode(f))
+	require.NoError(t, w.Close())
+}
+
+// tone returns samples of a sound, from a time to another
+func tone(from, to, level float64) []float32 {
+	samples := make([]float32, int((to-from)*16000))
+	for i := range samples {
+		samples[i] = float32(level * math.Sin(2*math.Pi*440*float64(i)/16000))
+	}
+	return samples
 }
 
 func Test_Tag(t *testing.T) {
@@ -312,12 +369,57 @@ func Test_SplitSilence(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, files, 3)
 	check(t, filepath.Join(dir, "part-001.wav"), 2300*time.Millisecond, "pcm_s16le")
+
+	// Short sounds aren't silence, although the average of each part is
+	var samples []float32
+	for range 8 {
+		samples = append(samples, tone(0, 0.02, 0.05)...)
+		samples = append(samples, tone(0, 0.48, 0)...)
+	}
+	path := filepath.Join(dir, "taps.mka")
+	writeAudio(t, path, samples)
+	assert.Contains(t, run(t, "split-silence", path, t.TempDir()), "part-001.wav")
+
+	// A quiet hum is, although its peaks are over the threshold
+	writeAudio(t, path, tone(0, 4, 0.012))
+	assert.Empty(t, run(t, "split-silence", path, t.TempDir()))
 }
 
 func Test_SpeechChunks(t *testing.T) {
 	dir := t.TempDir()
 	assert.Contains(t, run(t, "speech-chunks", media+"jfk.wav", dir), "chunk-003.wav")
 	check(t, filepath.Join(dir, "chunk-001.wav"), 5*time.Second, "pcm_s16le")
+
+	// All of the speech, when it's quiet, or tones follow it
+	pcm := []byte(run(t, "pcm", media+"jfk.wav"))
+	speech := make([]float32, len(pcm)/2)
+	for i := range speech {
+		speech[i] = float32(int16(binary.LittleEndian.Uint16(pcm[2*i:]))) / 32768
+	}
+	quiet := make([]float32, len(speech))
+	for i := range speech {
+		quiet[i] = speech[i] / 16 // 24 dB
+	}
+	path := filepath.Join(dir, "speech.mka")
+	writeAudio(t, path, quiet)
+	assert.Greater(t, written(t, run(t, "speech-chunks", path, t.TempDir())), 9.0)
+	writeAudio(t, path, append(slices.Clone(speech[:2*16000]), tone(0, 8, 0.3)...))
+	assert.Greater(t, written(t, run(t, "speech-chunks", path, t.TempDir())), 1.5)
+}
+
+// written returns the total length, in seconds, of the parts which an example
+// printed, such as "part-001.wav: 0.00s to 2.30s"
+func written(t *testing.T, output string) float64 {
+	t.Helper()
+	var total float64
+	for _, match := range regexp.MustCompile(`(\d+\.\d\d)s to (\d+\.\d\d)s`).FindAllStringSubmatch(output, -1) {
+		from, err := strconv.ParseFloat(match[1], 64)
+		require.NoError(t, err)
+		to, err := strconv.ParseFloat(match[2], 64)
+		require.NoError(t, err)
+		total += to - from
+	}
+	return total
 }
 
 func Test_SplitTimes(t *testing.T) {
@@ -332,6 +434,15 @@ func Test_SplitTimes(t *testing.T) {
 
 	// It has no chapters
 	assert.Error(t, command(t, "split-times", media+"jfk.wav", dir).Run())
+
+	// A chapter which is too short is joined to the one before it
+	path := filepath.Join(dir, "chapters.mka")
+	writeAudio(t, path, tone(0, 9, 0.3),
+		gomedia.NewMetadata(gomedia.MetaChapter, gomedia.Chapter{End: 4 * time.Second}),
+		gomedia.NewMetadata(gomedia.MetaChapter, gomedia.Chapter{Start: 4 * time.Second, End: 5500 * time.Millisecond}),
+		gomedia.NewMetadata(gomedia.MetaChapter, gomedia.Chapter{Start: 5500 * time.Millisecond, End: 9 * time.Second}))
+	parts := run(t, "split-times", path, t.TempDir())
+	assert.Equal(t, 2, strings.Count(parts, "\n"), parts)
 }
 
 func Test_Classify(t *testing.T) {

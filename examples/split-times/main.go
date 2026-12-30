@@ -1,5 +1,6 @@
 // split-times cuts a recording near given times, each at the closest silence, so
-// words aren't cut in two. Without any times, it's cut at the file's chapters.
+// words aren't cut in two. Without any times, it's cut at the file's chapters: a
+// very short one is joined to the one before it.
 //
 //	split-times <recording> <folder> [<time>...]
 //	split-times podcast.mp3 parts 1m30s 12m
@@ -12,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	// Packages
@@ -68,12 +70,16 @@ func run() error {
 	return seg.Decode(context.Background(), func(s *segmenter.Segment) error {
 		n++
 		path := filepath.Join(os.Args[2], fmt.Sprintf("part-%03d.wav", n))
+		if err := sameFile(os.Args[1], path); err != nil {
+			return err
+		}
 		fmt.Printf("%s: %.2fs to %.2fs\n", path, s.Start.Seconds(), (s.Start + s.Duration).Seconds())
 		return writeWAV(path, s.Samples, sampleRate)
 	})
 }
 
-// chapters returns the times which a file's chapters start at, after the first
+// chapters returns the times which a file's chapters start at, after the first,
+// without those which are too close to the one before to cut at
 func chapters(path string) ([]time.Duration, error) {
 	r, err := reader.Open(path)
 	if err != nil {
@@ -89,7 +95,26 @@ func chapters(path string) ([]time.Duration, error) {
 	if len(times) == 0 {
 		return nil, fmt.Errorf("%s has no chapters: give the times to cut it at", path)
 	}
-	return times, nil
+	slices.Sort(times)
+	result := times[:1]
+	for _, t := range times[1:] {
+		if t-result[len(result)-1] >= segmenter.MinBoundaryInterval {
+			result = append(result, t)
+		}
+	}
+	return result, nil
+}
+
+// sameFile returns an error when the output is the input, which it would write over
+func sameFile(input, output string) error {
+	in, err := os.Stat(input)
+	if err != nil {
+		return nil // It's a URL
+	}
+	if out, err := os.Stat(output); err == nil && os.SameFile(in, out) {
+		return fmt.Errorf("%s is the input too", output)
+	}
+	return nil
 }
 
 // writeWAV writes mono samples as a 16-bit WAV file

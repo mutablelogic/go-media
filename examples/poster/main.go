@@ -32,6 +32,9 @@ func run() error {
 	if flag.NArg() != 2 {
 		return errors.New("usage: poster [-width 640] <video> <picture.jpg>")
 	}
+	if err := sameFile(flag.Arg(0), flag.Arg(1)); err != nil {
+		return err
+	}
 	t, err := thumbnailer.Open(flag.Arg(0), thumbnailer.WithSize(*width, 0))
 	if err != nil {
 		return err
@@ -43,6 +46,18 @@ func run() error {
 	}
 	fmt.Printf("%s: %.2fs, with a score of %.2f\n", flag.Arg(1), poster.Time.Seconds(), poster.Stats.Score)
 	return writeJPEG(flag.Arg(1), poster.Image)
+}
+
+// sameFile returns an error when the output is the input, which it would write over
+func sameFile(input, output string) error {
+	in, err := os.Stat(input)
+	if err != nil {
+		return nil // It's a URL
+	}
+	if out, err := os.Stat(output); err == nil && os.SameFile(in, out) {
+		return fmt.Errorf("%s is the input too", output)
+	}
+	return nil
 }
 
 // writeJPEG writes a picture as JPEG

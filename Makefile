@@ -538,7 +538,7 @@ test-profile: ffmpeg
 .PHONY: test-examples
 # Build the examples, and run those which don't need hardware or a network. The
 # result isn't cached, as go test doesn't know about the programs it builds
-test-examples: ffmpeg chromaprint
+test-examples: ffmpeg chromaprint libfvad
 	@echo ... test examples
 	@${CGO_ENV} ${GO} test -count=1 ${ARGS} ./examples
 

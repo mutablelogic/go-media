@@ -59,7 +59,7 @@ These use the [segmenter](../segmenter/README.md):
 | --- | --- |
 | [split-silence](split-silence/main.go) | Splits a recording at its silences, as WAV files |
 | [split-times](split-times/main.go) | Cuts near given times, or at chapters, at the closest silence |
-| [speech-chunks](speech-chunks/main.go) | Cuts speech at its pauses into 16 kHz chunks of up to 30 seconds, for speech recognition |
+| [speech-chunks](speech-chunks/main.go) | Cuts a recording at its pauses into 16 kHz chunks of up to 30 seconds, for speech recognition |
 | [classify](classify/main.go) | Prints when there's speech, music, silence or other sound |
 | [segment-raw](segment-raw/main.go) | Segments raw samples from standard input, as they arrive |
 

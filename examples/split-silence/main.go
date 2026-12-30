@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -52,14 +53,47 @@ func run() error {
 	// The silences are segments too
 	n := 0
 	return seg.Decode(context.Background(), func(s *segmenter.Segment) error {
-		if s.Class == segmenter.ClassSilence {
+		if s.Class == segmenter.ClassSilence && !loud(s.Samples, *threshold) {
 			return nil
 		}
 		n++
 		path := filepath.Join(flag.Arg(1), fmt.Sprintf("part-%03d.wav", n))
+		if err := sameFile(flag.Arg(0), path); err != nil {
+			return err
+		}
 		fmt.Printf("%s: %.2fs to %.2fs\n", path, s.Start.Seconds(), (s.Start + s.Duration).Seconds())
 		return writeWAV(path, s.Samples, sampleRate)
 	})
+}
+
+// loud returns whether any part of the samples is as loud as the threshold. The
+// class of a segment is from its average, so short sounds in it are silence.
+func loud(samples []float32, threshold float64) bool {
+	const size = sampleRate / 10 // 100ms, as the segmenter measures
+	for len(samples) > 0 {
+		n := min(size, len(samples))
+		var sum float64
+		for _, sample := range samples[:n] {
+			sum += float64(sample) * float64(sample)
+		}
+		if math.Sqrt(sum/float64(n)) >= threshold {
+			return true
+		}
+		samples = samples[n:]
+	}
+	return false
+}
+
+// sameFile returns an error when the output is the input, which it would write over
+func sameFile(input, output string) error {
+	in, err := os.Stat(input)
+	if err != nil {
+		return nil // It's a URL
+	}
+	if out, err := os.Stat(output); err == nil && os.SameFile(in, out) {
+		return fmt.Errorf("%s is the input too", output)
+	}
+	return nil
 }
 
 // writeWAV writes mono samples as a 16-bit WAV file
