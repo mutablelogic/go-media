@@ -1,8 +1,6 @@
 package schema
 
 import (
-	"net/url"
-	"strconv"
 
 	// Packages
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
@@ -43,20 +41,6 @@ func NewChannelLayout(ch *ff.AVChannelLayout) *ChannelLayout {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - QUERY
-
-func (r ChannelLayoutListRequest) Query() url.Values {
-	query := url.Values{}
-	if r.Name != nil {
-		query.Set("name", types.Value(r.Name))
-	}
-	if r.NumChannels != nil {
-		query.Set("num_channels", strconv.FormatUint(types.Value(r.NumChannels), 10))
-	}
-	return query
-}
-
-////////////////////////////////////////////////////////////////////////////////
 // STRINGIFY
 
 func (r ChannelLayout) String() string {
@@ -68,38 +52,40 @@ func (r ChannelLayoutList) String() string {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// TABLE WRITER
-
-func (ChannelLayout) Header() []string {
-	return []string{"Name", "Channels"}
-}
-
-func (r ChannelLayout) Cell(col int) string {
-	switch col {
-	case 0:
-		return r.Name
-	case 1:
-		return strconv.Itoa(r.NumChannels)
-	default:
-		return ""
-	}
-}
-
-func (ChannelLayout) Width(col int) int {
-	switch col {
-	case 0:
-		return 24
-	case 1:
-		return 10
-	default:
-		return 0
-	}
-}
-
-////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
 // Context returns the underlying FFmpeg channel layout constant.
 func (r ChannelLayout) Context() *ff.AVChannelLayout {
 	return r.ctx
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PUBLIC FUNCTIONS - LIST
+
+// ListChannelLayouts returns standard FFmpeg channel layouts.
+func ListChannelLayouts(req ChannelLayoutListRequest) ChannelLayoutList {
+	var opaque uintptr
+	result := make(ChannelLayoutList, 0, 32)
+
+	matches := func(cl *ChannelLayout) bool {
+		if req.Name != nil && cl.Name != *req.Name {
+			return false
+		}
+		if req.NumChannels != nil && uint64(cl.NumChannels) != *req.NumChannels {
+			return false
+		}
+		return true
+	}
+
+	for {
+		layout := ff.AVUtil_channel_layout_standard(&opaque)
+		if layout == nil {
+			break
+		}
+		if channellayout := NewChannelLayout(layout); channellayout != nil && matches(channellayout) {
+			result = append(result, *channellayout)
+		}
+	}
+
+	return result
 }

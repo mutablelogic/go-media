@@ -7,13 +7,14 @@
 #            uses its own version of Go to build on it.
 #   runtime  Debian, with only the packages which a program linked with the
 #            libraries needs to run.
-#   gomedia  The gomedia and segmenter commands, built on dev and run on
-#            runtime.
+#   linkcheck
+#            A program linked with the libraries, built on dev and run on
+#            runtime, to check them. It isn't published.
 #
 # LICENSE is the license FFmpeg is built under, gpl or lgpl, as the
 # Makefile's FFMPEG_LICENSE, and SPDX is the license of the images, which is
 # Apache-2.0 AND GPL-3.0-or-later for gpl, or Apache-2.0 AND LGPL-3.0-or-later
-# for lgpl (see NOTICE). DEV is what gomedia is built on: the dev stage, or a
+# for lgpl (see NOTICE). DEV is what linkcheck is built on: the dev stage, or a
 # dev image which has been built already, such as one which is published, so
 # the libraries aren't built again.
 ARG OS=linux
@@ -86,26 +87,18 @@ LABEL org.opencontainers.image.licenses=${SPDX}
 LABEL org.opencontainers.image.description="To run programs built with go-media's libraries, with FFmpeg's ${LICENSE} license"
 
 ###############################################################################
-# GOMEDIA
+# LINKCHECK
 
-# Build the commands on dev, with Go
+# Build it on dev, with Go
 FROM --platform=${OS}/${ARCH} golang:${GO_VERSION}-trixie AS go
 FROM ${DEV} AS builder
 COPY --from=go /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:${PATH}
 WORKDIR /usr/src/app
 COPY . .
-RUN set -x && make PREFIX=/opt/go-media cmd
+RUN set -x && make PREFIX=/opt/go-media linkcheck
 
-# Copy the commands to /usr/local/bin, on runtime
-FROM runtime AS gomedia
-COPY --from=builder /usr/src/app/build/gomedia /usr/src/app/build/segmenter /usr/local/bin/
-
-# Check the libraries the commands are linked with are installed
-RUN /usr/local/bin/gomedia --version && /usr/local/bin/segmenter --version
-
-# Always run gomedia with any provided arguments
-WORKDIR /data
-ENTRYPOINT [ "/usr/local/bin/gomedia" ]
-EXPOSE 80 443
-STOPSIGNAL SIGQUIT
+# Run it on runtime, where it doesn't start when a package is missing
+FROM runtime AS linkcheck
+COPY --from=builder /usr/src/app/build/linkcheck/linkcheck /usr/local/bin/
+RUN /usr/local/bin/linkcheck

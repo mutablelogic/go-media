@@ -1,8 +1,6 @@
 package schema
 
 import (
-	"net/url"
-	"strconv"
 	"strings"
 
 	// Packages
@@ -57,20 +55,6 @@ func NewPixelFormat(pixfmt ff.AVPixelFormat) *PixelFormat {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - QUERY
-
-func (r PixelFormatListRequest) Query() url.Values {
-	query := url.Values{}
-	if r.Name != nil {
-		query.Set("name", types.Value(r.Name))
-	}
-	if r.NumPlanes != nil {
-		query.Set("num_planes", strconv.FormatUint(types.Value(r.NumPlanes), 10))
-	}
-	return query
-}
-
-////////////////////////////////////////////////////////////////////////////////
 // STRINGIFY
 
 func (r PixelFormat) String() string {
@@ -79,44 +63,6 @@ func (r PixelFormat) String() string {
 
 func (r PixelFormatList) String() string {
 	return types.Stringify(r)
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// TABLE WRITER
-
-func (PixelFormat) Header() []string {
-	return []string{"Name", "Planes", "Bit Depth", "Flags"}
-}
-
-func (r PixelFormat) Cell(col int) string {
-	switch col {
-	case 0:
-		return r.Name
-	case 1:
-		return strconv.Itoa(r.NumPlanes)
-	case 2:
-		if r.BitDepth > 0 {
-			return strconv.Itoa(r.BitDepth)
-		}
-		return ""
-	case 3:
-		return r.Flags()
-	default:
-		return ""
-	}
-}
-
-func (PixelFormat) Width(col int) int {
-	switch col {
-	case 0:
-		return 20
-	case 1:
-		return 8
-	case 2:
-		return 10
-	default:
-		return 0
-	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -148,4 +94,35 @@ func (r PixelFormat) Flags() string {
 		flags = append(flags, "bigendian")
 	}
 	return strings.Join(flags, ",")
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PUBLIC FUNCTIONS - LIST
+
+// ListPixelFormats returns all supported pixel formats.
+func ListPixelFormats(req PixelFormatListRequest) PixelFormatList {
+	var opaque uintptr
+	result := make(PixelFormatList, 0, 256)
+
+	matches := func(pf *PixelFormat) bool {
+		if req.Name != nil && pf.Name != *req.Name {
+			return false
+		}
+		if req.NumPlanes != nil && uint64(pf.NumPlanes) != *req.NumPlanes {
+			return false
+		}
+		return true
+	}
+
+	for {
+		pixfmt := ff.AVUtil_next_pixel_fmt(&opaque)
+		if pixfmt == ff.AV_PIX_FMT_NONE {
+			break
+		}
+		if pixelformat := NewPixelFormat(pixfmt); pixelformat != nil && matches(pixelformat) {
+			result = append(result, *pixelformat)
+		}
+	}
+
+	return result
 }

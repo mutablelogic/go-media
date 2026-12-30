@@ -1,7 +1,6 @@
 package schema
 
 import (
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -38,14 +37,9 @@ type CodecListRequest struct {
 	IsEncoder  *bool      `json:"is_encoder,omitempty"`                       // Filter by encoder capability; both encoders and decoders are returned if omitted
 	IsDecoder  *bool      `json:"is_decoder,omitempty"`                       // Filter by decoder capability; both encoders and decoders are returned if omitted
 	IsHardware *bool      `json:"is_hardware,omitempty"`                      // Filter by hardware acceleration; both hardware and software codecs are returned if omitted
-	gomedia.OffsetLimit
 }
 
-type CodecList struct {
-	CodecListRequest
-	Count uint64   `json:"count"`          // Number of codecs
-	Body  []*Codec `json:"body,omitempty"` // List of codecs
-}
+type CodecList []*Codec
 
 type CodecGetRequest struct {
 	IsEncoder *bool `json:"is_encoder,omitempty"` // Prefer an encoder (true) or decoder (false); tries an encoder then a decoder if omitted
@@ -108,40 +102,6 @@ func (r Codec) Context() *ff.AVCodec {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - QUERY
-
-func (r CodecListRequest) Query() url.Values {
-	query := url.Values{}
-	if r.Type != nil {
-		query.Set("type", strconv.FormatUint(uint64(types.Value(r.Type)), 10))
-	}
-	if r.IsEncoder != nil {
-		query.Set("is_encoder", strconv.FormatBool(types.Value(r.IsEncoder)))
-	}
-	if r.IsDecoder != nil {
-		query.Set("is_decoder", strconv.FormatBool(types.Value(r.IsDecoder)))
-	}
-	if r.IsHardware != nil {
-		query.Set("is_hardware", strconv.FormatBool(types.Value(r.IsHardware)))
-	}
-	if r.Offset > 0 {
-		query.Set("offset", strconv.FormatUint(r.Offset, 10))
-	}
-	if r.Limit != nil {
-		query.Set("limit", strconv.FormatUint(types.Value(r.Limit), 10))
-	}
-	return query
-}
-
-func (r CodecGetRequest) Query() url.Values {
-	query := url.Values{}
-	if r.IsEncoder != nil {
-		query.Set("is_encoder", strconv.FormatBool(types.Value(r.IsEncoder)))
-	}
-	return query
-}
-
-////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - MARSHALING
 
 func (r *CodecType) UnmarshalText(data []byte) error {
@@ -177,6 +137,57 @@ func (r *CodecType) UnmarshalJSON(data []byte) error {
 
 func (r CodecType) MarshalJSON() ([]byte, error) {
 	return []byte(strconv.Quote(r.String())), nil
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PUBLIC FUNCTIONS - LIST
+
+// ListCodecs returns the codecs which are built in, and match the request: both
+// encoders and decoders, unless it chooses which
+func ListCodecs(req CodecListRequest) CodecList {
+	matches := func(c *ff.AVCodec) bool {
+		if req.IsEncoder != nil && ff.AVCodec_is_encoder(c) != types.Value(req.IsEncoder) {
+			return false
+		}
+		if req.IsDecoder != nil && ff.AVCodec_is_decoder(c) != types.Value(req.IsDecoder) {
+			return false
+		}
+		if req.IsHardware != nil && c.Capabilities().Is(ff.AV_CODEC_CAP_HARDWARE) != types.Value(req.IsHardware) {
+			return false
+		}
+		if req.Type != nil && c.Type() != ff.AVMediaType(types.Value(req.Type)) {
+			return false
+		}
+		return true
+	}
+
+	var opaque uintptr
+	var result CodecList
+	for codec := ff.AVCodec_iterate(&opaque); codec != nil; codec = ff.AVCodec_iterate(&opaque) {
+		if matches(codec) {
+			result = append(result, NewCodec(codec))
+		}
+	}
+	return result
+}
+
+// GetCodec returns an audio, video or subtitle codec by name: an encoder, or a
+// decoder when there's no encoder, unless the request chooses which
+func GetCodec(name string, req CodecGetRequest) (*Codec, error) {
+	var codec *ff.AVCodec
+	if req.IsEncoder == nil || types.Value(req.IsEncoder) {
+		codec = ff.AVCodec_find_encoder_by_name(name)
+	}
+	if codec == nil && (req.IsEncoder == nil || !types.Value(req.IsEncoder)) {
+		codec = ff.AVCodec_find_decoder_by_name(name)
+	}
+	if codec == nil {
+		return nil, gomedia.ErrNotFound.Withf("codec %q is not found", name)
+	} else if codec.Type() != ff.AVMEDIA_TYPE_AUDIO && codec.Type() != ff.AVMEDIA_TYPE_VIDEO && codec.Type() != ff.AVMEDIA_TYPE_SUBTITLE {
+		return nil, gomedia.ErrBadParameter.Withf("codec %q is not an audio, video or subtitle codec", name)
+	}
+
+	return NewCodec(codec), nil
 }
 
 ////////////////////////////////////////////////////////////////////////////////

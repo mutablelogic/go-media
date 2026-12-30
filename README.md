@@ -3,12 +3,10 @@
 [![Test](https://github.com/mutablelogic/go-media/actions/workflows/test.yaml/badge.svg)](https://github.com/mutablelogic/go-media/actions/workflows/test.yaml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/mutablelogic/go-media.svg)](https://pkg.go.dev/github.com/mutablelogic/go-media)
 
-Go bindings for FFmpeg, Chromaprint, libexif, libheif, LibRaw and libfvad, with higher-level
-packages for reading, decoding, encoding, filtering and remultiplexing audio and video, and
-for segmenting and classifying audio. It includes `gomedia`, a CLI, client and server for
-probing and encoding media files, `segmenter`, a CLI for cutting audio and streams into
-segments, and classifying them as speech, music, silence or other sound, and `thumbnailer`,
-a CLI for the scenes and thumbnails of a video.
+A Go library for audio and video: bindings for FFmpeg, Chromaprint, libexif, libheif, LibRaw
+and libfvad, with higher-level packages for reading, decoding, filtering, encoding and
+remultiplexing, for segmenting and classifying audio, and for the scenes and thumbnails of a
+video.
 
 ## Motivation
 
@@ -24,12 +22,13 @@ or near the times its topics change.
 
 This module is **in development** - the API may still change. Implemented so far:
 
-- FFmpeg-backed audio/video: codecs, formats, filters, pixel/sample formats, audio channel
-  layouts, demuxing/muxing/remuxing, decoding/encoding, filtering and resampling, hardware
-  acceleration (transcoding via the CLI is still TBC)
+- FFmpeg-backed audio/video: codecs, formats, pixel/sample formats, audio channel layouts,
+  devices, demuxing/muxing/remuxing, decoding/encoding and resampling
+- Filter graphs, from files, devices and generated sources to files or a function (`graph`)
 - Low-level bindings for Chromaprint, libexif, libheif, LibRaw and libfvad (`sys/`)
 - Segmenting audio at silence or near given times, and classifying segments as speech,
   music, silence or other sound (`segmenter`, see [segmenter/README.md](segmenter/README.md))
+- The scenes and thumbnails of a video (`thumbnailer`)
 
 Metadata extraction, including EXIF, XMP, HEIF and RAW images, TMDB and AcoustID lookups,
 has moved to [go-metadata](https://github.com/mutablelogic/go-metadata), which uses these
@@ -100,161 +99,104 @@ FFmpeg 8.1 needs Vulkan 1.3.277 or later. An older one, such as Ubuntu 24.04's 1
 ```bash
 git clone https://github.com/mutablelogic/go-media
 cd go-media
-make              # Builds ffmpeg, chromaprint, libexif, libraw, libheif, libfvad, then all cmd/* binaries
+make              # Builds ffmpeg, chromaprint, libexif, libraw, libheif and libfvad
 ```
 
-Static libraries and pkg-config files land in `build/install`. Once the C dependencies are
-built, you can rebuild just the Go side:
-
-```bash
-make cmd/gomedia     # Rebuild the gomedia binary only, reusing the already-built C libraries
-make cmd/segmenter   # Rebuild the segmenter binary only
-```
+The static libraries and their pkg-config files are installed in `build/install`.
 
 ### Building Manually
 
-If you need to invoke `go build`/`go test` yourself rather than through `make`, set the same
-CGO environment variables the Makefile uses:
+To build a program which uses go-media, or run `go test` yourself, set the CGO environment
+variables which the Makefile uses:
 
 ```bash
 export PKG_CONFIG_PATH="${PWD}/build/install/lib/pkgconfig"
 export CGO_LDFLAGS_ALLOW="-(W|D|l:).*"
 export CGO_LDFLAGS="-lstdc++ -Wl,-no_warn_duplicate_libraries"  # drop the -Wl,... flag on Linux
-go build -o build/gomedia ./cmd/gomedia
+go build ./...
 ```
 
 ### Testing
 
 ```bash
 make test             # Build all C deps and run the full Go test suite
-make test-ffmpeg      # sys/<ffmpeg version>, reader, writer, frame, thumbnailer
+make test-ffmpeg      # sys/<ffmpeg version>, reader, writer, frame, thumbnailer, graph
 make test-chromaprint # sys/chromaprint
 make test-exif        # sys/libexif
 make test-raw         # sys/libraw
 make test-heif        # sys/libheif
 make test-libfvad     # sys/libfvad, segmenter
 make test-musan       # Classify the MUSAN corpus with the segmenter (downloads 11GB)
-make test-gomedia     # the go-media package, task/..., profile/..., gomedia/...
+make test-profile     # the go-media package, profile/...
+make test-linkcheck   # Run a program which is linked with every library
 ```
 
 ## Usage
 
-### Command-Line Tool
+### Reading Media
 
-```bash
-# Run the server
-gomedia run
-
-# Probe a media file, or a URL or device, for its container format, streams and metadata
-gomedia probe-media <file>
-gomedia probe-source <url>
-
-# Encode a media file into a new format
-gomedia encode <file>
-
-# List capabilities
-gomedia codecs
-gomedia formats
-gomedia pixelformats
-gomedia sampleformats
-gomedia channellayouts
-gomedia devices
-
-# Manage tasks
-gomedia tasks
-gomedia task-events
-```
-
-Run `gomedia --help` (or `gomedia <command> --help`) for the full, current set of flags -
-this list reflects the commands defined in `gomedia/cmd` and may grow.
-
-### Segmenter
-
-`segmenter` cuts audio into segments at silence, at a fixed duration, or near times you give
-it, and classifies each segment as speech, music, silence or other sound. It runs locally,
-without a server:
-
-```bash
-# Print the segments of a file, and write each one to a folder as an mp3 file
-segmenter segment --format mp3 podcast.mp3 parts
-
-# Cut near the times topics change, preferring a pause within a second of each
-segmenter segment --segments 3m10s,7m45s,12m20s podcast.mp3 parts
-
-# List the microphones, then show the level and segments of one as you speak
-segmenter stream
-segmenter stream device://avfoundation/:0
-
-# Classify folders of labelled audio, and summarise how each label was classified
-segmenter classify --limit 50 build/musan/speech build/musan/music build/musan/noise
-```
-
-The [segmenter package](segmenter/README.md) describes the options, how segments are cut
-and classified, and how accurately, and how to use it from Go.
-
-### Thumbnailer
-
-`thumbnailer` finds the scenes of a video, and representative thumbnails of it, from frames
-sampled at the video's keyframes, or by seeking. Each frame is scored on its brightness,
-contrast, sharpness and colourfulness, and thumbnails are the best frames of scenes which
-don't look alike. Thumbnails are as the video is displayed: with square pixels, for anamorphic
-video, and upright, for video with a rotation, such as from a phone. It writes them as JPEG
-files:
-
-```bash
-# Six thumbnails from different scenes, 640 pixels wide
-thumbnailer thumbs --count 6 video.mp4 thumbs
-
-# The one thumbnail which best represents the video
-thumbnailer poster --width 320 video.mp4 poster.jpg
-
-# The scenes, and the best frame of each
-thumbnailer scenes video.mp4 scenes
-```
-
-From Go, `thumbnailer.Open(path)`, or `thumbnailer.NewReader(r)` for a reader which can be
-seeked, such as a file, returns a `Thumbnailer`, whose `Analyse`, `Thumbnails`, `Poster` and
-`Frame` methods return the scenes and frames.
-
-### Go API - Probing and Media Management
+`reader.Open` takes a path, a URL or a [device](docs/devices.md), and `reader.NewReader` an
+`io.Reader`:
 
 ```go
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 
-	manager "github.com/mutablelogic/go-media/gomedia/manager"
-	task "github.com/mutablelogic/go-media/gomedia/task"
+	reader "github.com/mutablelogic/go-media/reader"
 )
 
 func main() {
-	ctx := context.Background()
-	m, err := manager.New(ctx)
+	r, err := reader.Open("video.mp4")
 	if err != nil {
-		panic(err)
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
+	defer r.Close()
 
-	f, err := os.Open("video.mp4")
-	if err != nil {
-		panic(err)
-	}
-	defer f.Close()
-
-	resp, err := m.ProbeMedia(ctx, task.ProbeMediaRequest{Reader: f})
-	if err != nil {
-		panic(err)
-	}
-
-	fmt.Println("Format:", resp.Format.Name)
-	fmt.Println("Duration:", resp.Duration)
-	for _, stream := range resp.Streams {
-		fmt.Println("Stream", stream.Index(), stream.Type())
+	fmt.Println("Format:", r.Format().Name)
+	fmt.Println("Duration:", r.Duration())
+	for index, stream := range r.Streams() {
+		fmt.Println("Stream", index, stream.Type(), stream.Codec().Name)
 	}
 }
 ```
+
+### Codecs, Formats and Devices
+
+`profile/schema` lists what FFmpeg was built with: `ListCodecs`, `ListFormats`, `ListDevices`,
+`ListPixelFormats`, `ListSampleFormats` and `ListChannelLayouts`. `GetCodec` and `GetFormat`
+return one by name, with its options:
+
+```go
+import (
+	profile "github.com/mutablelogic/go-media/profile/schema"
+)
+
+for _, format := range profile.ListFormats(profile.FormatListRequest{}) {
+	fmt.Println(format.Name, format.Description)
+}
+```
+
+### Segmenting Audio
+
+The segmenter cuts audio at silence, at a fixed duration, or near times you give it, and
+classifies each segment as speech, music, silence or other sound. Its
+[README](segmenter/README.md) describes the options, and how accurate it is.
+
+### Thumbnails
+
+The thumbnailer finds the scenes of a video, and representative thumbnails of it, from frames
+sampled at the video's keyframes, or by seeking. Each frame is scored on its brightness,
+contrast, sharpness and colourfulness, and thumbnails are the best frames of scenes which
+don't look alike. Thumbnails are as the video is displayed: with square pixels, for anamorphic
+video, and upright, for video with a rotation, such as from a phone.
+
+`thumbnailer.Open(path)`, or `thumbnailer.NewReader(r)` for a reader which can be seeked, such
+as a file, returns a `Thumbnailer`, whose `Analyse`, `Thumbnails`, `Poster` and `Frame` methods
+return the scenes and frames.
 
 ### Low-Level FFmpeg Bindings
 
@@ -281,32 +223,13 @@ reader/, writer/, frame/   # Reading and decoding, encoding and writing, and fra
 segmenter/           # Segmenting and classifying audio, using reader/ (see its README)
 thumbnailer/         # Finding the scenes and thumbnails of a video, using reader/
 
-profile/             # Codecs, formats and devices, and profiles for encoding
-task/                # Running and tracking tasks, such as probes and encodes
-
-gomedia/
-  manager/           # Orchestrates reader, writer, profiles and tasks
-  task/              # The probe and encode tasks
-  httphandler/, httpclient/   # The server's API, and its client
-  cmd/               # kong-based CLI command definitions
-
-cmd/gomedia/          # main() entrypoint, wraps gomedia/cmd via go-server's cmd.Main
-cmd/segmenter/        # Segments and classifies audio and streams locally (segment, stream, classify)
-cmd/thumbnailer/      # Writes the thumbnails and scenes of a video as JPEG files (thumbs, poster, scenes)
+graph/               # Filter graphs, from readers to writers or functions
+profile/schema/      # Codecs, formats and devices, and profiles for encoding
 ```
 
-## Docker
+## Library Images
 
-Build a Docker image of `gomedia` and `segmenter` with all dependencies:
-
-```bash
-make docker                              # tags ghcr.io/mutablelogic/gomedia:<version>-linux-<arch>
-DOCKER_REPO=docker.io/user/gomedia make docker
-```
-
-### Library Images
-
-Each release also publishes images of the libraries go-media links with, for amd64 and arm64,
+Each release publishes images of the libraries go-media links with, for amd64 and arm64,
 so a project which uses go-media can build on them rather than building FFmpeg and the other
 libraries itself. There are two images for each FFmpeg license: `gpl` (with x264, x265 and the
 other encoders, as the Makefile builds by default) and `lgpl` (decoders, without the libraries
@@ -346,7 +269,7 @@ make docker-dev FFMPEG_LICENSE=lgpl       # tags ghcr.io/mutablelogic/go-media:<
 make docker-runtime FFMPEG_LICENSE=lgpl   # tags ghcr.io/mutablelogic/go-media:<version>-lgpl-runtime
 ```
 
-### Library Archives
+## Library Archives
 
 To build outside a container, such as in CI, each release also has the libraries as archives,
 with their headers, pkg-config files and stamps:

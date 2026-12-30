@@ -1,8 +1,6 @@
 package schema
 
 import (
-	"net/url"
-	"strconv"
 	"strings"
 
 	// Packages
@@ -45,43 +43,9 @@ type FormatListRequest struct {
 	Ext      *string `json:"ext,omitempty" help:"Filter by file extension." placeholder:"mp4" example:"mp4"`
 	IsInput  *bool   `json:"is_input,omitempty" help:"Filter by input capability." example:"true"`
 	IsOutput *bool   `json:"is_output,omitempty" help:"Filter by output capability." example:"false"`
-	gomedia.OffsetLimit
 }
 
-type FormatList struct {
-	FormatListRequest
-	Count uint64    `json:"count" help:"Number of formats." example:"1"`
-	Body  []*Format `json:"body,omitempty" help:"List of formats."`
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - QUERY
-
-func (r FormatListRequest) Query() url.Values {
-	query := url.Values{}
-	if r.Name != nil {
-		query.Set("name", types.Value(r.Name))
-	}
-	if r.Type != nil {
-		query.Set("type", types.Value(r.Type))
-	}
-	if r.Ext != nil {
-		query.Set("ext", types.Value(r.Ext))
-	}
-	if r.IsInput != nil {
-		query.Set("is_input", strconv.FormatBool(types.Value(r.IsInput)))
-	}
-	if r.IsOutput != nil {
-		query.Set("is_output", strconv.FormatBool(types.Value(r.IsOutput)))
-	}
-	if r.Offset > 0 {
-		query.Set("offset", strconv.FormatUint(r.Offset, 10))
-	}
-	if r.Limit != nil {
-		query.Set("limit", strconv.FormatUint(types.Value(r.Limit), 10))
-	}
-	return query
-}
+type FormatList []*Format
 
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
@@ -246,4 +210,95 @@ func optionsForClass(class *ff.AVClass) []Option {
 
 	// Return the result
 	return result
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PUBLIC FUNCTIONS - LIST
+
+// ListFormats returns the formats which are built in, and match the request:
+// those which can be read, then those which can be written, without devices,
+// which ListDevices returns
+func ListFormats(req FormatListRequest) FormatList {
+	// Match helper. Name/MimeTypes/Extensions are each a single string that
+	// FFmpeg comma-joins when a format has more than one (e.g. mp4's
+	// extensions are "mp4,m4a,m4v"), so filters match against any one token
+	// rather than the field as a whole.
+	matches := func(name, mimeTypes, extensions string, isInput, isOutput bool) bool {
+		if req.Name != nil && !hasToken(name, types.Value(req.Name)) {
+			return false
+		}
+		if req.Type != nil && !hasToken(mimeTypes, types.Value(req.Type)) {
+			return false
+		}
+		if req.Ext != nil && !hasToken(extensions, types.Value(req.Ext)) {
+			return false
+		}
+		if req.IsInput != nil && isInput != types.Value(req.IsInput) {
+			return false
+		}
+		if req.IsOutput != nil && isOutput != types.Value(req.IsOutput) {
+			return false
+		}
+		return true
+	}
+
+	// Device-specific demuxers/muxers (avfoundation, v4l2, alsa, ...) are
+	// registered into the same global list that AVFormat_demuxer_iterate and
+	// AVFormat_muxer_iterate walk, but they're exposed separately via
+	// ListDevices, so build the set of their names here to exclude them below.
+	inputDevices := make(map[string]bool)
+	for d := ff.AVDevice_input_audio_device_first(); d != nil; d = ff.AVDevice_input_audio_device_next(d) {
+		inputDevices[d.Name()] = true
+	}
+	for d := ff.AVDevice_input_video_device_first(); d != nil; d = ff.AVDevice_input_video_device_next(d) {
+		inputDevices[d.Name()] = true
+	}
+	outputDevices := make(map[string]bool)
+	for d := ff.AVDevice_output_audio_device_first(); d != nil; d = ff.AVDevice_output_audio_device_next(d) {
+		outputDevices[d.Name()] = true
+	}
+	for d := ff.AVDevice_output_video_device_first(); d != nil; d = ff.AVDevice_output_video_device_next(d) {
+		outputDevices[d.Name()] = true
+	}
+
+	var result FormatList
+	var input, output uintptr
+	for format := ff.AVFormat_demuxer_iterate(&input); format != nil; format = ff.AVFormat_demuxer_iterate(&input) {
+		if !inputDevices[format.Name()] && matches(format.Name(), format.MimeTypes(), format.Extensions(), true, false) {
+			result = append(result, NewInputFormat(format))
+		}
+	}
+	for format := ff.AVFormat_muxer_iterate(&output); format != nil; format = ff.AVFormat_muxer_iterate(&output) {
+		if !outputDevices[format.Name()] && matches(format.Name(), format.MimeTypes(), format.Extensions(), false, true) {
+			result = append(result, NewOutputFormat(format))
+		}
+	}
+	return result
+}
+
+// GetFormat returns a format by name, which can be written, or when there's
+// none, which can be read
+func GetFormat(name string) (*Format, error) {
+	if format := ff.AVFormat_guess_format(name, "", ""); format != nil {
+		return NewOutputFormat(format), nil
+	}
+	if format := ff.AVFormat_find_input_format(name); format != nil {
+		return NewInputFormat(format), nil
+	}
+
+	return nil, gomedia.ErrNotFound.Withf("format %q is not found", name)
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE FUNCTIONS
+
+// hasToken reports whether value equals (case-insensitively) one of the
+// comma-separated tokens in field.
+func hasToken(field, value string) bool {
+	for _, token := range strings.Split(field, ",") {
+		if strings.EqualFold(strings.TrimSpace(token), value) {
+			return true
+		}
+	}
+	return false
 }

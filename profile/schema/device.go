@@ -1,8 +1,6 @@
 package schema
 
 import (
-	"net/url"
-	"strconv"
 	"strings"
 
 	// Packages
@@ -59,26 +57,6 @@ func NewDevice(format string, isInput, isOutput bool, info *ff.AVDeviceInfo, ind
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - QUERY
-
-func (r DeviceListRequest) Query() url.Values {
-	query := url.Values{}
-	if r.Name != nil {
-		query.Set("name", types.Value(r.Name))
-	}
-	if r.Format != nil {
-		query.Set("format", types.Value(r.Format))
-	}
-	if r.IsInput != nil {
-		query.Set("is_input", strconv.FormatBool(types.Value(r.IsInput)))
-	}
-	if r.IsOutput != nil {
-		query.Set("is_output", strconv.FormatBool(types.Value(r.IsOutput)))
-	}
-	return query
-}
-
-////////////////////////////////////////////////////////////////////////////////
 // STRINGIFY
 
 func (r Device) String() string {
@@ -87,49 +65,6 @@ func (r Device) String() string {
 
 func (r DeviceList) String() string {
 	return types.Stringify(r)
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// TABLE WRITER
-
-func (Device) Header() []string {
-	return []string{"Format", "Name", "Kind", "Media", "Default", "Description"}
-}
-
-func (r Device) Cell(col int) string {
-	switch col {
-	case 0:
-		return r.Format
-	case 1:
-		return r.Name
-	case 2:
-		return r.Kind()
-	case 3:
-		return r.Media()
-	case 4:
-		return strconv.FormatBool(r.IsDefault)
-	case 5:
-		return r.Description
-	default:
-		return ""
-	}
-}
-
-func (Device) Width(col int) int {
-	switch col {
-	case 0:
-		return 14
-	case 1:
-		return 24
-	case 2:
-		return 12
-	case 3:
-		return 12
-	case 4:
-		return 8
-	default:
-		return 0
-	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -150,4 +85,109 @@ func (r Device) Kind() string {
 
 func (r Device) Media() string {
 	return strings.Join(r.MediaTypes, ",")
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PUBLIC FUNCTIONS - LIST
+
+// ListDevices returns all devices available for the registered input/output
+// audio/video device formats (e.g. avfoundation, alsa, pulse).
+func ListDevices(req DeviceListRequest) DeviceList {
+	result := make(DeviceList, 0, 16)
+
+	matches := func(d *Device) bool {
+		if req.Name != nil && d.Name != *req.Name {
+			return false
+		}
+		if req.Format != nil && d.Format != *req.Format {
+			return false
+		}
+		if req.IsInput != nil && d.IsInput != *req.IsInput {
+			return false
+		}
+		if req.IsOutput != nil && d.IsOutput != *req.IsOutput {
+			return false
+		}
+		return true
+	}
+
+	addInputDevices := func(format string, input *ff.AVInputFormat) {
+		if input.Name() == "avfoundation" {
+			// avfoundation multiplexes independently-indexed video and audio
+			// devices through one demuxer, which the generic AVDeviceInfoList
+			// shape can't represent - see AVFoundationListDevices for why.
+			for _, av := range ff.AVFoundationListDevices(input) {
+				d := &Device{
+					Format:      format,
+					Index:       av.Index,
+					Name:        av.Name,
+					Description: av.Name,
+					IsDefault:   av.IsDefault,
+					IsInput:     true,
+					MediaTypes:  []string{CodecType(av.MediaType).String()},
+				}
+				if matches(d) {
+					result = append(result, *d)
+				}
+			}
+			return
+		}
+
+		list, err := ff.AVDevice_list_input_sources(input, "", nil)
+		if err != nil || list == nil {
+			return
+		}
+		defer ff.AVDevice_free_list_devices(list)
+		for i, device := range list.Devices() {
+			if d := NewDevice(format, true, false, device, i, list.Default() == i); d != nil && matches(d) {
+				result = append(result, *d)
+			}
+		}
+	}
+
+	addOutputDevices := func(format string, output *ff.AVOutputFormat) {
+		list, err := ff.AVDevice_list_output_sinks(output, "", nil)
+		if err != nil || list == nil {
+			return
+		}
+		defer ff.AVDevice_free_list_devices(list)
+		for i, device := range list.Devices() {
+			if d := NewDevice(format, false, true, device, i, list.Default() == i); d != nil && matches(d) {
+				result = append(result, *d)
+			}
+		}
+	}
+
+	// Device formats are returned by separate audio/video iterators, but the
+	// underlying driver (e.g. avfoundation) is the same one either way, so
+	// dedupe by format name to avoid listing its devices twice.
+	seenInput := make(map[string]bool)
+	for d := ff.AVDevice_input_audio_device_first(); d != nil; d = ff.AVDevice_input_audio_device_next(d) {
+		if name := d.Name(); !seenInput[name] {
+			seenInput[name] = true
+			addInputDevices(name, d)
+		}
+	}
+	for d := ff.AVDevice_input_video_device_first(); d != nil; d = ff.AVDevice_input_video_device_next(d) {
+		if name := d.Name(); !seenInput[name] {
+			seenInput[name] = true
+			addInputDevices(name, d)
+		}
+	}
+
+	seenOutput := make(map[string]bool)
+	for d := ff.AVDevice_output_audio_device_first(); d != nil; d = ff.AVDevice_output_audio_device_next(d) {
+		if name := d.Name(); !seenOutput[name] {
+			seenOutput[name] = true
+			addOutputDevices(name, d)
+		}
+	}
+	for d := ff.AVDevice_output_video_device_first(); d != nil; d = ff.AVDevice_output_video_device_next(d) {
+		if name := d.Name(); !seenOutput[name] {
+			seenOutput[name] = true
+			addOutputDevices(name, d)
+		}
+	}
+
+	return result
 }

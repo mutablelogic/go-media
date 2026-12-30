@@ -1,8 +1,6 @@
 package schema
 
 import (
-	"net/url"
-	"strconv"
 
 	// Packages
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
@@ -44,20 +42,6 @@ func NewSampleFormat(samplefmt ff.AVSampleFormat) *SampleFormat {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS - QUERY
-
-func (r SampleFormatListRequest) Query() url.Values {
-	query := url.Values{}
-	if r.Name != nil {
-		query.Set("name", types.Value(r.Name))
-	}
-	if r.IsPlanar != nil {
-		query.Set("is_planar", strconv.FormatBool(types.Value(r.IsPlanar)))
-	}
-	return query
-}
-
-////////////////////////////////////////////////////////////////////////////////
 // STRINGIFY
 
 func (r SampleFormat) String() string {
@@ -69,42 +53,40 @@ func (r SampleFormatList) String() string {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// TABLE WRITER
-
-func (SampleFormat) Header() []string {
-	return []string{"Name", "Planar", "Bytes"}
-}
-
-func (r SampleFormat) Cell(col int) string {
-	switch col {
-	case 0:
-		return r.Name
-	case 1:
-		return strconv.FormatBool(r.IsPlanar)
-	case 2:
-		return strconv.Itoa(r.ByteDepth)
-	default:
-		return ""
-	}
-}
-
-func (SampleFormat) Width(col int) int {
-	switch col {
-	case 0:
-		return 20
-	case 1:
-		return 5
-	case 2:
-		return 5
-	default:
-		return 0
-	}
-}
-
-////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
 // Context returns the underlying FFmpeg sample format constant.
 func (r SampleFormat) Context() ff.AVSampleFormat {
 	return r.ctx
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PUBLIC FUNCTIONS - LIST
+
+// ListSampleFormats returns all supported sample formats.
+func ListSampleFormats(req SampleFormatListRequest) SampleFormatList {
+	var opaque uintptr
+	result := make(SampleFormatList, 0, 16)
+
+	matches := func(sf *SampleFormat) bool {
+		if req.Name != nil && sf.Name != *req.Name {
+			return false
+		}
+		if req.IsPlanar != nil && sf.IsPlanar != *req.IsPlanar {
+			return false
+		}
+		return true
+	}
+
+	for {
+		samplefmt := ff.AVUtil_next_sample_fmt(&opaque)
+		if samplefmt == ff.AV_SAMPLE_FMT_NONE {
+			break
+		}
+		if sampleformat := NewSampleFormat(samplefmt); sampleformat != nil && matches(sampleformat) {
+			result = append(result, *sampleformat)
+		}
+	}
+
+	return result
 }
