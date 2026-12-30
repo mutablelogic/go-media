@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -355,6 +356,16 @@ func VideoOptionsForCodec(codec *ff.AVCodec) []Option {
 		Type:        "string",
 	}
 
+	// Keyframe Interval Option, whose default depends on the codec
+	keyframe_interval := Option{
+		Name:        OptionKeyframeInterval,
+		Description: "Most frames from one keyframe to the next, or zero for only keyframes.",
+		Type:        "int",
+		Min:         0,
+		Max:         math.MaxInt32,
+		Unit:        "frames",
+	}
+
 	result := []Option{bitrate}
 	if len(codec.Profiles()) > 0 {
 		// Only advertise "profile" for codecs that actually declare one —
@@ -364,7 +375,7 @@ func VideoOptionsForCodec(codec *ff.AVCodec) []Option {
 		// extraction in OptionsForCodec, without needing it added here.
 		result = append(result, profileOptionForCodec(codec, OptionVideoProfile))
 	}
-	result = append(result, width, height, pixel_format, frame_rate, sample_aspect_ratio)
+	result = append(result, width, height, pixel_format, frame_rate, sample_aspect_ratio, keyframe_interval)
 	return append(result, colorOptions()...)
 }
 
