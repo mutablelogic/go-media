@@ -14,7 +14,7 @@ import (
 	gomedia "github.com/mutablelogic/go-media"
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
-	profile "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"

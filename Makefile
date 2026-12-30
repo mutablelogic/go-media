@@ -17,7 +17,6 @@ JOBS ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
 
 # Locations
 BUILD_DIR ?= build
-CMD_DIR := $(wildcard cmd/*)
 PREFIX ?= ${BUILD_DIR}/install
 
 # Source version
@@ -115,25 +114,27 @@ FFMPEG_LIBPLACEBO ?=
 # FFmpeg only allows in one (its EXTERNAL_LIBRARY_GPL_LIST)
 gpl_library = $(if $(filter gpl,$(FFMPEG_LICENSE)),$(1))
 
-
-# Set build flags
-VERSION_PKG = github.com/mutablelogic/go-server/pkg/version
-BUILD_LD_FLAGS += -X $(VERSION_PKG).GitTag=$(shell git describe --tags --always)
-BUILD_LD_FLAGS += -X $(VERSION_PKG).GitBranch=$(shell git name-rev HEAD --name-only --always)
-BUILD_FLAGS = -ldflags "-s -w ${BUILD_LD_FLAGS}"
-
 ###############################################################################
 # TARGETS
 
+# The libraries which the Go packages link with
+LIBRARIES = ffmpeg chromaprint libexif libraw libheif libfvad
+
 .PHONY: all
-all: clean cmd
+all: libraries
 
-.PHONY: cmd
-cmd: ffmpeg chromaprint libexif libraw libheif libfvad $(CMD_DIR)
+.PHONY: libraries
+libraries: $(LIBRARIES)
 
-$(CMD_DIR): go-dep go-tidy chromaprint-dep mkdir
-	@echo Build cmd $(notdir $@)
-	@${CGO_ENV} ${GO} build ${BUILD_FLAGS} -o ${BUILD_DIR}/$(notdir $@)$(if $(filter windows,$(OS)),.exe) ./$@
+# A program which is linked with each of the libraries, and prints their
+# versions, to check that what they link with is there where it's run
+LINKCHECK = ${BUILD_DIR}/linkcheck/linkcheck$(if $(filter windows,$(OS)),.exe)
+
+.PHONY: linkcheck
+linkcheck: libraries go-dep
+	@echo Build ${LINKCHECK}
+	@install -d $(dir ${LINKCHECK})
+	@${CGO_ENV} ${GO} build -o ${LINKCHECK} ./etc/linkcheck
 
 ###############################################################################
 # FFMPEG
@@ -474,7 +475,7 @@ musan: ${MUSAN_STAMP}
 # TESTS
 
 .PHONY: test
-test: ffmpeg chromaprint libexif libraw libheif libfvad test-ffmpeg test-chromaprint test-exif test-raw test-heif test-libfvad test-gomedia
+test: libraries test-ffmpeg test-chromaprint test-exif test-raw test-heif test-libfvad test-profile test-linkcheck
 
 .PHONY: test-chromaprint
 test-chromaprint: chromaprint
@@ -492,8 +493,8 @@ test-libfvad: ffmpeg libfvad
 # Classify the MUSAN corpus, writing the stats of each segment to a CSV file
 test-musan: ffmpeg libfvad musan
 	@echo ... classify ${MUSAN_DIR}
-	@${CGO_ENV} ${GO} run ./cmd/segmenter classify --limit ${MUSAN_LIMIT} --csv ${MUSAN_DIR}.csv \
-		${MUSAN_DIR}/speech ${MUSAN_DIR}/music ${MUSAN_DIR}/noise
+	@${CGO_ENV} MUSAN_DIR="$(abspath ${MUSAN_DIR})" MUSAN_LIMIT=${MUSAN_LIMIT} MUSAN_CSV="$(abspath ${MUSAN_DIR}).csv" \
+		${GO} test -count=1 -timeout 2h -v -run Test_Musan ./segmenter
 
 .PHONY: test-exif
 test-exif: libexif
@@ -514,19 +515,23 @@ test-heif: libheif
 test-ffmpeg: go-dep go-tidy ffmpeg
 	@echo ... test sys/${SYS_VERSION} reader writer frame thumbnailer graph
 	@${CGO_ENV} ${GO} test ${ARGS} ./sys/${SYS_VERSION}
+	@${CGO_ENV} ${GO} test ${ARGS} ./internal/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./reader/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./writer/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./frame/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./thumbnailer/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./graph/...
 
-.PHONY: test-gomedia
-test-gomedia: ffmpeg
-	@echo ... test go-media task profile gomedia
+.PHONY: test-profile
+test-profile: ffmpeg
+	@echo ... test go-media profile
 	@${CGO_ENV} ${GO} test ${ARGS} .
-	@${CGO_ENV} ${GO} test ${ARGS} ./task/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./profile/...
-	@${CGO_ENV} ${GO} test ${ARGS} ./gomedia/...
+
+.PHONY: test-linkcheck
+test-linkcheck: linkcheck
+	@echo ... run ${LINKCHECK}
+	@${LINKCHECK}
 
 ###############################################################################
 # LIBRARIES ARCHIVE
@@ -547,7 +552,7 @@ LIBRARIES_ARCHIVE = ${BUILD_DIR}/go-media-${VERSION}-${FFMPEG_LICENSE}-${OS}-${A
 LIBRARIES_DIR = ${BUILD_DIR}/archive
 
 .PHONY: libraries-archive
-libraries-archive: ffmpeg chromaprint libexif libraw libheif libfvad
+libraries-archive: libraries
 	$(if $(VERSION),,$(error The version is empty, as there's no git: set VERSION))
 	@echo "Packaging ${PREFIX} => ${LIBRARIES_ARCHIVE}"
 	@rm -rf "${LIBRARIES_DIR}" "${LIBRARIES_ARCHIVE}" && install -d "${LIBRARIES_DIR}"
@@ -578,21 +583,14 @@ endif
 # DOCKER
 
 # Build Linux images for this machine's architecture with etc/docker/Dockerfile.linux:
-# the gomedia image (make docker), and the images of the libraries go-media
-# links with, built under FFMPEG_LICENSE, to build with (make docker-dev) and
-# to run with (make docker-runtime)
+# the images of the libraries go-media links with, built under FFMPEG_LICENSE,
+# to build with (make docker-dev) and to run with (make docker-runtime)
 DOCKER ?= $(shell which docker)
-DOCKER_REPO ?= ghcr.io/mutablelogic/gomedia
 DOCKER_LIBRARIES_REPO ?= ghcr.io/mutablelogic/go-media
 DOCKER_SPDX = Apache-2.0 AND $(if $(filter lgpl,$(FFMPEG_LICENSE)),LGPL,GPL)-3.0-or-later
 docker_build = ${DOCKER} build --file etc/docker/Dockerfile.linux --platform linux/${ARCH} \
 	--build-arg ARCH=${ARCH} --build-arg LICENSE=${FFMPEG_LICENSE} --build-arg "SPDX=${DOCKER_SPDX}" \
 	--target $(1) --tag $(2) .
-
-.PHONY: docker
-docker: docker-dep
-	@echo "Building ${DOCKER_REPO}:${VERSION}-linux-${ARCH}"
-	@$(call docker_build,gomedia,${DOCKER_REPO}:${VERSION}-linux-${ARCH})
 
 .PHONY: docker-dev
 docker-dev: docker-dep

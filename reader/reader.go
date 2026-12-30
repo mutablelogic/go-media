@@ -16,7 +16,7 @@ import (
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	fileurl "github.com/mutablelogic/go-media/internal/fileurl"
-	profile "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 

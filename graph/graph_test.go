@@ -14,7 +14,7 @@ import (
 	frame "github.com/mutablelogic/go-media/frame"
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
-	profile "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
 	writer "github.com/mutablelogic/go-media/writer"
 	assert "github.com/stretchr/testify/assert"

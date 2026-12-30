@@ -14,7 +14,7 @@ import (
 #cgo darwin LDFLAGS: -framework Accelerate
 // Group-wrap, rather than relying on -lstdc++ landing after -lchromaprint
 // in the final link line: once many packages needing libstdc++ combine
-// into one binary (e.g. gomedia/httpclient, which pulls in ffmpeg+
+// into one binary (e.g. etc/linkcheck, which pulls in ffmpeg+
 // chromaprint+libexif+libraw+libheif together), each package's cgo
 // flags are concatenated in whatever order Go's tooling assembles them,
 // which this package doesn't control and isn't reliably predictable -

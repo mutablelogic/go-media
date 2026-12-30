@@ -83,7 +83,7 @@ func (f *mediaFrame) Stream() int { return f.stream }
 
 // SetStream reassigns the stream this frame is tagged as belonging to -
 // used when the stream numbering a frame was decoded with doesn't match the
-// numbering an output needs it encoded under (e.g. task/encoder, which
+// numbering an output needs it encoded under (e.g. a transcoder, which
 // extracts a subset of an input's streams into a densely, zero-based
 // renumbered output).
 func (f *mediaFrame) SetStream(stream int) { f.stream = stream }

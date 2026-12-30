@@ -41,7 +41,6 @@ for the tools you need to build them. Then:
 ```bash
 make ffmpeg libfvad   # Build the libraries the segmenter needs
 make test-libfvad     # Build them if needed, and run the segmenter tests
-make cmd/segmenter    # Build the segmenter command, to build/segmenter
 ```
 
 To run `go build` or `go test` yourself, set the same environment variables
@@ -202,40 +201,6 @@ make test-musan     # Classify 50 files of each kind from MUSAN, and summarise
 make test-musan MUSAN_LIMIT=0   # Classify all of MUSAN
 ```
 
-## The segmenter command
-
-[cmd/segmenter](../cmd/segmenter) runs the segmenter from the command line,
-locally. `segmenter segment` prints the segments of a file or URL, and given a
-folder after it, writes each one to a file in the folder, encoded with
-`--format` (`wav`, `mp3` or `aac`), so you can listen to them:
-
-```bash
-segmenter segment --segments 3m10s,7m45s --format mp3 podcast.mp3 parts
-segmenter segment --mode silence --csv stats.csv podcast.mp3
-```
-
-`segmenter stream` shows the segments of a stream or a device, such as a
-microphone, as it plays, without writing anything. A device is
-`device://<format>/<address>`, and `segmenter stream` with no URL lists the
-audio input devices. On a terminal, it shows a meter of the level, and the
-class and stats of the last segment, below the segments as they're output.
-It stops at the end of the stream, after `--duration`, or when you press
-Ctrl-C. It only takes `--mode`, `--silence`, `--threshold` (0.01 by default,
-so background noise isn't taken for sound) and `--duration`:
-
-```bash
-segmenter stream device://avfoundation/:0
-```
-
-`segmenter classify` classifies folders of labelled audio, and summarises how
-each label was classified and how each feature is distributed. Each folder is
-named for its label, or given as `label=folder`. `make test-musan` runs it on
-MUSAN, writing the class and stats of each segment to `build/musan.csv`:
-
-```bash
-segmenter classify --limit 300 --csv music.csv music=/path/to/music
-```
-
-`segment` and `classify` take the same options as the package: `--mode`, `--silence`,
-`--threshold`, `--segments`, `--rate` and `--stream`, and `--input-format` and
-`--input-opts` for raw audio.
+`make test-musan` logs how each kind was classified, and how each feature is
+distributed, and writes the class and stats of each segment to
+`build/musan.csv`.

@@ -12,7 +12,7 @@ import (
 
 	// Packages
 	frame "github.com/mutablelogic/go-media/frame"
-	profile "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	thumbnailer "github.com/mutablelogic/go-media/thumbnailer"
 	writer "github.com/mutablelogic/go-media/writer"
 	assert "github.com/stretchr/testify/assert"

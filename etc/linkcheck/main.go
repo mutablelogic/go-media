@@ -1,0 +1,41 @@
+// linkcheck is linked with each of the libraries, and prints their versions.
+// It's run where a program which uses them would be, such as in the runtime
+// image, as it doesn't start when what they link with isn't there.
+package main
+
+import (
+	"fmt"
+	"os"
+
+	// Packages
+	chromaprint "github.com/mutablelogic/go-media/sys/chromaprint"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
+	libexif "github.com/mutablelogic/go-media/sys/libexif"
+	libfvad "github.com/mutablelogic/go-media/sys/libfvad"
+	libheif "github.com/mutablelogic/go-media/sys/libheif"
+	libraw "github.com/mutablelogic/go-media/sys/libraw"
+)
+
+func main() {
+	version := func(v uint) string {
+		return fmt.Sprintf("%d.%d.%d", v>>16, v>>8&0xFF, v&0xFF)
+	}
+	fmt.Println("libavcodec", version(ff.AVCodec_version()))
+	fmt.Println("libavdevice", version(ff.AVDevice_version()))
+	fmt.Println("libavfilter", version(ff.AVFilter_version()))
+	fmt.Println("libavformat", version(ff.AVFormat_version()))
+	fmt.Println("chromaprint", chromaprint.Version())
+	fmt.Println("libheif", libheif.Libheif_get_version())
+	fmt.Println("libraw", libraw.Libraw_version())
+
+	// These don't have a version
+	content := libexif.Exif_content_new()
+	vad := libfvad.NewContext()
+	if content == nil || vad == nil {
+		fmt.Fprintln(os.Stderr, "libexif or libfvad can't allocate memory")
+		os.Exit(1)
+	}
+	libexif.Exif_content_unref(content)
+	vad.Free()
+	fmt.Println("libexif, libfvad")
+}

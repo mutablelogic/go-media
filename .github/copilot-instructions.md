@@ -6,34 +6,27 @@ This Go module provides CGO bindings to several media C libraries, layered consi
 
 1. **sys/\*** - low-level CGO bindings, mirroring each C library's API 1:1
    - `sys/ffmpeg80/` - FFmpeg bindings, selected via `SYS_VERSION` in the Makefile
-   - `sys/libheif/`, `sys/libraw/`, `sys/libexif/`, `sys/libfvad/`, `sys/chromaprint/`, `sys/dvb/`
+   - `sys/libheif/`, `sys/libraw/`, `sys/libexif/`, `sys/libfvad/`, `sys/chromaprint/`
 2. **High-level packages** - idiomatic Go APIs over `sys/ffmpeg80`
    - `reader/` - demuxing and decoding from a file, URL, device or `io.Reader` (`Reader`, `Decoder`)
    - `writer/` - encoding and muxing (`Writer`, `Encoder`), and `Resampler`, which converts audio and video frames to a target format
    - `frame/` - `AudioFrame`, `VideoFrame` and `SubtitleFrame`, wrapping `AVFrame`/`AVSubtitle`
-   - `profile/` and `task/` - encoding profiles, and asynchronous tasks such as encoding, each with `schema/`, `manager/`, `httphandler/` and `httpclient/` packages
+   - `profile/` - codecs, formats and devices, and encoding profiles
    - `segmenter/` - segments audio at silence, a fixed duration or given times, and classifies segments as speech, music, silence or other sound, using `reader/`; see its README
    - `graph/` - a graph of `reader/` sources, FFmpeg's filters, and `writer/` or function targets, with the profile each is encoded with (`Graph`, `Node`), which is checked with `Validate` and run with `Run`, and which filters are built in, with their options and pads; `graph/schema/` is a graph's structure and text, in pure Go
-3. **gomedia/** - the application layer that the CLI/server binary is built from
-   - `gomedia/manager/` - orchestrates `reader/`, `writer/`, profiles and tasks (probing, encoding, capabilities)
-   - `gomedia/cmd/` - `kong`-based CLI command definitions, wrapped by `cmd/gomedia`
-4. **cmd/** - thin `main()`s built with `go-server`'s `cmd.Main(...)`: `cmd/gomedia` (CLI, client and server) and `cmd/segmenter` (local `segment`, `stream` and `classify` commands)
+
+It's a library only: it has no commands, servers or tasks, and few dependencies, so don't add them.
 
 ## Critical Build Workflow
 
 **First build ALWAYS requires the full `make`** - it builds several C dependencies as static libraries before compiling Go:
 ```bash
-make              # Builds ffmpeg, chromaprint, libexif, libraw, libheif, libfvad, then all cmd/* binaries
+make              # Builds ffmpeg, chromaprint, libexif, libraw, libheif and libfvad
 ```
 
 Source versions are pinned in the Makefile (check there for current values - they change):
 ```
 FFMPEG_VERSION, CHROMAPRINT_VERSION, LIBEXIF_VERSION, LIBRAW_VERSION, LIBHEIF_VERSION
-```
-
-**Subsequent builds** can target a single command once the C deps are already installed under `build/install`:
-```bash
-make cmd/gomedia  # Rebuilds Go only, IF ffmpeg/chromaprint/libexif/libraw/libheif/libfvad are already built
 ```
 
 The Makefile sets CGO env vars for every build/test target (`CGO_ENV`), and **these differ by OS**:
@@ -80,7 +73,7 @@ There is currently no automatic per-extension heuristic (e.g. auto-tuning MPEG-T
 
 ## Common Gotchas
 
-1. **Stream JSON Marshaling**: `AVStream.MarshalJSON` delegates to the C struct and produces garbage. Use manual field extraction via `Id()`, `CodecPar()`, `TimeBase()`, etc. (see `profile/schema/stream.go`).
+1. **Stream JSON Marshaling**: `AVStream.MarshalJSON` delegates to the C struct and produces garbage. Use manual field extraction via `Id()`, `CodecPar()`, `TimeBase()`, etc. (see `profile/stream.go`).
 2. **AVStream API naming**: methods are `Id()` not `ID()`; use `AVCodecID.Name()`, not `AVCodec_get_name()`.
 3. **AV_NOPTS_VALUE**: cast to `int64` for comparisons: `pts != int64(ff.AV_NOPTS_VALUE)`.
 4. **Audio Channel Layouts**: modern FFmpeg uses the `AVChannelLayout` struct, not legacy channel-mask integers.
@@ -89,6 +82,6 @@ There is currently no automatic per-extension heuristic (e.g. auto-tuning MPEG-T
 
 ## File Conventions
 
-- `schema/` packages (such as `profile/schema/` and `task/schema/`) define request/response types
+- `profile/` and `graph/schema/` define the types which are stored as JSON
 - FFmpeg C types are prefixed with `AV` (`AVCodec`, `AVFormatContext`, `AVFrame`); Go wrappers omit the prefix (`reader.Reader`, `reader.Decoder`, `frame.AudioFrame` wraps `AVFrame`)
 - Metadata keys use a `namespace:name` convention (e.g. `exif:DateTimeOriginal`, `tiff:Make`, `artwork:thumbnail`) - see `gomedia.Metadata.Key()`

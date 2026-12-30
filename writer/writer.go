@@ -25,9 +25,9 @@ import (
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	fileurl "github.com/mutablelogic/go-media/internal/fileurl"
-	profile "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	types "github.com/mutablelogic/go-server/pkg/types"
+	types "github.com/mutablelogic/go-media/internal/types"
 )
 
 //////////////////////////////////////////////////////////////////////////////
@@ -365,7 +365,7 @@ func (writer *Writer) open() (*Writer, error) {
 		// Create stream
 		stream := ff.AVFormat_new_stream(writer.output, profile.Codec().Context())
 		if stream == nil {
-			result = errors.Join(result, gomedia.ErrInternalError.Withf("failed to allocate stream for profile %q", profile.UUID()))
+			result = errors.Join(result, gomedia.ErrInternalError.Withf("failed to allocate stream %d", id))
 			continue
 		} else {
 			// Its index is 0...n-1, whatever its id is

@@ -109,9 +109,9 @@ jobs:
           if-no-files-found: error
           archive: false
 
-  # The runtime images, and gomedia, built on the dev image linux-libraries
-  # published, so the libraries aren't built again. Each week, when
-  # linux-libraries doesn't run, the runtime images are built again
+  # The runtime images, which are checked with a program built on the dev image
+  # linux-libraries published, so the libraries aren't built again. Each week,
+  # when linux-libraries doesn't run, the runtime images are built again
   linux:
     name: Build Linux ${{ matrix.license }} ${{ matrix.arch }} images
     needs: linux-libraries
@@ -165,6 +165,26 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # A program linked with the libraries, built on the dev image and run on
+      # the runtime image, before that's published
+      - name: Check the runtime image
+        if: github.event_name != 'schedule'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: etc/docker/Dockerfile.linux
+          target: linkcheck
+          platforms: linux/${{ matrix.arch }}
+          pull: true
+          push: false
+          build-args: |
+            OS=linux
+            ARCH=${{ matrix.arch }}
+            LICENSE=${{ matrix.license }}
+            SPDX=${{ matrix.spdx }}
+            SOURCE=${{ github.server_url }}/${{ github.repository }}
+            DEV=ghcr.io/${{ github.repository_owner }}/go-media:${{ steps.version.outputs.tag }}-${{ matrix.license }}-dev-linux-${{ matrix.arch }}
+
       # The packages to run with, on the latest Debian image
       - name: Build and publish the runtime image
         uses: docker/build-push-action@v7
@@ -183,30 +203,11 @@ jobs:
             SPDX=${{ matrix.spdx }}
             SOURCE=${{ github.server_url }}/${{ github.repository }}
 
-      # gomedia, built on the dev image and run on the runtime image, with
-      # FFmpeg's GPL license, so its encoders are included
-      - name: Build and publish the gomedia image
-        if: github.event_name != 'schedule' && matrix.license == 'gpl'
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: etc/docker/Dockerfile.linux
-          target: gomedia
-          platforms: linux/${{ matrix.arch }}
-          push: true
-          tags: ghcr.io/${{ github.repository_owner }}/gomedia:${{ steps.version.outputs.tag }}-linux-${{ matrix.arch }}
-          build-args: |
-            OS=linux
-            ARCH=${{ matrix.arch }}
-            LICENSE=${{ matrix.license }}
-            SPDX=${{ matrix.spdx }}
-            SOURCE=${{ github.server_url }}/${{ github.repository }}
-            DEV=ghcr.io/${{ github.repository_owner }}/go-media:${{ steps.version.outputs.tag }}-${{ matrix.license }}-dev-linux-${{ matrix.arch }}
-
-  # gomedia, built with the gpl libraries from windows-libraries, so the
-  # image has the libraries which are published, and they're only built once
+  # A program linked with the gpl libraries from windows-libraries, which is run
+  # in Windows Server Core, to check that they, and MSYS2's DLLs, are all it
+  # needs
   windows:
-    name: Build Windows image
+    name: Check the Windows libraries
     if: github.event_name != 'schedule'
     needs: windows-libraries
     runs-on: windows-2022
@@ -257,64 +258,31 @@ jobs:
             mingw-w64-ucrt-x86_64-aom
             mingw-w64-ucrt-x86_64-dav1d
 
-      - name: Build gomedia.exe
+      - name: Build linkcheck.exe
         shell: msys2 {0}
         # The libraries are unpacked into build/install, with their stamps,
-        # so make doesn't build them again. The cmd target doesn't itself
-        # depend on the library-build targets (it only checks for them via
-        # pkg-config to set feature tags), so they're made explicitly first,
-        # which checks the stamps - see the same note on test.yaml.
-        # This project's own libraries are static, but gomedia.exe links
-        # MSYS2's dynamically, such as libstdc++, OpenSSL, aom and dav1d, so
-        # each DLL of MSYS2's which it needs, or which those need, is copied
-        # alongside it for Dockerfile.windows to package together. ldd lists
-        # them all, and Windows' own, which aren't copied.
+        # so make doesn't build them again. They're static, but link MSYS2's
+        # dynamically, such as libstdc++, OpenSSL, aom and dav1d, so each DLL
+        # of MSYS2's which the program needs, or which those need, is copied
+        # alongside it. ldd lists them all, and Windows' own, which aren't
+        # copied.
         run: |
           unzip -q "$(find build/download -name 'go-media-*-gpl-windows-amd64.zip' -type f | head -1)" -d build/install
-          make ffmpeg chromaprint libexif libraw libheif libfvad
-          make cmd
-          ldd build/gomedia.exe | awk -v dir="$MINGW_PREFIX/" 'index($3, dir) == 1 { print $3 }' | sort -u | xargs cp -v -t build/
+          make linkcheck
+          ldd build/linkcheck/linkcheck.exe | awk -v dir="$MINGW_PREFIX/" 'index($3, dir) == 1 { print $3 }' | sort -u | xargs cp -v -t build/linkcheck/
 
-      - name: Verify Windows container engine
+      # It doesn't start when a DLL it links with isn't there
+      - name: Run linkcheck.exe in Windows Server Core
         shell: pwsh
         run: |
           $containerOS = docker info --format '{{.OSType}}'
           if ($containerOS -ne 'windows') {
             throw "Expected a Windows container engine, got '$containerOS'."
           }
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and publish Windows image
-        shell: pwsh
-        run: |
-          $repository = "ghcr.io/$($env:GITHUB_REPOSITORY_OWNER)/gomedia".ToLowerInvariant()
-          $source = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
-          $refTag = $env:GITHUB_REF_NAME -replace '[^A-Za-z0-9_.-]', '-'
-          $imageTag = "${repository}:${refTag}-windows-ltsc2022"
-
-          $buildArgs = @('build', '--file', 'etc/docker/Dockerfile.windows', '--build-arg', "SOURCE=$source")
-          $buildArgs += @('--tag', $imageTag)
-          $buildArgs += '.'
-          docker @buildArgs
+          docker run --rm --volume "${PWD}\build\linkcheck:C:\linkcheck" mcr.microsoft.com/windows/servercore:ltsc2022 C:\linkcheck\linkcheck.exe
           if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-          # gomedia.exe doesn't start when a DLL it links with isn't in the
-          # image, so it's run before the image is published
-          docker run --rm $imageTag --version
-          if ($LASTEXITCODE -ne 0) {
-            Write-Error "gomedia.exe doesn't start in the image: exit code $LASTEXITCODE" -ErrorAction Continue
+            Write-Error "linkcheck.exe doesn't start in the image: exit code $LASTEXITCODE" -ErrorAction Continue
             exit 1
-          }
-          docker push $imageTag
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
           }
 
   # The Windows libraries, with their headers and pkg-config files, built
@@ -455,8 +423,8 @@ jobs:
 
   manifest:
     name: Publish multi-platform tags
-    needs: [linux, windows]
-    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.windows.result != 'failure' }}
+    needs: linux
+    if: ${{ !cancelled() && needs.linux.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Set up Docker Buildx
@@ -470,9 +438,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # The libraries' images, as go-media:<version>-<license>-dev and
-      # go-media:<version>-<license>-runtime, for amd64 and arm64, and the
-      # gomedia image, as gomedia:<version>, and gomedia:latest for a release,
-      # for Linux and Windows
+      # go-media:<version>-<license>-runtime, for amd64 and arm64
       - name: Create the manifests
         shell: bash
         env:
@@ -500,16 +466,3 @@ jobs:
                 "$libraries:$tag-$license-$kind-linux-arm64"
             done
           done
-
-          # latest is only moved by a release, not by a branch run by hand
-          if [ "$EVENT_NAME" != schedule ]; then
-            image="ghcr.io/${IMAGE_OWNER,,}/gomedia"
-            tags=(--tag "$image:$tag")
-            if [ "$EVENT_NAME" = release ]; then
-              tags+=(--tag "$image:latest")
-            fi
-            docker buildx imagetools create "${tags[@]}" \
-              "$image:$tag-linux-amd64" \
-              "$image:$tag-linux-arm64" \
-              "$image:$tag-windows-ltsc2022"
-          fi

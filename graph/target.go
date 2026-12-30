@@ -11,7 +11,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	schema "github.com/mutablelogic/go-media/graph/schema"
-	profile "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
 )
@@ -47,6 +47,14 @@ const rateTolerance = 1e-4
 // audio streams, or video streams, when its writer was made without them. The
 // profile's an *AudioProfile or *VideoProfile, and what it doesn't set, such
 // as the size, comes from what the graph produces.
+//
+// That includes the color space and range of video. Its color primaries and
+// transfer are those of the source of its frames, which for a filter with more
+// than one input, such as "overlay", is its main one. They aren't known after a
+// filter which may change them, such as "zscale", or which combines sources which
+// aren't the same, such as "hstack": set them in the profile. Frames are
+// converted to a color space or range which the profile sets, but its primaries
+// and transfer only say what they are.
 func WithProfile(p profile.Profile) TargetOpt {
 	return func(o *targetOpts) error {
 		var media schema.MediaType
@@ -153,7 +161,8 @@ func (e *encoding) codec() *ff.AVCodec {
 }
 
 // limit sets the formats a buffer sink takes, so that FFmpeg converts to
-// them: the profile's, or those which its encoder takes. Its size, frame rate,
+// them: the profile's, or those which its encoder takes. A color space or
+// range which the profile sets is converted to as well. Its size, frame rate,
 // sample rate and channel layout aren't converted when the profile sets them.
 func (e *encoding) limit(sink *ff.AVFilterContext) error {
 	obj, par, codec := unsafe.Pointer(sink), e.profile.Par(), e.codec()
@@ -165,6 +174,16 @@ func (e *encoding) limit(sink *ff.AVFilterContext) error {
 			formats = slices.DeleteFunc(slices.Clone(all), ff.AVUtil_pix_fmt_is_hwaccel)
 			if len(formats) == 0 && len(all) > 0 {
 				return fmt.Errorf("%s only encodes a device's frames", codec.Name())
+			}
+		}
+		if space := par.ColorSpace(); space != ff.AVCOL_SPC_UNSPECIFIED {
+			if err := ff.AVUtil_opt_set_array_int(obj, "colorspaces", []int{int(space)}, ff.AV_OPT_SEARCH_CHILDREN); err != nil {
+				return err
+			}
+		}
+		if r := par.ColorRange(); r != ff.AVCOL_RANGE_UNSPECIFIED {
+			if err := ff.AVUtil_opt_set_array_int(obj, "colorranges", []int{int(r)}, ff.AV_OPT_SEARCH_CHILDREN); err != nil {
+				return err
 			}
 		}
 		if len(formats) == 0 {
@@ -328,6 +347,18 @@ func (e *encoding) schema(pad schema.Pad) schema.TargetProfile {
 		p.Format.Width, p.Format.Height = par.Width(), par.Height()
 		p.Format.PixelFormat = ff.AVUtil_get_pix_fmt_name(par.PixelFormat())
 		p.Format.SampleAspectRatio = rational(par.SampleAspectRatio())
+		if v := par.ColorSpace(); v != ff.AVCOL_SPC_UNSPECIFIED {
+			p.Format.ColorSpace = ff.AVUtil_color_space_name(v)
+		}
+		if v := par.ColorRange(); v != ff.AVCOL_RANGE_UNSPECIFIED {
+			p.Format.ColorRange = ff.AVUtil_color_range_name(v)
+		}
+		if v := par.ColorPrimaries(); v != ff.AVCOL_PRI_UNSPECIFIED {
+			p.Format.ColorPrimaries = ff.AVUtil_color_primaries_name(v)
+		}
+		if v := par.ColorTransfer(); v != ff.AVCOL_TRC_UNSPECIFIED {
+			p.Format.ColorTransfer = ff.AVUtil_color_transfer_name(v)
+		}
 		if tb != nil {
 			p.Format.FrameRate = rational(ff.AVUtil_rational_invert(*tb))
 		}

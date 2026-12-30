@@ -6,7 +6,7 @@ import (
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
-	types "github.com/mutablelogic/go-server/pkg/types"
+	types "github.com/mutablelogic/go-media/internal/types"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -54,6 +54,8 @@ type Format struct {
 	FrameRate         string    `json:"frame_rate,omitempty" help:"Frames a second, for video to a target, when it's known." example:"25/1"`
 	ColorSpace        string    `json:"color_space,omitempty" help:"Color space of video, when it's known." example:"bt709"`
 	ColorRange        string    `json:"color_range,omitempty" help:"Color range of video, when it's known." example:"tv"`
+	ColorPrimaries    string    `json:"color_primaries,omitempty" help:"Color primaries of video, for a target, when they're known." example:"bt709"`
+	ColorTransfer     string    `json:"color_transfer,omitempty" help:"Color transfer of video, for a target, when it's known." example:"bt709"`
 	SampleRate        int       `json:"sample_rate,omitempty" help:"Samples a second, for audio." example:"48000"`
 	SampleFormat      string    `json:"sample_format,omitempty" help:"Sample format of audio." example:"fltp"`
 	ChannelLayout     string    `json:"channel_layout,omitempty" help:"Channel layout of audio." example:"stereo"`
