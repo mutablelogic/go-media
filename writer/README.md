@@ -135,7 +135,12 @@ func create(path string) (*writer.Writer, error) {
 | `mp4` | `mov_text` |
 | `matroska` | `srt` or `ass` |
 
-Every subtitle has the default style, so [copy](#copying) those of an ASS file to keep its own.
+A subtitle without an end is shown until the next one, or for five seconds if it's the last. It's written once the
+next is encoded, and one without any `Rects` clears the screen.
+
+Every subtitle has the default style, and a screen of 384x288, which the positions and sizes in ASS events are
+relative to. [Copy](#copying) the subtitles of an ASS file, as those which are positioned for another size may be
+off the screen when they're encoded.
 
 ## Copying
 

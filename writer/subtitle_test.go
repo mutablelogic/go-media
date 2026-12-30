@@ -1,9 +1,14 @@
 package writer_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,6 +129,161 @@ func TestWriter_EncodeSubtitles_escape(t *testing.T) {
 		data, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Contains(t, string(data), test.want)
+	}
+}
+
+// encodeText writes subtitles of plain text, each with a start and end in milliseconds
+func encodeText(t *testing.T, w *writer.Writer, at int64, text string, end uint32) {
+	t.Helper()
+	sub := ff.NewSubtitle(at * 1000)
+	require.NoError(t, sub.SetText(text, 0, end))
+	f := frame.NewSubtitleFrame(0, sub)
+	defer f.Close()
+	require.NoError(t, w.Encode(f))
+}
+
+// text returns the text of an ASS event
+func text(event string) string {
+	return strings.SplitN(event, ",", 9)[8]
+}
+
+// Plain text is read back as it was, with a space on an empty line
+func TestWriter_EncodeSubtitles_markup(t *testing.T) {
+	for _, format := range []string{"srt", "webvtt"} {
+		for _, test := range []struct{ text, want string }{
+			{"if a < b & c > d", "if a < b & c > d"},
+			{"one\n\ntwo\n\n", "one\\N\u00a0\\Ntwo"},
+			{"\n\none", "\u00a0\\N\u00a0\\None"},
+			{"a <i>b</i> <<c>> &lt;", "a <i>b</i> <<c>> &lt;"},
+		} {
+			path := filepath.Join(t.TempDir(), "a."+format)
+			w := createSubtitles(t, path, format, format)
+			encodeText(t, w, 0, test.text, 1000)
+			encodeText(t, w, 2000, "next", 1000)
+			require.NoError(t, w.Close())
+			got := readSubtitles(t, path, nil)
+			require.Len(t, got, 2, "%s: %q", format, test.text)
+			assert.Equal(t, test.want, strings.ReplaceAll(text(got[0].text), "\u2060", ""), format)
+			assert.Equal(t, "next", text(got[1].text))
+		}
+	}
+
+	// An event's codes aren't text
+	path := filepath.Join(t.TempDir(), "a.vtt")
+	w := createSubtitles(t, path, "webvtt", "webvtt")
+	sub := ff.NewSubtitle(0)
+	require.NoError(t, sub.SetASS(`0,0,Default,,0,0,0,,{\c&HFFFFFF&}a {\i1}<b>{\i0}\N{\pos(1,2)}\N&`, 0, 1000))
+	f := frame.NewSubtitleFrame(0, sub)
+	require.NoError(t, w.Encode(f))
+	require.NoError(t, f.Close())
+	require.NoError(t, w.Close())
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "a <i>&lt;b&gt;</i>\n\u00a0\n&amp;\n")
+}
+
+// A subtitle without an end is shown until the next one, and the last for five seconds
+func TestWriter_EncodeSubtitles_end(t *testing.T) {
+	for _, unknown := range []uint32{0, math.MaxUint32} {
+		for _, format := range []string{"srt", "webvtt", "ass", "matroska"} {
+			path := filepath.Join(t.TempDir(), "a."+format)
+			codec := format
+			if format == "matroska" {
+				codec = "ass"
+			}
+			w := createSubtitles(t, path, format, codec)
+			encodeText(t, w, 1000, "a", unknown)
+			encodeText(t, w, 1000, "b", unknown)
+			encodeText(t, w, 1000, "c", 500)
+			encodeText(t, w, 3000, "d", 1000)
+			encodeText(t, w, 5000, "e", unknown)
+
+			// Nothing is shown from here
+			f := frame.NewSubtitleFrame(0, ff.NewSubtitle(6_000_000))
+			require.NoError(t, w.Encode(f))
+			encodeText(t, w, 8000, "f", unknown)
+			require.NoError(t, w.Close())
+
+			var got []subtitle
+			for _, s := range readSubtitles(t, path, nil) {
+				got = append(got, subtitle{s.at / time.Millisecond, s.duration / time.Millisecond, text(s.text)})
+			}
+			assert.Equal(t, []subtitle{{1000, 2000, "a"}, {1000, 2000, "b"}, {1000, 500, "c"}, {3000, 1000, "d"}, {5000, 1000, "e"}, {8000, 5000, "f"}}, got, format)
+		}
+	}
+}
+
+// Events have their own numbers in the stream, whatever those they had
+func TestWriter_EncodeSubtitles_number(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.mkv")
+	w := createSubtitles(t, path, "matroska", "ass")
+	for i := range 3 {
+		sub := ff.NewSubtitle(int64(i) * 1_000_000)
+		require.NoError(t, sub.SetASS("0,2,Default,,0,0,0,,a, b", 0, 1000))
+		f := frame.NewSubtitleFrame(0, sub)
+		require.NoError(t, w.Encode(f))
+		require.NoError(t, f.Close())
+	}
+	require.NoError(t, w.Close())
+	for i, s := range readSubtitles(t, path, nil) {
+		assert.Equal(t, fmt.Sprintf("%d,2,Default,,0,0,0,,a, b", i), s.text)
+	}
+}
+
+// pgs returns a Blu-ray subtitle file with a picture at one second, and nothing at three
+func pgs() []byte {
+	var file bytes.Buffer
+	segment := func(at uint32, kind byte, data ...byte) {
+		file.WriteString("PG")
+		binary.Write(&file, binary.BigEndian, []uint32{at * 90000, 0})
+		file.WriteByte(kind)
+		binary.Write(&file, binary.BigEndian, uint16(len(data)))
+		file.Write(data)
+	}
+	line := []byte{1, 1, 1, 1, 1, 1, 1, 1, 0, 0}
+	object := bytes.Repeat(line, 8)
+	const width, height = 720 >> 8, 576 >> 8
+	const w, h = 720 & 0xff, 576 & 0xff
+	segment(1, 0x16, width, w, height, h, 0x10, 0, 1, 0x80, 0, 0, 1, 0, 0, 0, 0, 0, 16, 0, 16)
+	segment(1, 0x17, 1, 0, 0, 16, 0, 16, 0, 8, 0, 8)
+	segment(1, 0x14, 0, 0, 1, 235, 128, 128, 255)
+	segment(1, 0x15, append([]byte{0, 0, 0, 0xc0, 0, 0, byte(len(object) + 4), 0, 8, 0, 8}, object...)...)
+	segment(1, 0x80)
+	segment(3, 0x16, width, w, height, h, 0x10, 0, 2, 0, 0, 0, 0)
+	segment(3, 0x17, 1, 0, 0, 16, 0, 16, 0, 8, 0, 8)
+	segment(3, 0x80)
+	return file.Bytes()
+}
+
+// A picture's end isn't known until it's cleared
+func TestEncoder_Subtitles_pictures(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.sup")
+	require.NoError(t, os.WriteFile(path, pgs(), 0o644))
+	for codec, want := range map[string][][2]int64{
+		"dvdsub": {{1000, 2000}},
+		"dvbsub": {{1000, 0}, {3000, 0}},
+	} {
+		var got [][2]int64
+		encoder, err := writer.NewEncoder(func(p *ff.AVPacket) error {
+			if p != nil {
+				got = append(got, [2]int64{p.Pts(), p.Duration()})
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		p, err := profile.NewSubtitleProfile(codec)
+		require.NoError(t, err)
+		require.NoError(t, encoder.Add(0, p))
+		r, err := reader.Open(path)
+		require.NoError(t, err)
+		decoder, err := reader.NewDecoder(encoder.Encode)
+		require.NoError(t, err)
+		require.NoError(t, decoder.Add(0))
+		require.NoError(t, r.Decode(context.Background(), nil, decoder))
+		require.NoError(t, encoder.Flush(0))
+		require.NoError(t, encoder.Close())
+		require.NoError(t, r.Close())
+		assert.Equal(t, want, got, codec)
 	}
 }
 

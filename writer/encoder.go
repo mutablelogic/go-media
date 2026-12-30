@@ -2,9 +2,10 @@ package writer
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -57,6 +58,10 @@ Style: Default,Arial,16,&Hffffff,&Hffffff,&H0,&H0,0,0,0,0,100,100,0,0,1,1,0,2,10
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `
 
+// subtitleLast is how long the last subtitle is shown for, in milliseconds, when it has
+// no end. Any other without one is shown until the next.
+const subtitleLast = 5000
+
 // assText and plainText escape plain text as that of an ASS event, for the ASS
 // encoders and for others. Backslashes are followed by a word joiner, which isn't
 // visible, as FFmpeg's own decoders do, so they aren't taken as a code. Only ASS has an
@@ -66,6 +71,17 @@ var (
 	plainText = strings.NewReplacer("{\\", "{\u2060\\\u2060", "\\N", "\\\u2060N", "\\n", "\\\u2060n", "\r\n", "\\N", "\n", "\\N")
 )
 
+// subtitles are those of a stream which are being encoded
+type subtitles struct {
+	events int              // The number of subtitles encoded
+	held   []subtitlePacket // Those after one whose end isn't known yet, in order
+}
+
+type subtitlePacket struct {
+	*ff.AVPacket
+	open bool // It has no duration yet
+}
+
 // Encoder is a standalone, muxer-agnostic collection of codec encoders keyed
 // by caller-chosen stream ID. Unlike Writer, it never creates an AVStream or
 // AVFormatContext, so each codec context here has no muxer-owned AVStream to
@@ -73,9 +89,9 @@ var (
 // Close().
 type Encoder struct {
 	sync.RWMutex
-	codecs map[int]*ff.AVCodecContext
-	events map[int]int // The number of subtitles encoded for each stream
-	fn     PacketFn
+	codecs    map[int]*ff.AVCodecContext
+	subtitles map[int]*subtitles
+	fn        PacketFn
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -88,7 +104,7 @@ func NewEncoder(fn PacketFn) (*Encoder, error) {
 	if fn == nil {
 		return nil, gomedia.ErrBadParameter.With("nil callback function")
 	}
-	return &Encoder{codecs: make(map[int]*ff.AVCodecContext), events: make(map[int]int), fn: fn}, nil
+	return &Encoder{codecs: make(map[int]*ff.AVCodecContext), subtitles: make(map[int]*subtitles), fn: fn}, nil
 }
 
 // Add opens a codec context for streamID from the given profile. Codec-
@@ -140,6 +156,7 @@ func (e *Encoder) Add(streamID int, p profile.Profile, flags ...ff.AVCodecFlag) 
 			ff.AVCodec_free_context(ctx)
 			return err
 		}
+		e.subtitles[streamID] = new(subtitles)
 	}
 
 	// Apply any codec flags before opening the codec context
@@ -171,7 +188,8 @@ func (e *Encoder) Add(streamID int, p profile.Profile, flags ...ff.AVCodecFlag) 
 	return nil
 }
 
-// Close releases every codec context this Encoder owns.
+// Close releases every codec context this Encoder owns, and any subtitle which
+// hasn't been flushed.
 func (e *Encoder) Close() error {
 	e.Lock()
 	defer e.Unlock()
@@ -179,7 +197,12 @@ func (e *Encoder) Close() error {
 	for _, ctx := range e.codecs {
 		ff.AVCodec_free_context(ctx)
 	}
-	e.codecs = nil
+	for _, s := range e.subtitles {
+		for _, packet := range s.held {
+			ff.AVCodec_packet_free(packet.AVPacket)
+		}
+	}
+	e.codecs, e.subtitles = nil, nil
 	return nil
 }
 
@@ -193,7 +216,9 @@ func (e *Encoder) Close() error {
 // f must be an *frame.AudioFrame or *frame.VideoFrame for a stream Added
 // from an audio/video profile, or a *frame.SubtitleFrame for a stream Added
 // from a subtitle profile - FFmpeg encodes subtitles via a completely
-// separate, legacy API with no send/receive buffering.
+// separate, legacy API with no send/receive buffering. A subtitle which has no end
+// is shown until the next one, so its packet is only passed on with that one, or by
+// Flush.
 func (e *Encoder) Encode(f frame.Frame) error {
 	if f == nil {
 		return gomedia.ErrBadParameter.With("nil frame")
@@ -216,9 +241,9 @@ func (e *Encoder) Encode(f frame.Frame) error {
 }
 
 // Flush signals end-of-stream to the codec registered for streamID and
-// passes any remaining buffered packets to the Encoder's callback. This is
-// a no-op for a subtitle stream (subtitles use a legacy API with no
-// buffering, so there is nothing to flush) and for a stream whose codec
+// passes any remaining buffered packets to the Encoder's callback. For a
+// subtitle stream, that's the last subtitle if it has no end, which is shown for five
+// seconds. This is a no-op for a stream whose codec
 // isn't actually an encoder (e.g. a StreamProfile fed to Add purely to copy
 // a demuxed stream's parameters/extradata onto the muxed output for a
 // remux - avcodec_send_frame is only valid against a real encoder context).
@@ -228,7 +253,7 @@ func (e *Encoder) Flush(streamID int) error {
 		return err
 	}
 	if ctx.CodecType() == ff.AVMEDIA_TYPE_SUBTITLE {
-		return nil
+		return e.flushSubtitles(streamID)
 	}
 	if codec := ctx.Codec(); codec == nil || !codec.IsEncoder() {
 		return nil
@@ -366,35 +391,39 @@ func (e *Encoder) drainPackets(ctx *ff.AVCodecContext, streamID int) error {
 
 // encodeSubtitle encodes sub using FFmpeg's legacy, non-streaming subtitle
 // API (one call in, at most one packet out - no send/receive buffering, so
-// unlike encode there is no flush concept and no per-call retry loop).
+// unlike encode there is no per-call retry loop).
 func (e *Encoder) encodeSubtitle(ctx *ff.AVCodecContext, streamID int, sub *ff.AVSubtitle) error {
 	// The encoders only take a subtitle which is shown from its own time, so
 	// encode one which is, with the same contents. An end which isn't known is
 	// the largest there is.
-	var duration uint32
-	if start, end := sub.StartDisplayTime(), sub.EndDisplayTime(); end > start && end != math.MaxUint32 {
-		duration = end - start
+	codec := ctx.Codec().ID()
+	start, end := sub.StartDisplayTime(), sub.EndDisplayTime()
+	open := end <= start || end == math.MaxUint32
+	if open {
+		end = math.MaxUint32
+	} else {
+		end -= start
 	}
 	shown := *sub
-	shown.SetPTS(sub.PTS() + int64(sub.StartDisplayTime())*1000)
+	shown.SetPTS(sub.PTS() + int64(start)*1000)
 	shown.SetStartDisplayTime(0)
-	shown.SetEndDisplayTime(duration)
+	shown.SetEndDisplayTime(end)
 	sub = &shown
 
-	// Plain text is converted to an ASS event, which is all the encoders take
-	e.Lock()
-	event := e.events[streamID]
-	e.events[streamID]++
-	e.Unlock()
-	if rects := sub.Rects(); len(rects) == 1 && rects[0].Type() == ff.SUBTITLE_TEXT {
-		escape := plainText
-		if id := ctx.Codec().ID(); id == ff.AV_CODEC_ID_ASS || id == ff.AV_CODEC_ID_SSA {
-			escape = assText
-		}
-		text := fmt.Sprintf("%d,0,Default,,0,0,0,,%s", event, escape.Replace(rects[0].Text()))
+	// It ends those before it which have no end. One with nothing in it only does
+	// that, other than for DVB, where it's encoded to clear the screen
+	pts := sub.PTS() / 1000
+	if sub.NumRects() == 0 && codec != ff.AV_CODEC_ID_DVB_SUBTITLE {
+		return e.writeSubtitles(streamID, pts, nil)
+	}
+
+	e.RLock()
+	event := e.subtitles[streamID].events
+	e.RUnlock()
+	if text, ok := subtitleEvent(sub, codec, event); ok {
 		sub = ff.NewSubtitle(sub.PTS())
 		defer ff.AVSubtitle_free(sub)
-		if err := sub.SetASS(text, 0, duration); err != nil {
+		if err := sub.SetASS(text, 0, end); err != nil {
 			return err
 		}
 	}
@@ -405,7 +434,7 @@ func (e *Encoder) encodeSubtitle(ctx *ff.AVCodecContext, streamID int, sub *ff.A
 		return err
 	}
 	if n == 0 {
-		return e.fn(nil)
+		return e.writeSubtitles(streamID, pts, nil)
 	}
 
 	packet := ff.AVCodec_packet_alloc()
@@ -423,18 +452,163 @@ func (e *Encoder) encodeSubtitle(ctx *ff.AVCodecContext, streamID int, sub *ff.A
 	// timebase Encoder.Add gave the codec context, and Writer.open gives the
 	// muxed AVStream, so no further rescaling is needed downstream.
 	packet.SetStreamIndex(streamID)
-	packet.SetPts(sub.PTS() / 1000)
-	packet.SetDts(sub.PTS() / 1000)
+	packet.SetPts(pts)
+	packet.SetDts(pts)
 	packet.SetTimeBase(subtitleTimeBase)
-	packet.SetDuration(int64(duration))
+	if !open {
+		packet.SetDuration(int64(end))
+	} else if codec == ff.AV_CODEC_ID_DVB_SUBTITLE {
+		// Each is shown until the next anyway, so it doesn't need to be held
+		open = false
+	}
+	return e.writeSubtitles(streamID, pts, &subtitlePacket{packet, open})
+}
 
-	err = e.fn(packet)
-	ff.AVCodec_packet_free(packet)
+// writeSubtitles ends the held packets which have no end and are before pts, adds a
+// packet which may be nil, and passes on those which are before any without an end.
+func (e *Encoder) writeSubtitles(streamID int, pts int64, packet *subtitlePacket) error {
+	e.Lock()
+	s := e.subtitles[streamID]
+	for i, held := range s.held {
+		if held.open && held.Pts() < pts {
+			held.SetDuration(pts - held.Pts())
+			s.held[i].open = false
+		}
+	}
+	if packet != nil {
+		s.held = append(s.held, *packet)
+		s.events++
+	}
+	ready := s.held
+	if i := slices.IndexFunc(s.held, func(p subtitlePacket) bool { return p.open }); i >= 0 {
+		ready = s.held[:i]
+	}
+	s.held = slices.Clone(s.held[len(ready):])
+	e.Unlock()
+	return e.passSubtitles(ready)
+}
 
-	if errors.Is(err, io.EOF) {
-		return io.EOF
-	} else if err != nil {
-		return err
+// flushSubtitles passes on the packets which are held
+func (e *Encoder) flushSubtitles(streamID int) error {
+	e.Lock()
+	s := e.subtitles[streamID]
+	ready := s.held
+	s.held = nil
+	e.Unlock()
+	if len(ready) == 0 {
+		return nil
+	}
+	for _, packet := range ready {
+		if packet.open {
+			packet.SetDuration(subtitleLast)
+		}
+	}
+	return e.passSubtitles(ready)
+}
+
+// passSubtitles passes packets to the callback, then nil, and frees them
+func (e *Encoder) passSubtitles(packets []subtitlePacket) error {
+	defer func() {
+		for _, packet := range packets {
+			ff.AVCodec_packet_free(packet.AVPacket)
+		}
+	}()
+	for _, packet := range packets {
+		if err := e.fn(packet.AVPacket); errors.Is(err, io.EOF) {
+			return io.EOF
+		} else if err != nil {
+			return err
+		}
 	}
 	return e.fn(nil)
+}
+
+// subtitleEvent returns the text of a subtitle as an ASS event for a codec, which is
+// all the encoders take, and false if it isn't one of text. The event has its own number
+// in the stream, as players leave out one whose number they've had.
+func subtitleEvent(sub *ff.AVSubtitle, codec ff.AVCodecID, event int) (string, bool) {
+	rects := sub.Rects()
+	if len(rects) != 1 {
+		return "", false
+	}
+	fields := []string{"", "0", "Default", "", "0", "0", "0", "", rects[0].Text()}
+	switch rects[0].Type() {
+	case ff.SUBTITLE_TEXT:
+		escape := plainText
+		if codec == ff.AV_CODEC_ID_ASS || codec == ff.AV_CODEC_ID_SSA {
+			escape = assText
+		}
+		fields[8] = escape.Replace(fields[8])
+	case ff.SUBTITLE_ASS:
+		if fields = strings.SplitN(rects[0].Text(), ",", 9); len(fields) != 9 {
+			return "", false
+		}
+	default:
+		return "", false
+	}
+	fields[0] = strconv.Itoa(event)
+	switch codec {
+	case ff.AV_CODEC_ID_WEBVTT:
+		fields[8] = cueText(fields[8], webvttText)
+	case ff.AV_CODEC_ID_SUBRIP:
+		fields[8] = cueText(fields[8], srtText)
+	}
+	return strings.Join(fields, ","), true
+}
+
+// webvttText and srtText escape the text of a cue. SRT has no escapes, and FFmpeg even
+// takes "< b >" as a tag, so there's a word joiner, which isn't visible, after a bracket.
+var (
+	webvttText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	srtText    = strings.NewReplacer("<", "<\u2060")
+)
+
+// cueText escapes the text of an ASS event, but not its codes, for a format where an
+// empty line ends a subtitle. Any at the end are removed, and others have a space.
+func cueText(text string, escape *strings.Replacer) string {
+	var lines []string
+	var line strings.Builder
+	empty := true
+	end := func() {
+		if empty {
+			line.WriteRune('\u00a0')
+		}
+		lines = append(lines, line.String())
+		line.Reset()
+	}
+	for text = strings.TrimRight(text, " \r\n"); text != ""; {
+		// Codes are in braces, and are in the text up to the next line
+		if strings.HasPrefix(text, "{\\") {
+			n := strings.IndexByte(text, '}') + 1
+			if n == 0 {
+				n = len(text)
+			}
+			line.WriteString(text[:n])
+			text = text[n:]
+			continue
+		}
+		if strings.HasPrefix(text, "\\N") || strings.HasPrefix(text, "\\n") {
+			end()
+			text, empty = text[2:], true
+			continue
+		}
+		n := len(text)
+		for _, code := range []string{"{\\", "\\N", "\\n"} {
+			if i := strings.Index(text, code); i >= 0 {
+				n = min(n, i)
+			}
+		}
+		line.WriteString(escape.Replace(text[:n]))
+		empty = empty && strings.TrimSpace(text[:n]) == ""
+		text = text[n:]
+	}
+
+	// Codes on empty lines at the end only close others, which the encoders do
+	if !empty {
+		end()
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "\u00a0" {
+		lines = lines[:len(lines)-1]
+	}
+	return strings.Join(lines, "\\N")
 }
