@@ -68,6 +68,10 @@ const flushTime = 2 * time.Second
 // frame, so cancelling waits for one, and the frames in the graph aren't
 // passed on.
 //
+// When it's cancelled, and the output is complete, the error is ctx.Err() itself.
+// Any other error, such as from completing a file, is joined to it, so a program
+// which is stopped by cancelling it has an error to report when they're not equal.
+//
 // Writers are closed when the graph stops, so their output is complete. To run
 // it again, replace the targets which have writers: a source is read from its
 // start, which is an error when it ended and can't seek.
@@ -91,7 +95,11 @@ func (g *Graph) Run(ctx context.Context) (result error) {
 	}
 
 	// Also when a target's function panics
-	defer func() { result = errors.Join(result, g.stop(r)) }()
+	defer func() {
+		if err := g.stop(r); err != nil {
+			result = errors.Join(result, err)
+		}
+	}()
 	return r.loop(ctx)
 }
 
@@ -228,7 +236,10 @@ func (r *run) loop(ctx context.Context) error {
 	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return errors.Join(err, r.flush())
+			if ferr := r.flush(); ferr != nil {
+				return errors.Join(err, ferr)
+			}
+			return err
 		}
 
 		// Ask for a frame for the target which is furthest behind

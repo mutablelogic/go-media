@@ -16,9 +16,12 @@ import (
 //////////////////////////////////////////////////////////////////////////////
 // TYPES
 
+// Packet is a packet of a stream, as it's stored in a file, before it's decoded
+type Packet = ff.AVPacket
+
 // PacketFn is called for each packet read by Reader.Decode. Returning io.EOF
 // stops decoding early without being treated as an error.
-type PacketFn func(*ff.AVPacket) error
+type PacketFn func(*Packet) error
 
 // FrameFn is called for each frame a Decoder produces - an *frame.AudioFrame
 // or *frame.VideoFrame for audio/video streams, or a *frame.SubtitleFrame

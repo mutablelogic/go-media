@@ -13,6 +13,8 @@ import (
 ////////////////////////////////////////////////////////////////////////////////
 // TYPES
 
+// CodecType is what a codec, a profile or a stream is for: Audio, Video or
+// Subtitle, or another of FFmpeg's media types, such as data
 type CodecType ff.AVMediaType
 
 // CodecMeta identifies a codec - its name, human-readable description, and
@@ -44,6 +46,15 @@ type CodecList []*Codec
 type CodecGetRequest struct {
 	IsEncoder *bool `json:"is_encoder,omitempty"` // Prefer an encoder (true) or decoder (false); tries an encoder then a decoder if omitted
 }
+
+////////////////////////////////////////////////////////////////////////////////
+// GLOBALS
+
+const (
+	Audio    = CodecType(ff.AVMEDIA_TYPE_AUDIO)
+	Video    = CodecType(ff.AVMEDIA_TYPE_VIDEO)
+	Subtitle = CodecType(ff.AVMEDIA_TYPE_SUBTITLE)
+)
 
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE

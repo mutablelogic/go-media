@@ -233,14 +233,6 @@ func TestImage_Unsupported(t *testing.T) {
 	// 4x4, but a 4:1:0 image subsamples it 4x2
 	assert.Error(t, f.FromImage(image.NewPaletted(image.Rect(0, 0, 4, 4), nil)))
 	assert.Error(t, f.FromImage(image.NewYCbCr(image.Rect(0, 0, 4, 4), image.YCbCrSubsampleRatio410)))
-
-	// A pixel format which isn't supported
-	f.SetPixFmt(ff.AV_PIX_FMT_NV12)
-	f.SetWidth(4)
-	f.SetHeight(4)
-	require.NoError(t, f.AllocateBuffers())
-	_, err = f.Image()
-	assert.Error(t, err)
 }
 
 func TestRGB24(t *testing.T) {

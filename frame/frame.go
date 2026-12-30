@@ -1,6 +1,8 @@
 package frame
 
 import (
+	"time"
+
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
@@ -128,6 +130,22 @@ func (f *mediaFrame) AllocateBuffers() error {
 // buffer from the first call.
 func (f *mediaFrame) MakeWritable() error {
 	return ff.AVUtil_frame_make_writable(f.AVFrame)
+}
+
+// Time returns when the frame is presented, in its stream's own timestamps, which
+// may not start at zero, and whether it's known
+func (f *mediaFrame) Time() (time.Duration, bool) {
+	// The decoder's estimate is only for a frame without a pts. It's in the
+	// timebase of the frame as it was decoded, which isn't its own any more
+	// once it's been filtered or resampled
+	ts, timebase := f.Pts(), f.TimeBase()
+	if ts == int64(ff.AV_NOPTS_VALUE) {
+		ts = f.BestEffortTs()
+	}
+	if ts == int64(ff.AV_NOPTS_VALUE) || timebase.Num() <= 0 || timebase.Den() <= 0 {
+		return 0, false
+	}
+	return time.Duration(ff.AVUtil_rational_rescale_q(ts, timebase, ff.AVUtil_rational(1, int(time.Second)))), true
 }
 
 // realloc unreferences the frame's buffers, so it can be allocated again,

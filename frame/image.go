@@ -16,6 +16,7 @@ type ImageOpt func(*imageOpts) error
 
 type imageOpts struct {
 	scale         bool // whether the image is scaled, with square pixels
+	rgb           bool // whether the image is converted to RGB
 	width, height int  // size, either of which can be zero to keep the aspect ratio
 }
 
@@ -68,6 +69,16 @@ func WithImageSize(width, height int) ImageOpt {
 	}
 }
 
+// WithRGB returns an image of the frame which is converted to RGB, by its color
+// space and range. Without it, an image of YUV video has the frame's own values,
+// which Go takes to be those of a JPEG, so its colors aren't quite right.
+func WithRGB() ImageOpt {
+	return func(o *imageOpts) error {
+		o.rgb = true
+		return nil
+	}
+}
+
 // DisplaySize returns the size the frame is displayed at, with square
 // pixels: its size with its sample aspect ratio (the width of a pixel
 // divided by its height) applied to its width. An unknown or invalid ratio
@@ -84,16 +95,22 @@ func (f *VideoFrame) DisplaySize() (int, int) {
 // Image returns an image of the frame. Without options, it shares the
 // frame's pixels, so it's only valid until the frame is closed or reused.
 // With WithSquarePixels or WithImageSize, it's a copy, scaled so its pixels
-// are square. The pixel format is one of RGBA, GRAY8, RGB24, or a planar YUV
-// format (YUV411P, YUV420P, YUV422P, YUV440P or YUV444P); convert other
-// formats first, such as with a writer.Resampler. An RGBA frame is an
-// *image.NRGBA, as FFmpeg's alpha isn't premultiplied.
+// are square.
+//
+// It's an *image.NRGBA for RGBA, as FFmpeg's alpha isn't premultiplied, an
+// *image.Gray for GRAY8, an *RGB24 for RGB24, or an *image.YCbCr for a planar YUV
+// format (YUV411P, YUV420P, YUV422P, YUV440P or YUV444P). WithRGB, or any other
+// pixel format, returns a copy which is converted: an *RGB24, or an *image.NRGBA
+// when it has alpha.
 func (f *VideoFrame) Image(opt ...ImageOpt) (image.Image, error) {
 	var o imageOpts
 	for _, fn := range opt {
 		if err := fn(&o); err != nil {
 			return nil, err
 		}
+	}
+	if o.rgb || !f.viewable() {
+		return f.rgb(o)
 	}
 	img, err := f.view()
 	if err != nil || !o.scale {
@@ -128,6 +145,99 @@ func (f *VideoFrame) Image(opt ...ImageOpt) (image.Image, error) {
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - IMAGE
+
+// viewable returns whether view returns an image of the frame's pixel format
+func (f *VideoFrame) viewable() bool {
+	switch f.PixFmt() {
+	case ff.AV_PIX_FMT_RGBA, ff.AV_PIX_FMT_GRAY8, ff.AV_PIX_FMT_RGB24:
+		return true
+	}
+	_, exists := yuvSubsampleRatio[f.PixFmt()]
+	return exists
+}
+
+// rgb returns an image which is converted to RGB, and scaled when the options
+// have it
+func (f *VideoFrame) rgb(o imageOpts) (image.Image, error) {
+	if f.PixFmt() == ff.AV_PIX_FMT_NONE || ff.AVUtil_pix_fmt_is_hwaccel(f.PixFmt()) {
+		return nil, gomedia.ErrNotImplemented.Withf("unsupported pixel format: %v", f.PixFmt())
+	}
+	if !ff.AVUtil_frame_is_allocated(f.AVFrame) {
+		return nil, gomedia.ErrBadParameter.With("frame has no pixels")
+	}
+	pixfmt := ff.AV_PIX_FMT_RGB24
+	if ff.AVUtil_pix_fmt_has_alpha(f.PixFmt()) {
+		pixfmt = ff.AV_PIX_FMT_RGBA
+	}
+	w, h := f.Width(), f.Height()
+	if o.scale {
+		dw, dh := f.DisplaySize()
+		if dw <= 0 || dh <= 0 {
+			return nil, gomedia.ErrBadParameter.Withf("frame has no size")
+		}
+		w, h = fitSize(dw, dh, o.width, o.height)
+	}
+	dst, err := f.convert(pixfmt, max(1, w), max(1, h))
+	if err != nil {
+		return nil, err
+	}
+	defer dst.Close()
+	img, err := dst.view()
+	if err != nil {
+		return nil, err
+	}
+	return cloneImage(img), nil
+}
+
+// convert returns a new frame of an RGB pixel format and a size. FFmpeg uses the
+// color space and range of each frame.
+func (f *VideoFrame) convert(pixfmt ff.AVPixelFormat, width, height int) (*VideoFrame, error) {
+	dst, err := NewVideoFrame(f.Stream())
+	if err != nil {
+		return nil, err
+	}
+	dst.SetPixFmt(pixfmt)
+	dst.SetWidth(width)
+	dst.SetHeight(height)
+	dst.SetColorspace(ff.AVCOL_SPC_RGB)
+	dst.SetColorRange(ff.AVCOL_RANGE_JPEG)
+
+	// Each field is converted on its own, and FFmpeg doesn't convert interlaced
+	// frames to progressive ones
+	dst.SetInterlaced(f.IsInterlaced())
+	if err := dst.AllocateBuffers(); err != nil {
+		dst.Close()
+		return nil, err
+	}
+	if err := f.convertTo(dst); err != nil {
+		dst.Close()
+		return nil, gomedia.ErrNotImplemented.Withf("can't convert %v to %v, from the color space %v: %v", f.PixFmt(), pixfmt, ff.AVUtil_color_space_name(f.Colorspace()), err)
+	}
+	return dst, nil
+}
+
+// convertTo converts the frame to another, whose format, size and buffers are set
+func (f *VideoFrame) convertTo(dst *VideoFrame) error {
+	// FFmpeg copies limited gray as if it's full range, except with this context
+	if ff.AVUtil_pix_fmt_num_components(f.PixFmt()) < 3 && f.ColorRange() == ff.AVCOL_RANGE_MPEG {
+		ctx, err := ff.SWScale_get_context_color(
+			f.Width(), f.Height(), f.PixFmt(), f.Colorspace(), f.ColorRange(),
+			dst.Width(), dst.Height(), dst.PixFmt(), dst.Colorspace(), dst.ColorRange(),
+			ff.SWS_BICUBIC,
+		)
+		if err != nil {
+			return err
+		}
+		defer ff.SWScale_free_context(ctx)
+		return ff.SWScale_scale_frame(ctx, dst.AVFrame, f.AVFrame, false)
+	}
+	ctx := ff.SWScale_alloc_context()
+	if ctx == nil {
+		return gomedia.ErrInternalError.With("failed to allocate a scaler")
+	}
+	defer ff.SWScale_free_context(ctx)
+	return ff.SWScale_scale_frame(ctx, dst.AVFrame, f.AVFrame, true)
+}
 
 // view returns an image which shares the frame's pixels
 func (f *VideoFrame) view() (image.Image, error) {
@@ -186,14 +296,7 @@ func (f *VideoFrame) FromImage(src image.Image) error {
 // isn't zero
 func (f *VideoFrame) scaledSize(width, height int) (int, int) {
 	dw, dh := f.DisplaySize()
-	switch {
-	case width == 0 && height == 0:
-		width, height = dw, dh
-	case height == 0:
-		height = (width*dh + dw/2) / dw
-	case width == 0:
-		width = (height*dw + dh/2) / dh
-	}
+	width, height = fitSize(dw, dh, width, height)
 	sx, sy := 1, 1
 	if ratio, exists := yuvSubsampleRatio[f.PixFmt()]; exists {
 		sx, sy = chromaSubsample(ratio)
@@ -336,6 +439,20 @@ func (f *VideoFrame) fromYCbCr(pixfmt ff.AVPixelFormat, src *image.YCbCr) error 
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
+
+// fitSize returns a size, where zero is what keeps the aspect ratio of the
+// displayed size, which isn't zero
+func fitSize(dw, dh, width, height int) (int, int) {
+	switch {
+	case width == 0 && height == 0:
+		return dw, dh
+	case height == 0:
+		return width, (width*dh + dw/2) / dw
+	case width == 0:
+		return (height*dw + dh/2) / dh, height
+	}
+	return width, height
+}
 
 // cloneImage returns a copy of an image which shares a frame's pixels, which
 // is one of those view returns

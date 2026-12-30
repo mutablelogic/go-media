@@ -225,6 +225,7 @@ thumbnailer/         # Finding the scenes and thumbnails of a video, using reade
 
 graph/               # Filter graphs, from readers to writers or functions
 profile/             # Codecs, formats and devices, and profiles for encoding
+log/                 # How much FFmpeg logs
 ```
 
 ## Library Images

@@ -243,6 +243,18 @@ func (r *Reader) Close() error {
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
+// FirstStream returns the index of the first stream of a type, such as
+// profile.Video, and whether there is one
+func (r *Reader) FirstStream(t profile.CodecType) (int, bool) {
+	first, exists := 0, false
+	for index, stream := range r.Streams() {
+		if stream.Type() == t && (!exists || index < first) {
+			first, exists = index, true
+		}
+	}
+	return first, exists
+}
+
 // Return the duration of the media stream, returns zero if unknown
 func (r *Reader) Duration() time.Duration {
 	if r.input == nil {
