@@ -1,0 +1,13 @@
+{
+  "nodes": [
+    {"name": "in", "type": "source"},
+    {"name": "louder", "type": "filter", "filter": "loudnorm", "options": [{"name": "I", "value": "-16"}]},
+    {"name": "rate", "type": "filter", "filter": "aresample", "options": [{"value": "44100"}]},
+    {"name": "out", "type": "target"}
+  ],
+  "links": [
+    {"from": "in:a", "to": "louder:0"},
+    {"from": "louder:0", "to": "rate:0"},
+    {"from": "rate:0", "to": "out:0"}
+  ]
+}

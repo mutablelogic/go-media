@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"image/jpeg"
 	"math"
 	"net"
@@ -24,6 +25,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	schema "github.com/mutablelogic/go-media/graph/schema"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
 	writer "github.com/mutablelogic/go-media/writer"
@@ -332,6 +334,97 @@ func Test_Tone(t *testing.T) {
 	title := check(t, path, 1500*time.Millisecond, "flac").Metadata("title")
 	require.Len(t, title, 1)
 	assert.Equal(t, "440 Hz tone", title[0].Value())
+}
+
+func Test_Scale(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "square.mp4")
+	out := run(t, "scale", "-codec", "mpeg4", "-width", "320", "-height", "320", media+"sample.mp4", path)
+	assert.Contains(t, out, "out:0: mpeg4 320x320 yuv420p at 25/1 fps\n")
+	assert.Contains(t, out, "out:1: aac 48000 Hz 5.1\n")
+	r := check(t, path, 5312*time.Millisecond, "mpeg4", "aac")
+	assert.Equal(t, 320, r.Streams()[0].Par().Height())
+}
+
+func Test_Loudness(t *testing.T) {
+	var before, after float64
+	out := run(t, "loudness", "-target", "-20", media+"sample.mp3")
+	_, err := fmt.Sscanf(out, "%f LUFS, and %f LUFS once it's normalised", &before, &after)
+	require.NoError(t, err, out)
+	assert.InDelta(t, -11.6, before, 0.5)
+	assert.InDelta(t, -20, after, 1)
+}
+
+// The video which is written has the length and sound of the main one
+func Test_PictureInPicture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "corner.mp4")
+	run(t, "picture-in-picture", "-codec", "mpeg4", media+"sample.mp4", media+"rotated.mp4", path)
+	check(t, path, 5312*time.Millisecond, "mpeg4", "aac")
+
+	// It's red and blue, until it ends after two seconds
+	corner := func(at string) color.NRGBA {
+		picture := filepath.Join(t.TempDir(), "corner.jpg")
+		run(t, "frame-at", "-width", "1280", path, at, picture)
+		f, err := os.Open(picture)
+		require.NoError(t, err)
+		defer f.Close()
+		img, err := jpeg.Decode(f)
+		require.NoError(t, err)
+		return color.NRGBAModel.Convert(img.At(1000, 600)).(color.NRGBA)
+	}
+	c := corner("1s")
+	assert.Greater(t, c.R, uint8(200))
+	assert.Less(t, c.G, uint8(60))
+	assert.Greater(t, corner("4s").G, uint8(60))
+}
+
+func Test_Watermark(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "logo.mp4")
+	run(t, "watermark", "-codec", "mpeg4", "-logo", media+"sample.png", media+"rotated.mp4", path)
+	check(t, path, 2*time.Second, "mpeg4")
+	assert.Error(t, command(t, "watermark", media+"rotated.mp4", path).Run())
+}
+
+func Test_TestCard(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "card.mp4")
+	run(t, "test-card", "-codec", "mpeg4", "-length", "2s", path)
+	check(t, path, 2*time.Second, "mpeg4", "aac")
+}
+
+func Test_Mix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mix.flac")
+	run(t, "mix", media+"jfk.wav", media+"sample.mp3", path)
+	check(t, path, 11*time.Second, "flac")
+
+	// The voice is longer
+	run(t, "mix", media+"sample.mp3", media+"jfk.wav", path)
+	check(t, path, 20734*time.Millisecond, "flac")
+}
+
+// One has no sound, and another size
+func Test_Concat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "joined.mp4")
+	run(t, "concat", "-codec", "mpeg4", "-width", "320", "-height", "180", path, media+"sample.mp4", media+"rotated.mp4")
+	check(t, path, 7312*time.Millisecond, "mpeg4", "aac")
+	assert.Error(t, command(t, "concat", path, media+"jfk.wav").Run())
+}
+
+func Test_Waveform(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wave.mp4")
+	run(t, "waveform", "-codec", "mpeg4", "-color", "0x33ccff", media+"jfk.wav", path)
+	check(t, path, 11*time.Second, "mpeg4", "aac")
+}
+
+func Test_GraphJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sound.flac")
+	args := []string{"graph-json/sound.json", "in=" + media + "jfk.wav", "out=" + path}
+	var validation schema.Validation
+	require.NoError(t, json.Unmarshal([]byte(run(t, "graph-json", append([]string{"-check"}, args...)...)), &validation))
+	require.Len(t, validation.Profiles, 1)
+	assert.Equal(t, 44100, validation.Profiles[0].Format.SampleRate)
+	assert.NoFileExists(t, path)
+	run(t, "graph-json", args...)
+	check(t, path, 11*time.Second, "flac")
+	assert.Error(t, command(t, "graph-json", args[0], args[1]).Run())
 }
 
 func Test_List(t *testing.T) {

@@ -116,6 +116,36 @@ live-overlay out.mp4 avfoundation 1: avfoundation 0:0         # macOS
 - `send` can't be stopped with Ctrl-C while it connects to a server which doesn't answer
 - `hls` and `live-overlay` use `libx264` too
 
+## Graphs
+
+These use the [graph](../graph/README.md) package, as do several of the others:
+
+| Example | What it does |
+| --- | --- |
+| [scale](scale/main.go) | Fits a video in a size, building the graph a node at a time |
+| [picture-in-picture](picture-in-picture/main.go) | Puts one video in the corner of another |
+| [watermark](watermark/main.go) | Puts a logo or text over a video |
+| [concat](concat/main.go) | Joins videos of different sizes, with or without sound |
+| [mix](mix/main.go) | Puts a voice over music, which is quieter while there's speech |
+| [loudness](loudness/main.go) | Measures sound, and normalises it, passing it to a function |
+| [waveform](waveform/main.go) | Makes a video of a waveform |
+| [test-card](test-card/main.go) | Makes a test card with a beep, with no input |
+| [graph-json](graph-json/main.go) | Checks and runs a graph which is stored as JSON |
+
+```bash
+scale -width 640 -height 640 etc/test/sample.mp4 square.mp4
+picture-in-picture etc/test/sample.mp4 etc/test/rotated.mp4 corner.mp4
+watermark -logo etc/test/sample.png etc/test/sample.mp4 logo.mp4
+concat joined.mp4 etc/test/sample.mp4 etc/test/rotated.mp4
+mix etc/test/jfk.wav etc/test/sample.mp3 mixed.m4a
+loudness etc/test/sample.mp3
+waveform -color cyan etc/test/jfk.wav waveform.mp4
+test-card -length 5s card.mp4
+graph-json -check examples/graph-json/sound.json in=etc/test/jfk.wav out=louder.m4a
+```
+
+Those which write video use `libx264` too.
+
 ## Discovery and Devices
 
 | Example | What it does |

@@ -24,7 +24,8 @@ This module is **in development** - the API may still change. Implemented so far
 
 - FFmpeg-backed audio/video: codecs, formats, pixel/sample formats, audio channel layouts,
   devices, demuxing/muxing/remuxing, decoding/encoding and resampling
-- Filter graphs, from files, devices and generated sources to files or a function (`graph`)
+- Filter graphs, from files, devices and generated sources to files or a function (`graph`, see
+  [graph/README.md](graph/README.md))
 - Low-level bindings for Chromaprint, libexif, libheif, LibRaw and libfvad (`sys/`)
 - Segmenting audio at silence or near given times, and classifying segments as speech,
   music, silence or other sound (`segmenter`, see [segmenter/README.md](segmenter/README.md))
@@ -182,6 +183,12 @@ for _, format := range profile.ListFormats(profile.FormatListRequest{}) {
 	fmt.Println(format.Name, format.Description)
 }
 ```
+
+### Filter Graphs
+
+`graph` passes frames from files, devices and generated sources through FFmpeg's filters, to files
+or a function, such as to scale or overlay video, or mix sound. Its [README](graph/README.md)
+describes how to build, check and run one.
 
 ### Segmenting Audio
 
