@@ -162,10 +162,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # Go's cache doesn't notice another version of FFmpeg, so it isn't kept
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
           go-version: "1.27.x"
+          cache: false
 
       - name: Run tests
         run: |

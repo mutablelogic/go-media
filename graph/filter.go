@@ -18,7 +18,8 @@ import (
 // PUBLIC FUNCTIONS
 
 // Filters returns the filters which are built in, by name, without their
-// options, which Filter returns
+// options, which Filter returns. Those which don't work with the version of
+// FFmpeg are left out: "aselect" before 8.0.2, and "blackdetect_vulkan" before 9.
 func Filters() []schema.Filter {
 	var result []schema.Filter
 	var opaque uintptr
@@ -26,7 +27,7 @@ func Filters() []schema.Filter {
 		filter := ff.AVFilter_iterate(&opaque)
 		if filter == nil {
 			break
-		} else if crashes(filter.Name()) {
+		} else if broken(filter.Name()) != "" {
 			continue
 		}
 		result = append(result, newFilter(filter))
@@ -169,16 +170,25 @@ func newPads(pads []ff.AVFilterPad) []schema.FilterPad {
 func getFilter(name string) (*ff.AVFilter, error) {
 	if filter := ff.AVFilter_get_by_name(name); filter == nil {
 		return nil, gomedia.ErrNotFound.Withf("filter %q isn't built in", name)
-	} else if crashes(name) {
-		return nil, gomedia.ErrNotFound.Withf("filter %q needs FFmpeg 9", name)
+	} else if version := broken(name); version != "" {
+		return nil, gomedia.ErrNotFound.Withf("filter %q needs FFmpeg %s or later", name, version)
 	} else {
 		return filter, nil
 	}
 }
 
-// crashes returns true for a filter which crashes when it's freed before
-// it's linked, as FFmpeg 8's blackdetect_vulkan does: it reads its input
-// without checking there is one. FFmpeg 9 has libavfilter 12.
-func crashes(name string) bool {
-	return name == "blackdetect_vulkan" && ff.AVFilter_version()>>16 < 12
+// broken returns the version of FFmpeg which a filter needs, when it doesn't
+// work with this one, or an empty string
+func broken(name string) string {
+	version := ff.AVFilter_version()
+	switch {
+	case name == "blackdetect_vulkan" && version < 12<<16:
+		// It reads its input when it's freed, so it crashes before it's linked
+		return "9"
+	case name == "aselect" && version < 11<<16|4<<8|102:
+		// It passes on every frame
+		return "8.0.2"
+	default:
+		return ""
+	}
 }

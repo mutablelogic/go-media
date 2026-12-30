@@ -36,6 +36,9 @@ development files. Your program is linked with FFmpeg libraries dynamically, so 
 | Fedora 44 | `dnf install gcc pkg-config ffmpeg-free-devel` |
 | Arch Linux | `pacman -S gcc pkgconf ffmpeg` |
 
+FFmpeg 8.0, which Ubuntu 26.04 has, doesn't remove the encoder's padding from the audio of Matroska files, so it can
+end up to 0.2 seconds late. A graph can't use the `aselect` filter before 8.0.2, which doesn't work.
+
 ### Building the Libraries
 
 When neither version can be installed, such as on Debian 13, `make` builds FFmpeg 8 from source, with the other

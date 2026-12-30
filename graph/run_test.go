@@ -259,7 +259,8 @@ func Test_Run_concat(t *testing.T) {
 	assert.Len(t, got[0].at, 2*len(want.at))
 }
 
-// makeFile writes a file with a graph which has no source
+// makeFile writes a file with a graph which has no source. It's MP4, as FFmpeg
+// 8.0 doesn't remove the encoder's padding from the audio of a Matroska file.
 func makeFile(t *testing.T, text string) string {
 	t.Helper()
 	g := graph.New()
