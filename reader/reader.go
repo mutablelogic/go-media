@@ -18,6 +18,7 @@ import (
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	fileurl "github.com/mutablelogic/go-media/internal/fileurl"
+	interrupt "github.com/mutablelogic/go-media/internal/interrupt"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
@@ -32,7 +33,8 @@ type Reader struct {
 	opts
 	input *ff.AVFormatContext
 	avio  *ff.AVIOContextEx
-	io    *io_callback // Reads the io.Reader, when it's NewReader's, or nil
+	io    *io_callback         // Reads the io.Reader, when it's NewReader's, or nil
+	wait  *interrupt.Interrupt // Stops a read which is waiting, or nil when it's NewReader's
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -46,6 +48,10 @@ const retryDelay = 5 * time.Millisecond
 // when it's also what the stream's timebase counts
 const maxFrameRate = 1000
 
+// interruptDelay is how long a read has to return once it's cancelled, before
+// it's stopped, so that a file's isn't, and can be read again
+const interruptDelay = 100 * time.Millisecond
+
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
@@ -53,6 +59,16 @@ const maxFrameRate = 1000
 // "file://" URL is decoded, so "file:///a%20b.mp4" is "/a b.mp4", and can't have
 // a query or fragment
 func Open(url string, opt ...Opt) (*Reader, error) {
+	return OpenContext(context.Background(), url, opt...)
+}
+
+// OpenContext opens media as Open does, and returns the context's error when
+// it's cancelled first, such as while a server doesn't answer. The context is
+// only for opening it: Decode has its own.
+func OpenContext(ctx context.Context, url string, opt ...Opt) (*Reader, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	self := new(Reader)
 
 	// Set reader options
@@ -74,14 +90,31 @@ func Open(url string, opt ...Opt) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	if input, err := ff.AVFormat_open_url(filename, self.opts.input, dict); err != nil {
-		return nil, err
+	if self.wait = interrupt.New(); self.wait == nil {
+		return nil, gomedia.ErrInternalError.With("failed to allocate an interrupt")
+	}
+	defer self.wait.Watch(ctx, 0)()
+	if input, err := ff.AVFormat_open_url_interrupt(filename, self.opts.input, dict, self.wait.Context()); err != nil {
+		self.wait.Close()
+		return nil, cmp.Or(ctx.Err(), err)
 	} else {
 		self.input = input
 	}
 
-	// Find stream information and do rest of the initialization
-	return self.open()
+	// Find stream information and do rest of the initialization. It may not be
+	// an error when it's cancelled, with only some of it.
+	r, err := self.open()
+	if cerr := ctx.Err(); cerr != nil {
+		if err == nil {
+			r.Close()
+		}
+		err = cerr
+	}
+	if err != nil {
+		self.wait.Close()
+		return nil, err
+	}
+	return r, nil
 }
 
 // seekable returns whether a reader can seek. A file which is a pipe, such
@@ -236,6 +269,9 @@ func (r *Reader) Close() error {
 	if r.avio != nil {
 		ff.AVFormat_avio_context_free(r.avio)
 		r.avio = nil
+	}
+	if r.wait != nil {
+		r.wait.Close()
 	}
 
 	// Return any errors
@@ -606,6 +642,11 @@ func (r *Reader) CheckDecoder(stream int) error {
 // The reading can be interrupted by cancelling the context, or by either
 // callback returning an error or io.EOF. The latter will end the reading
 // process early but will not return an error.
+//
+// Cancelling stops a read which is waiting, such as for a network, except for
+// one from NewReader, which waits for its io.Reader, or from a device which
+// doesn't check. The reader can then be read again, but a packet which had partly
+// arrived may be lost.
 func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder) error {
 	if packetfn == nil && decoder == nil {
 		return gomedia.ErrBadParameter.With("packetfn and decoder cannot both be nil")
@@ -634,6 +675,17 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 	}
 	defer ff.AVCodec_packet_free(packet)
 
+	// Stop a read which is waiting when it's cancelled
+	if r.wait != nil {
+		stop := r.wait.Watch(ctx, interruptDelay)
+		defer func() {
+			if r.wait.IsSet() {
+				r.input.ClearError()
+			}
+			stop()
+		}()
+	}
+
 	// Read packets until EOF, context cancellation or error
 	var continuity continuity
 	for {
@@ -649,6 +701,10 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 
 		// Read next packet from any stream
 		if err := ff.AVFormat_read_frame(r.input, packet); err != nil {
+			// It may be taken as the end when it's interrupted
+			if r.wait != nil && r.wait.IsSet() {
+				return ctx.Err()
+			}
 			// A reader's error ends the stream, but isn't its end
 			if rerr := r.io.Err(); rerr != nil {
 				return rerr

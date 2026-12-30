@@ -60,6 +60,9 @@ is also an `io.Seeker`. Both take the output's format, from `profile.OutputWithN
 
 A writer without any streams doesn't open its file until `Open` gives it them, as a graph does.
 
+`CreateContext` and `OpenContext` stop when their context is cancelled, such as while a server doesn't
+answer. It's only for opening the output: a write which is waiting isn't stopped.
+
 ## Encoding
 
 `Encode` takes frames which are made, as above, or which a [reader](../reader/README.md) decodes. This
