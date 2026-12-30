@@ -174,10 +174,12 @@ func Test_Remux(t *testing.T) {
 	assert.Error(t, command(t, "remux", path, filepath.Join(dir, "a.webm")).Run())
 
 	// Artwork is kept, when the format can have it
-	path = filepath.Join(dir, "artwork.mp4")
-	assert.Empty(t, run(t, "remux", media+"sample_with_artwork.mp4", path))
-	assert.Len(t, check(t, path, 5312*time.Millisecond, "h264", "aac").Metadata(gomedia.MetaArtwork), 1)
-	assert.Contains(t, run(t, "remux", media+"sample_with_artwork.mp4", filepath.Join(dir, "artwork.mkv")), "Artwork is left out")
+	for _, name := range []string{"artwork.mp4", "artwork.mkv"} {
+		path = filepath.Join(dir, name)
+		assert.Empty(t, run(t, "remux", media+"sample_with_artwork.mp4", path))
+		assert.Len(t, check(t, path, 5312*time.Millisecond, "h264", "aac").Metadata(gomedia.MetaArtwork), 1)
+	}
+	assert.Contains(t, run(t, "remux", media+"sample_with_artwork.mp4", filepath.Join(dir, "artwork.mov")), "Artwork is left out")
 }
 
 // A file isn't written over itself
