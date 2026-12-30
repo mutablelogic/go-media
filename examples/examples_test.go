@@ -151,6 +151,78 @@ func Test_Transcode(t *testing.T) {
 	assert.Error(t, command(t, "transcode", media+"sample.mp4", filepath.Join(dir, "nothing")).Run())
 }
 
+func Test_Remux(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.mkv", "a.ts", "a.mov"} {
+		path := filepath.Join(dir, name)
+		assert.Empty(t, run(t, "remux", media+"sample.mp4", path))
+		check(t, path, 5312*time.Millisecond, "h264", "aac")
+	}
+
+	// A stream which the format can't have is left out
+	path := filepath.Join(dir, "a.m4a")
+	run(t, "remux", media+"sample.mp3", filepath.Join(dir, "a.mkv"))
+	assert.Contains(t, run(t, "remux", media+"sample.mp4", filepath.Join(dir, "a.aac")), "Stream 0 is left out")
+	run(t, "extract-audio", media+"sample.mp4", path)
+	assert.Error(t, command(t, "remux", path, filepath.Join(dir, "a.webm")).Run())
+}
+
+func Test_Tag(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"sample_with_artwork.mp3", "sample_with_artwork.mp4", "sample.ogg"} {
+		path := filepath.Join(dir, name)
+		if name == "sample.ogg" {
+			run(t, "transcode", "-audio", "flac", media+"sample.mp3", path)
+			run(t, "tag", "-artwork", media+"sample.jpg", path)
+		} else {
+			data, err := os.ReadFile(media + name)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, data, 0o600))
+		}
+		before := open(t, path)
+		streams, artwork := len(before.Streams()), before.Metadata(gomedia.MetaArtwork)[0].Bytes()
+		require.NoError(t, before.Close())
+
+		// Set, then removed, with the artwork kept
+		run(t, "tag", path, "title=A Title", "artist=Someone")
+		after := open(t, path)
+		assert.Equal(t, "A Title", after.Metadata("title")[0].Value())
+		assert.Equal(t, "Someone", after.Metadata("artist")[0].Value())
+		assert.Equal(t, artwork, after.Metadata(gomedia.MetaArtwork)[0].Bytes())
+		assert.Len(t, after.Streams(), streams)
+		require.NoError(t, after.Close())
+		run(t, "tag", "-artwork", media+"sample.png", path, "artist=")
+		after = open(t, path)
+		assert.Equal(t, "A Title", after.Metadata("title")[0].Value())
+		assert.Empty(t, after.Metadata("artist"))
+		assert.Equal(t, "image/png", after.Metadata(gomedia.MetaArtwork)[0].Value())
+		require.NoError(t, after.Close())
+	}
+
+	// A tag which the format can't have leaves the file as it was
+	path := filepath.Join(dir, "sample_with_artwork.mp4")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Error(t, command(t, "tag", path, "nothing=1").Run())
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.True(t, bytes.Equal(data, after))
+
+	// Nor is there anything else in the folder
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, files, 3)
+}
+
+// open opens a file, which the test closes, as Windows doesn't replace one
+// which is open
+func open(t *testing.T, path string) *reader.Reader {
+	t.Helper()
+	r, err := reader.Open(path)
+	require.NoError(t, err)
+	return r
+}
+
 func Test_ExtractAudio(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sound.m4a")
 	run(t, "extract-audio", media+"sample_with_artwork.mp4", path)
