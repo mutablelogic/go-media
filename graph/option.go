@@ -44,10 +44,11 @@ type loggedError struct {
 // LIFECYCLE
 
 func newInstance(name, filter string) (*instance, error) {
-	i := &instance{filter: ff.AVFilter_get_by_name(filter)}
-	if i.filter == nil {
-		return nil, gomedia.ErrNotFound.Withf("filter %q isn't built in", filter)
+	f, err := getFilter(filter)
+	if err != nil {
+		return nil, err
 	}
+	i := &instance{filter: f}
 	if i.graph = ff.AVFilterGraph_alloc(); i.graph == nil {
 		return nil, gomedia.ErrInternalError.With("unable to allocate a filter graph")
 	}
@@ -259,6 +260,11 @@ func (o *option) defaultText(values []schema.FilterValue) string {
 			return floatText(min(max(float64(v), o.Min()), o.Max()), 64)
 		}
 		return text
+	case ff.AVRational:
+		// Such as 0/0, which FFmpeg 9 has for "not set"
+		if v.Den() == 0 {
+			return ""
+		}
 	case int64:
 		for _, value := range values {
 			if value.Value == v {

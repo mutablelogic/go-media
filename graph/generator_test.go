@@ -174,7 +174,7 @@ func Test_Run_generator_input(t *testing.T) {
 func Test_Run_generator_cancel(t *testing.T) {
 	for _, text := range []string{
 		"testsrc2=size=64x48,select=0[out:0]",
-		"sine,aselect=0[out:0]",
+		"sine,atrim=start=1000000[out:0]",
 		"testsrc2=size=64x48,select=0[a];color=size=64x48[b];[a][b]overlay[out:0]",
 	} {
 		g := graph.New()

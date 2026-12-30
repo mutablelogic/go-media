@@ -8,6 +8,9 @@ import "unsafe"
 /*
 #cgo pkg-config: libavcodec
 #include <libavcodec/avcodec.h>
+
+// The type of the codec is int in FFmpeg 8, and enum AVCodecID in 9
+static AVCodecParserContext *parser_init(enum AVCodecID id) { return av_parser_init(id); }
 */
 import "C"
 
@@ -29,7 +32,7 @@ func AVCodec_parser_iterate(opaque *uintptr) *AVCodecParser {
 
 // Initialize a parser context for the specified codec ID.
 func AVCodec_parser_init(codec_id AVCodecID) *AVCodecParserContext {
-	return (*AVCodecParserContext)(C.av_parser_init(C.int(codec_id)))
+	return (*AVCodecParserContext)(C.parser_init(C.enum_AVCodecID(codec_id)))
 }
 
 // Close and free a parser context.

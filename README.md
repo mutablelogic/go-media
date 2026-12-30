@@ -26,27 +26,23 @@ This module is **in development**, so its API may still change.
 go get github.com/mutablelogic/go-media
 ```
 
-It needs Go 1.27 or later, and as it uses cgo, a C compiler, `pkg-config`, and **FFmpeg 8** with its development
-files. Other versions, such as 7 and 9, aren't supported. Your program is linked with FFmpeg libraries dynamically,
-so they're also needed where it runs.
+It needs Go 1.27 or later, and as it uses cgo, a C compiler, `pkg-config`, and **FFmpeg 8 or 9** with its
+development files. Your program is linked with FFmpeg libraries dynamically, so they're also needed where it runs.
 
 | Platform | Install |
 | --- | --- |
-| macOS | `brew install pkg-config ffmpeg@8` |
+| macOS | `brew install pkg-config ffmpeg` |
 | Ubuntu 26.04 | `apt install build-essential pkg-config libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev` |
 | Fedora 44 | `dnf install gcc pkg-config ffmpeg-free-devel` |
+| Arch Linux | `pacman -S gcc pkgconf ffmpeg` |
 
-Homebrew's `ffmpeg` is a later version, so `pkg-config` needs to be told where `ffmpeg@8` is:
-
-```bash
-export PKG_CONFIG_PATH="$(brew --prefix ffmpeg@8)/lib/pkgconfig"
-go build ./...
-```
+FFmpeg 8.0, which Ubuntu 26.04 has, doesn't remove the encoder's padding from the audio of Matroska files, so it can
+end up to 0.2 seconds late. A graph can't use the `aselect` filter before 8.0.2, which doesn't work.
 
 ### Building the Libraries
 
-When FFmpeg 8 can't be installed, such as on Debian 13, `make` builds it from source, with the other libraries
-which go-media has bindings for, as static libraries. The `segmenter` package needs this too, for libfvad, which
+When neither version can be installed, such as on Debian 13, `make` builds FFmpeg 8 from source, with the other
+libraries which go-media has bindings for, as static libraries. The `segmenter` package needs this too, for libfvad, which
 Homebrew, Debian and Fedora don't have:
 
 ```bash
@@ -110,7 +106,7 @@ packages on, rather than for using directly: the packages above are built on `sy
 
 | Package | Library | For |
 | --- | --- | --- |
-| [sys/ffmpeg80](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/ffmpeg80) | [FFmpeg 8](https://ffmpeg.org/) | Audio and video |
+| [sys/ffmpeg80](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/ffmpeg80) | [FFmpeg 8 and 9](https://ffmpeg.org/) | Audio and video |
 | [sys/chromaprint](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/chromaprint) | [Chromaprint](https://acoustid.org/chromaprint) | Audio fingerprints |
 | [sys/libexif](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/libexif) | [libexif](https://libexif.github.io/) | EXIF metadata |
 | [sys/libheif](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/libheif) | [libheif](https://github.com/strukturag/libheif) | HEIF and AVIF images |

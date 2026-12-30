@@ -162,6 +162,9 @@ func normalizeOptionValue(value any, t ff.AVOptionType) any {
 	case nil:
 		return nil
 	case ff.AVRational:
+		if v.Den() == 0 {
+			return nil
+		}
 		return v
 	case float64:
 		if math.IsNaN(v) || math.IsInf(v, 0) {

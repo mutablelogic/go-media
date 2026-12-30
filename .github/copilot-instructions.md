@@ -19,7 +19,7 @@ It's a library only: it has no commands, servers or tasks, and few dependencies,
 
 ## Critical Build Workflow
 
-**In this repository, the first build requires the full `make`** (programs which use the module can link with an installed FFmpeg 8 instead, see README.md) - it builds several C dependencies as static libraries before compiling Go:
+**In this repository, the first build requires the full `make`** (programs which use the module can link with an installed FFmpeg 8 or 9 instead, see README.md) - it builds several C dependencies as static libraries before compiling Go:
 ```bash
 make              # Builds ffmpeg, chromaprint, libexif, libraw, libheif and libfvad
 ```

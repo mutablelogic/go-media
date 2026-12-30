@@ -9,6 +9,7 @@ import (
 	gomedia "github.com/mutablelogic/go-media"
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
 )
@@ -82,6 +83,22 @@ func Test_Filter_missing(t *testing.T) {
 	assert.ErrorIs(t, err, gomedia.ErrNotFound)
 	_, err = graph.Filter("")
 	assert.ErrorIs(t, err, gomedia.ErrNotFound)
+}
+
+// Those which don't work with a version of FFmpeg are left out
+func Test_Filter_broken(t *testing.T) {
+	for name, works := range map[string]uint{"aselect": 11<<16 | 4<<8 | 102, "blackdetect_vulkan": 12 << 16} {
+		listed := slices.ContainsFunc(graph.Filters(), func(f schema.Filter) bool { return f.Name == name })
+		_, err := graph.Filter(name)
+		if ff.AVFilter_version() < works {
+			assert.ErrorIs(t, err, gomedia.ErrNotFound, name)
+			assert.False(t, listed, name)
+		} else if listed {
+			assert.NoError(t, err, name)
+		} else {
+			assert.NotEqual(t, "aselect", name) // Every build has it
+		}
+	}
 }
 
 // Every default and every named value of every filter is one which can be set
