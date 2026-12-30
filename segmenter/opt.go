@@ -88,23 +88,16 @@ func WithStream(stream int) Opt {
 	}
 }
 
-// WithSegments sets how segments are cut. With one duration, it's the target
-// segment duration, so segments are output when they reach approximately
-// this duration (minimum 100ms). With more than one, it's the same as
-// WithBoundaries.
-func WithSegments(v ...time.Duration) Opt {
+// WithSegments sets the target segment duration, so a segment is output each
+// time it reaches approximately this duration (minimum 100ms). Use
+// WithBoundaries to cut segments at given times instead: the last of the two
+// options is used.
+func WithSegments(d time.Duration) Opt {
 	return func(o *opts) error {
-		switch {
-		case len(v) == 0:
-			return gomedia.ErrBadParameter.With("no segment duration or boundaries")
-		case len(v) == 1:
-			if v[0] < MinSegmentDuration {
-				return gomedia.ErrBadParameter.Withf("segment duration is too short, must be at least %v", MinSegmentDuration)
-			}
-			o.SegmentSize, o.Boundaries = v[0], nil
-		default:
-			return WithBoundaries(v...)(o)
+		if d < MinSegmentDuration {
+			return gomedia.ErrBadParameter.Withf("segment duration is too short, must be at least %v", MinSegmentDuration)
 		}
+		o.SegmentSize, o.Boundaries = d, nil
 		return nil
 	}
 }

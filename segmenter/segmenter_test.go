@@ -245,7 +245,7 @@ func TestSegmenter_Decode_Boundaries(t *testing.T) {
 	// With silence detection, a cut is at a pause near the boundary. JFK
 	// pauses at about 2.3-3.2s and 4.5-5.1s
 	seg, err := segmenter.Open(path, 16000,
-		segmenter.WithSegments(3*time.Second, 5*time.Second, 9*time.Second),
+		segmenter.WithBoundaries(3*time.Second, 5*time.Second, 9*time.Second),
 		segmenter.WithMode(segmenter.ModeSilence, 0, 0),
 	)
 	require.NoError(t, err)
@@ -267,7 +267,7 @@ func TestSegmenter_Decode_Boundaries(t *testing.T) {
 	}
 
 	// Without silence detection, a cut is at the nearest second
-	seg, err = segmenter.Open(path, 16000, segmenter.WithSegments(2500*time.Millisecond, 6*time.Second))
+	seg, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(2500*time.Millisecond, 6*time.Second))
 	require.NoError(t, err)
 	segments = decode(t, seg)
 	seg.Close()
@@ -278,7 +278,7 @@ func TestSegmenter_Decode_Boundaries(t *testing.T) {
 	assert.Equal(t, 6*time.Second, cuts(segments)[1])
 
 	// A boundary after the end of the audio isn't cut at
-	seg, err = segmenter.Open(path, 16000, segmenter.WithSegments(5*time.Second, 20*time.Second))
+	seg, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(5*time.Second, 20*time.Second))
 	require.NoError(t, err)
 	segments = decode(t, seg)
 	seg.Close()
@@ -397,15 +397,15 @@ func TestSegmenter_Invalid(t *testing.T) {
 	assert.Error(t, err)
 	_, err = segmenter.Open(path, 16000, segmenter.WithStream(-1))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithSegments())
+	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries())
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithSegments(2*time.Second, time.Second))
+	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(2*time.Second, time.Second))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithSegments(0, time.Second))
+	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(0, time.Second))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithSegments(1800*time.Millisecond, 2*time.Second))
+	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(1800*time.Millisecond, 2*time.Second))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithSegments(2*time.Second, 4*time.Second))
+	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(2*time.Second, 4*time.Second))
 	assert.NoError(t, err)
 	_, err = segmenter.Open("/nonexistent/file.mp3", 16000)
 	assert.Error(t, err)
