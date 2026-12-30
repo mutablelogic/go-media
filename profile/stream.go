@@ -2,7 +2,6 @@ package profile
 
 import (
 	"encoding/json"
-	"image"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -31,26 +30,12 @@ type StreamProfile struct {
 	codec       *ff.AVCodec          // Decoder for this stream's codec, if any is registered
 	par         ff.AVCodecParameters // Codec parameters, copied from the stream
 	timebase    ff.AVRational        // Stream timebase, as demuxed
+	framerate   ff.AVRational        // Average frame rate, or 0:1 if it isn't known
+	aspect      ff.AVRational        // Sample aspect ratio, or 0:1 if it isn't known
 	metadata    []gomedia.Metadata   // Per-stream tags, e.g. "language", "title"
 }
 
 var _ Profile = (*StreamProfile)(nil)
-
-// streamMeta is a minimal gomedia.Metadata implementation for a per-stream
-// tag (language, title, handler_name, ...). Unlike container-level
-// metadata, per-stream tags are always plain text, never artwork.
-type streamMeta struct {
-	key   string
-	value string
-}
-
-var _ gomedia.Metadata = streamMeta{}
-
-func (m streamMeta) Key() string        { return m.key }
-func (m streamMeta) Value() string      { return m.value }
-func (m streamMeta) Bytes() []byte      { return []byte(m.value) }
-func (m streamMeta) Image() image.Image { return nil }
-func (m streamMeta) Any() any           { return m.value }
 
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
@@ -78,7 +63,7 @@ func NewStreamProfile(stream *ff.AVStream) (*StreamProfile, error) {
 	entries := ff.AVUtil_dict_entries(stream.Metadata())
 	metadata := make([]gomedia.Metadata, 0, len(entries))
 	for _, entry := range entries {
-		metadata = append(metadata, streamMeta{key: entry.Key(), value: entry.Value()})
+		metadata = append(metadata, gomedia.NewMetadata(entry.Key(), entry.Value()))
 	}
 
 	self := &StreamProfile{
@@ -87,6 +72,8 @@ func NewStreamProfile(stream *ff.AVStream) (*StreamProfile, error) {
 		codec:       ff.AVCodec_find_decoder(par.CodecID()),
 		par:         *par,
 		timebase:    stream.TimeBase(),
+		framerate:   stream.AvgFrameRate(),
+		aspect:      sampleAspectRatio(stream),
 		metadata:    metadata,
 	}
 
@@ -217,7 +204,7 @@ func metadataFromList(entries []Metadata) []gomedia.Metadata {
 	}
 	result := make([]gomedia.Metadata, 0, len(entries))
 	for _, e := range entries {
-		result = append(result, streamMeta{key: e.Key, value: e.Value})
+		result = append(result, gomedia.NewMetadata(e.Key, e.Value))
 	}
 	return result
 }
@@ -269,6 +256,27 @@ func (r StreamProfile) Index() int {
 // attached pic, ...).
 func (r StreamProfile) Disposition() ff.AVDisposition {
 	return r.disposition
+}
+
+// FrameRate returns the stream's average frame rate, as its container gives it,
+// or 0:1 when it isn't known
+func (r StreamProfile) FrameRate() ff.AVRational {
+	return r.framerate
+}
+
+// SampleAspectRatio returns the width of a pixel divided by its height, or 0:1 if
+// it isn't known. The container's is used over the codec's, as FFmpeg does.
+func (r StreamProfile) SampleAspectRatio() ff.AVRational {
+	return r.aspect
+}
+
+func sampleAspectRatio(stream *ff.AVStream) ff.AVRational {
+	for _, sar := range []ff.AVRational{stream.SampleAspectRatio(), stream.CodecPar().SampleAspectRatio()} {
+		if sar.Num() > 0 && sar.Den() > 0 {
+			return sar
+		}
+	}
+	return ff.AVUtil_rational(0, 1)
 }
 
 // Metadata returns the stream's own tags — e.g. "language" (ISO 639-2,
