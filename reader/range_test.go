@@ -18,6 +18,7 @@ import (
 	graph "github.com/mutablelogic/go-media/graph"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
@@ -258,4 +259,71 @@ func Test_WithRange_errors(t *testing.T) {
 	cancel()
 	_, err = r.KeyframeBefore(ctx, time.Second)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+// A second video stream starts at its own first keyframe which is in the range
+func Test_WithRange_videos(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "two.mkv")
+	var opts []writer.Opt
+	for index, video := range []struct{ width, height, interval int }{{256, 192, 50}, {128, 96, 33}} {
+		p, err := profile.NewVideoProfile("mpeg4")
+		require.NoError(t, err)
+		require.NoError(t, p.Set(profile.OptionWidth, uint64(video.width)))
+		require.NoError(t, p.Set(profile.OptionHeight, uint64(video.height)))
+		require.NoError(t, p.Set(profile.OptionPixelFormat, "yuv420p"))
+		require.NoError(t, p.Set(profile.OptionFrameRate, float64(rangeRate)))
+		require.NoError(t, p.Set(profile.OptionKeyframeInterval, video.interval))
+		opts = append(opts, writer.WithProfile(index, p))
+	}
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"), opts...)
+	require.NoError(t, err)
+	g := graph.New()
+	defer g.Close()
+	_, err = g.AddTarget("out", w)
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("testsrc2=size=256x192:rate=25:duration=10[out:0];testsrc2=size=128x96:rate=25:duration=10[out:1]"))
+	require.NoError(t, g.Run(t.Context()))
+
+	// The second has keyframes at 3.96s and 5.28s, and the first at 4s
+	r := openFile(t, path)
+	first := make(map[int]time.Duration)
+	require.NoError(t, r.Decode(t.Context(), func(p *reader.Packet) error {
+		at, ok := r.PacketTime(p)
+		require.True(t, ok)
+		if _, exists := first[p.StreamIndex()]; !exists {
+			first[p.StreamIndex()] = at
+			assert.NotZero(t, p.Flags()&ff.AV_PKT_FLAG_KEY, "stream %d", p.StreamIndex())
+		}
+		return nil
+	}, nil, reader.WithRange(5*time.Second, 7*time.Second)))
+	assert.InDelta(t, 0, first[0].Seconds(), 0.002)
+	assert.InDelta(t, 1.28, first[1].Seconds(), 0.002)
+}
+
+// More channels than a frame has pointers for
+func Test_WithRange_channels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "many.mka")
+	p, err := profile.NewAudioProfile("wavpack")
+	if err != nil {
+		t.Skip(err)
+	}
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"))
+	require.NoError(t, err)
+	g := graph.New()
+	defer g.Close()
+	_, err = g.AddTarget("out", w, graph.WithProfile(p))
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("sine=duration=3,aformat=sample_fmts=s16p:channel_layouts=7.1.4[out:0]"))
+	require.NoError(t, g.Run(t.Context()))
+
+	n := 0
+	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
+		assert.Equal(t, 12, f.(*frame.AudioFrame).NumChannels())
+		n += f.(*frame.AudioFrame).NumSamples()
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, decoder.Add(0))
+	require.NoError(t, openFile(t, path).Decode(t.Context(), nil, decoder, reader.WithRange(1234*time.Millisecond, 2345*time.Millisecond)))
+	assert.InDelta(t, 1.111*44100, n, 50)
 }

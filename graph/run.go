@@ -95,18 +95,21 @@ func (g *Graph) Run(ctx context.Context) (result error) {
 		return err
 	}
 
-	// Without the graph's lock, so that Close can cancel it
-	if err := r.open(ctx); err != nil {
-		g.end(r)
-		return err
-	}
-
-	// Also when a target's function panics
+	// Also when a target's writer or function panics
+	opened := false
 	defer func() {
-		if err := g.stop(r); err != nil {
+		if !opened {
+			g.end(r)
+		} else if err := g.stop(r); err != nil {
 			result = errors.Join(result, err)
 		}
 	}()
+
+	// Without the graph's lock, so that Close can cancel it
+	if err := r.open(ctx); err != nil {
+		return err
+	}
+	opened = true
 	return r.loop(ctx)
 }
 

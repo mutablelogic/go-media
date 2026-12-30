@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -199,4 +200,43 @@ func Test_Decode_resume(t *testing.T) {
 	rest, err := count(t, r, t.Context())
 	assert.NoError(t, err)
 	assert.Equal(t, all, first+rest)
+}
+
+// A seek which waits is stopped, and there's then another before it's read
+func Test_Seek_stalled(t *testing.T) {
+	data := convert(t, filepath.Join("..", "etc", "test", "sample.mp4"), "mpegts")
+	var stalled atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if stalled.Load() {
+			<-r.Context().Done()
+			return
+		}
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+	}))
+	defer server.Close()
+	r, err := reader.Open(t.Context(), server.URL, reader.WithInput("", "probesize=100000", "short_seek_size=1000"))
+	require.NoError(t, err)
+	defer r.Close()
+
+	none := func(*reader.Packet) error { return nil }
+	for name, fn := range map[string]func(context.Context) error{
+		"KeyframeBefore": func(ctx context.Context) error {
+			_, err := r.KeyframeBefore(ctx, 3*time.Second)
+			return err
+		},
+		"Decode": func(ctx context.Context) error {
+			return r.Decode(ctx, none, nil, reader.WithRange(3*time.Second, 0))
+		},
+	} {
+		stalled.Store(true)
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		assert.Equal(t, context.DeadlineExceeded, fn(ctx), name)
+		cancel()
+		assert.ErrorIs(t, r.Decode(t.Context(), none, nil), gomedia.ErrBadParameter, name)
+		stalled.Store(false)
+		require.NoError(t, r.Seek(0, r.StartTime(0)))
+		n, err := count(t, r, t.Context())
+		assert.NoError(t, err, name)
+		assert.Greater(t, n, 300, name)
+	}
 }

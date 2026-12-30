@@ -2,6 +2,7 @@ package ffmpeg
 
 import (
 	"encoding/json"
+	"syscall"
 	"unsafe"
 )
 
@@ -13,6 +14,7 @@ import (
 #include <libavutil/avutil.h>
 #include <libavutil/buffer.h>
 #include <libavutil/frame.h>
+#include <libavutil/samplefmt.h>
 #include <stdlib.h>
 */
 import "C"
@@ -193,6 +195,21 @@ func AVUtil_frame_copy(dst, src *AVFrame) error {
 // Side data is also copied.
 func AVUtil_frame_copy_props(dst, src *AVFrame) error {
 	if ret := AVError(C.av_frame_copy_props((*C.struct_AVFrame)(dst), (*C.struct_AVFrame)(src))); ret != 0 {
+		return ret
+	}
+	return nil
+}
+
+// AVUtil_samples_copy copies a number of samples of each channel of an audio frame to
+// another, which is allocated and has the same format and channels, from and to an
+// offset in samples
+func AVUtil_samples_copy(dst, src *AVFrame, dstOffset, srcOffset, samples int) error {
+	d, s := (*C.struct_AVFrame)(dst), (*C.struct_AVFrame)(src)
+	if d.format != s.format || d.ch_layout.nb_channels != s.ch_layout.nb_channels || dstOffset < 0 || srcOffset < 0 || samples < 0 ||
+		dstOffset+samples > int(d.nb_samples) || srcOffset+samples > int(s.nb_samples) {
+		return AVError(syscall.EINVAL)
+	}
+	if ret := AVError(C.av_samples_copy(d.extended_data, s.extended_data, C.int(dstOffset), C.int(srcOffset), C.int(samples), s.ch_layout.nb_channels, C.enum_AVSampleFormat(s.format))); ret < 0 {
 		return ret
 	}
 	return nil

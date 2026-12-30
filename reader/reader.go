@@ -491,7 +491,7 @@ func (r *Reader) Seek(stream int, d time.Duration) error {
 	if r.input.Stream(stream) == nil {
 		return gomedia.ErrBadParameter.With("stream not found")
 	}
-	return r.seek(stream, d)
+	return r.seek(context.Background(), stream, d)
 }
 
 // Return the metadata for the media stream, filtering by the specified keys
@@ -755,8 +755,9 @@ func (r *Reader) watch(ctx context.Context) func() {
 	return r.wait.Watch(ctx, interruptDelay)
 }
 
-// seek seeks to the keyframe at or before a time, in a stream's own timestamps
-func (r *Reader) seek(stream int, d time.Duration) error {
+// seek seeks to the keyframe at or before a time, in a stream's own timestamps, and
+// returns the context's error when it's cancelled while it waits
+func (r *Reader) seek(ctx context.Context, stream int, d time.Duration) error {
 	r.begun = true
 	if r.interrupted {
 		r.input.ClearError()
@@ -766,7 +767,12 @@ func (r *Reader) seek(stream int, d time.Duration) error {
 		// They have no index, and seeking by time may miss the first keyframe
 		ts, flags = 0, ff.AVSEEK_FLAG_BYTE
 	}
-	if err := ff.AVFormat_seek_frame(r.input, stream, ts, flags); err != nil {
+	err := ff.AVFormat_seek_frame(r.input, stream, ts, flags)
+	if r.wait != nil && r.wait.IsSet() {
+		// It may be anywhere
+		r.interrupted = true
+		return ctx.Err()
+	} else if err != nil {
 		return r.io.readErr(err)
 	}
 	r.interrupted = false

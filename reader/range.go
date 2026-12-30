@@ -34,6 +34,7 @@ type window struct {
 	stream  int           // The stream which was seeked, or -1
 	first   int64         // Its first keyframe, in its own timestamps
 	started map[int]bool  // Video streams which have had a keyframe
+	passing map[int]bool  // Video streams which have had one in the range
 	waiting map[int]bool  // Audio and video streams which haven't ended
 }
 
@@ -152,7 +153,7 @@ func (r *Reader) findKeyframe(ctx context.Context, stream int, at time.Duration)
 	target := r.timestamp(stream, r.start()+at)
 	for back := time.Duration(0); ; back = max(2*back, time.Second) {
 		from := max(0, at-back)
-		if err := r.seek(stream, r.start()+from); err != nil {
+		if err := r.seek(ctx, stream, r.start()+from); err != nil {
 			return 0, false, err
 		}
 		result, found := int64(0), false
@@ -188,7 +189,7 @@ func (r *Reader) findKeyframe(ctx context.Context, stream int, at time.Duration)
 
 // newWindow seeks to a range, and returns what's in it
 func (r *Reader) newWindow(ctx context.Context, o decodeOpts, packets bool, decoder *Decoder) (*window, error) {
-	w := &window{reader: r, origin: r.start() + o.from, stream: -1, started: make(map[int]bool), waiting: make(map[int]bool)}
+	w := &window{reader: r, origin: r.start() + o.from, stream: -1, started: make(map[int]bool), passing: make(map[int]bool), waiting: make(map[int]bool)}
 	if packets {
 		decoder = nil
 	}
@@ -206,7 +207,7 @@ func (r *Reader) newWindow(ctx context.Context, o decodeOpts, packets bool, deco
 		return nil, gomedia.ErrBadParameter.With("a range needs audio or video")
 	case o.from == 0:
 		w.whole = true
-		if err := r.seek(stream, w.origin); err != nil {
+		if err := r.seek(ctx, stream, w.origin); err != nil {
 			return nil, err
 		}
 	default:
@@ -223,7 +224,7 @@ func (r *Reader) newWindow(ctx context.Context, o decodeOpts, packets bool, deco
 			// Everything starts with the keyframe
 			w.origin, w.whole = start, start <= r.start()
 		}
-		if err := r.seek(stream, max(r.start(), start-seekMargin)); err != nil {
+		if err := r.seek(ctx, stream, max(r.start(), start-seekMargin)); err != nil {
 			return nil, err
 		}
 	}
@@ -271,6 +272,12 @@ func (w *window) packet(packet *Packet) (pass, decode, end bool) {
 		return false, false, len(w.waiting) == 0 || dts >= w.reader.timestamp(index, w.length+maxJump)
 	}
 	pass = w.whole || pts >= 0
+	if kind == ff.AVMEDIA_TYPE_VIDEO && !w.whole {
+		// One which isn't the stream which was seeked may start later, as what
+		// depends on a keyframe before the range isn't any use without it
+		w.passing[index] = w.passing[index] || (key && pass)
+		pass = pass && w.passing[index]
+	}
 	return pass, pass || kind != ff.AVMEDIA_TYPE_SUBTITLE, false
 }
 
@@ -343,14 +350,8 @@ func cut(src *frame.AudioFrame, first, last int, ts int64) (*frame.AudioFrame, e
 	} else if err := ff.AVUtil_frame_copy_props(dst.AVFrame, src.AVFrame); err != nil {
 		return nil, errors.Join(err, dst.Close())
 	}
-	size, planes := ff.AVUtil_get_bytes_per_sample(src.SampleFormat()), 1
-	if ff.AVUtil_sample_fmt_is_planar(src.SampleFormat()) {
-		planes = src.NumChannels()
-	} else {
-		size *= src.NumChannels()
-	}
-	for plane := range planes {
-		copy(dst.Bytes(plane)[:(last-first)*size], src.Bytes(plane)[first*size:last*size])
+	if err := ff.AVUtil_samples_copy(dst.AVFrame, src.AVFrame, 0, first, last-first); err != nil {
+		return nil, errors.Join(err, dst.Close())
 	}
 	dst.SetTimeBase(src.TimeBase())
 	dst.SetPts(ts)
