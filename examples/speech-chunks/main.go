@@ -43,8 +43,10 @@ func run() error {
 		return errors.New("usage: speech-chunks <recording> <folder>")
 	}
 
+	ctx := context.Background()
+
 	// The mode detects voices, so a pause is found when there's noise in it
-	seg, err := segmenter.Open(os.Args[1], sampleRate,
+	seg, err := segmenter.Open(ctx, os.Args[1], sampleRate,
 		segmenter.WithSegments(maxLength),
 		segmenter.WithMode(segmenter.ModeVADAggressive, 0, threshold),
 	)
@@ -58,7 +60,7 @@ func run() error {
 
 	// A chunk's start is what to add to the times which speech recognition gives
 	n := 0
-	return seg.Decode(context.Background(), func(s *segmenter.Segment) error {
+	return seg.Decode(ctx, func(s *segmenter.Segment) error {
 		if s.Class == segmenter.ClassSilence {
 			return nil
 		}
@@ -69,12 +71,12 @@ func run() error {
 		}
 		class := strings.ToLower(strings.TrimPrefix(s.Class.String(), "Class"))
 		fmt.Printf("%s: %.2fs to %.2fs, %s\n", path, s.Start.Seconds(), (s.Start + s.Duration).Seconds(), class)
-		return writeWAV(path, s.Samples, sampleRate)
+		return writeWAV(ctx, path, s.Samples, sampleRate)
 	})
 }
 
 // writeWAV writes mono samples as a 16-bit WAV file
-func writeWAV(path string, samples []float32, rate int) error {
+func writeWAV(ctx context.Context, path string, samples []float32, rate int) error {
 	p, err := profile.NewAudioProfile("pcm_s16le")
 	if err != nil {
 		return err
@@ -94,7 +96,7 @@ func writeWAV(path string, samples []float32, rate int) error {
 	if err := audio.FromFloat32(samples, rate, 1); err != nil {
 		return err
 	}
-	w, err := writer.Create(path, profile.OutputWithName("wav"), writer.WithProfile(0, p))
+	w, err := writer.Create(ctx, path, profile.OutputWithName("wav"), writer.WithProfile(0, p))
 	if err != nil {
 		return err
 	}

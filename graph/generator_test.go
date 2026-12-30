@@ -54,7 +54,7 @@ func Test_Run_generators(t *testing.T) {
 		"movie":       "movie=" + quote(movie) + ",scale=64:48,format=rgba",
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, err := reader.Open(text, reader.WithInput("lavfi"))
+			r, err := reader.Open(t.Context(), text, reader.WithInput("lavfi"))
 			if err != nil {
 				t.Skip("lavfi: ", err)
 			}

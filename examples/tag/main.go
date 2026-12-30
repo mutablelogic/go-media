@@ -80,11 +80,12 @@ func run() error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	want, err := write(path, temp, tags, art)
+	ctx := context.Background()
+	want, err := write(ctx, path, temp, tags, art)
 	if err != nil {
 		return err
 	}
-	if err := check(temp, want); err != nil {
+	if err := check(ctx, temp, want); err != nil {
 		return err
 	}
 	if err := os.Chmod(temp, info.Mode().Perm()); err != nil {
@@ -95,8 +96,8 @@ func run() error {
 
 // write copies a file, with tags and artwork in place of its own, and returns the
 // tags which the new file is to have
-func write(from, to string, tags, artwork []gomedia.Metadata) ([]gomedia.Metadata, error) {
-	r, err := reader.Open(from)
+func write(ctx context.Context, from, to string, tags, artwork []gomedia.Metadata) ([]gomedia.Metadata, error) {
+	r, err := reader.Open(ctx, from)
 	if err != nil {
 		return nil, err
 	}
@@ -131,19 +132,19 @@ func write(from, to string, tags, artwork []gomedia.Metadata) ([]gomedia.Metadat
 	for index, stream := range r.Streams() {
 		opts = append(opts, writer.WithProfile(index, stream))
 	}
-	w, err := writer.Create(to, output, opts...)
+	w, err := writer.Create(ctx, to, output, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return append(keep, tags...), errors.Join(r.Decode(context.Background(), w.WritePacket, nil), w.Close())
+	return append(keep, tags...), errors.Join(r.Decode(ctx, w.WritePacket, nil), w.Close())
 }
 
 // written are the tags which FFmpeg writes itself, whatever they were
 var written = []string{"encoder", "major_brand", "minor_version", "compatible_brands"}
 
 // check returns an error when a file doesn't have the tags
-func check(path string, tags []gomedia.Metadata) error {
-	r, err := reader.Open(path)
+func check(ctx context.Context, path string, tags []gomedia.Metadata) error {
+	r, err := reader.Open(ctx, path)
 	if err != nil {
 		return err
 	}

@@ -50,14 +50,15 @@ func run() error {
 	if err := file.Same(flag.Arg(1), flag.Arg(0)); err != nil {
 		return err
 	}
-	t, err := thumbnailer.Open(flag.Arg(0), thumbnailer.WithSize(*width, 0))
+	ctx := context.Background()
+	t, err := thumbnailer.Open(ctx, flag.Arg(0), thumbnailer.WithSize(*width, 0))
 	if err != nil {
 		return err
 	}
 	defer t.Close()
 
 	// There are fewer when the video is short, or its frames look alike
-	thumbnails, err := t.Thumbnails(context.Background(), *n)
+	thumbnails, err := t.Thumbnails(ctx, *n)
 	if err != nil {
 		return err
 	}

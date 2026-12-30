@@ -52,7 +52,7 @@ func Test_Artwork_unsupported(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "a")
 			require.NoError(t, os.WriteFile(path, []byte("before"), 0o600))
 			for _, opts := range [][]writer.Opt{{artwork, writer.WithProfile(0, p)}, {artwork}} {
-				_, err := writer.Create(path, output, opts...)
+				_, err := writer.Create(t.Context(), path, output, opts...)
 				assert.ErrorIs(t, err, gomedia.ErrBadParameter)
 				assert.ErrorContains(t, err, "artwork")
 				_, err = writer.NewWriter(new(bytes.Buffer), output, opts...)
@@ -63,7 +63,7 @@ func Test_Artwork_unsupported(t *testing.T) {
 			assert.Equal(t, "before", string(data))
 
 			// Its other tags aren't
-			w, err := writer.Create(path, output, writer.WithProfile(0, p), writer.WithMetadata(gomedia.NewMetadata("title", "A Title")))
+			w, err := writer.Create(t.Context(), path, output, writer.WithProfile(0, p), writer.WithMetadata(gomedia.NewMetadata("title", "A Title")))
 			require.NoError(t, err)
 			require.NoError(t, w.Close())
 		})
@@ -84,7 +84,7 @@ func Test_Artwork_supported(t *testing.T) {
 				require.NoError(t, output.Set("write_id3v2", true))
 			}
 			path := filepath.Join(t.TempDir(), "a")
-			w, err := writer.Create(path, output, writer.WithProfile(0, audioProfile(t, codec, sample)),
+			w, err := writer.Create(t.Context(), path, output, writer.WithProfile(0, audioProfile(t, codec, sample)),
 				writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaArtwork, artwork)))
 			require.NoError(t, err)
 			f, err := frame.NewAudioFrame(0)
@@ -94,7 +94,7 @@ func Test_Artwork_supported(t *testing.T) {
 			require.NoError(t, w.Encode(f))
 			require.NoError(t, w.Close())
 
-			r, err := reader.Open(path)
+			r, err := reader.Open(t.Context(), path)
 			require.NoError(t, err)
 			defer r.Close()
 			assert.Len(t, r.Streams(), 1)
@@ -182,7 +182,7 @@ func Test_Artwork_types(t *testing.T) {
 			for _, data := range artwork {
 				meta = append(meta, gomedia.NewMetadata(gomedia.MetaArtwork, data))
 			}
-			w, err := writer.Create(path, output, writer.WithProfile(0, audioProfile(t, test.codec, sample)), writer.WithMetadata(meta...))
+			w, err := writer.Create(t.Context(), path, output, writer.WithProfile(0, audioProfile(t, test.codec, sample)), writer.WithMetadata(meta...))
 			if err != nil {
 				return err
 			}
@@ -206,7 +206,7 @@ func Test_Artwork_types(t *testing.T) {
 					return
 				}
 				require.NoError(t, err)
-				r, err := reader.Open(path)
+				r, err := reader.Open(t.Context(), path)
 				require.NoError(t, err)
 				defer r.Close()
 				assert.Len(t, r.Streams(), 1)

@@ -73,14 +73,10 @@ type Writer struct {
 //
 // Without the profile of any stream, the file isn't opened until Open is called
 // with them, so one which exists is unchanged until then.
-func Create(url string, output *profile.Output, opts ...Opt) (*Writer, error) {
-	return CreateContext(context.Background(), url, output, opts...)
-}
-
-// CreateContext creates a writer as Create does, and returns the context's error
-// when it's cancelled first, such as while a server doesn't answer. The context
-// is only for opening the output, and writing its header.
-func CreateContext(ctx context.Context, url string, output *profile.Output, opts ...Opt) (*Writer, error) {
+//
+// The context's error is returned when it's cancelled first, such as while a
+// server doesn't answer. It's only for opening the output, and writing its header.
+func Create(ctx context.Context, url string, output *profile.Output, opts ...Opt) (*Writer, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -285,15 +281,11 @@ func (w *Writer) close() error {
 // profile of each, by its id, opens the file of one which was made with Create,
 // and writes the header. The writer is closed when there's an error in setting
 // them up.
-func (w *Writer) Open(streams map[int]profile.Profile) error {
-	return w.OpenContext(context.Background(), streams)
-}
-
-// OpenContext sets up the streams as Open does, and returns the context's error,
-// with the writer closed, when it's cancelled first, such as while a server
-// doesn't answer. The context is only for opening the output, and writing its
-// header: an io.Writer isn't stopped.
-func (w *Writer) OpenContext(ctx context.Context, streams map[int]profile.Profile) error {
+//
+// The context's error is returned, with the writer closed, when it's cancelled
+// first, such as while a server doesn't answer. It's only for opening the output,
+// and writing its header: an io.Writer isn't stopped.
+func (w *Writer) Open(ctx context.Context, streams map[int]profile.Profile) error {
 	w.Lock()
 	defer w.Unlock()
 	if w.output == nil {

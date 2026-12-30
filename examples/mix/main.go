@@ -38,10 +38,14 @@ func run() error {
 	}
 	g := graph.New()
 	defer g.Close()
-	if err := source(g, "voice", os.Args[1]); err != nil {
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+
+	if err := source(ctx, g, "voice", os.Args[1]); err != nil {
 		return err
 	}
-	if err := source(g, "music", os.Args[2]); err != nil {
+	if err := source(ctx, g, "music", os.Args[2]); err != nil {
 		return err
 	}
 
@@ -50,7 +54,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	w, err := writer.Create(os.Args[3], output)
+	w, err := writer.Create(ctx, os.Args[3], output)
 	if err != nil {
 		return err
 	}
@@ -68,14 +72,12 @@ func run() error {
 		return err
 	}
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	return g.Run(ctx)
 }
 
 // source adds a file to the graph, which closes it
-func source(g *graph.Graph, name, path string) error {
-	r, err := reader.Open(path)
+func source(ctx context.Context, g *graph.Graph, name, path string) error {
+	r, err := reader.Open(ctx, path)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}

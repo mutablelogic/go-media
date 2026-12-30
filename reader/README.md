@@ -11,7 +11,7 @@ import (
 )
 
 func decode(ctx context.Context, path string) error {
-	r, err := reader.Open(path)
+	r, err := reader.Open(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -46,8 +46,7 @@ devices.
 
 | Function | Opens |
 | --- | --- |
-| `Open(url)` | A path, a URL whose scheme is one of `Protocols()`, or a [device](../docs/devices.md) |
-| `OpenContext(ctx, url)` | The same, unless the context is cancelled first, such as while a server doesn't answer |
+| `Open(ctx, url)` | A path, a URL whose scheme is one of `Protocols()`, or a [device](../docs/devices.md) |
 | `NewReader(r)` | An `io.Reader`. When it's also an `io.Seeker`, the reader can seek |
 
 | Option | Description |

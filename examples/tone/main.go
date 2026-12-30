@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -53,7 +54,8 @@ func run() (result error) {
 	); err != nil {
 		return err
 	}
-	w, err := writer.Create(flag.Arg(0), profile.OutputWithName("flac"),
+	ctx := context.Background()
+	w, err := writer.Create(ctx, flag.Arg(0), profile.OutputWithName("flac"),
 		writer.WithProfile(0, p),
 		writer.WithMetadata(gomedia.NewMetadata("title", fmt.Sprintf("%g Hz tone", *hz))),
 	)

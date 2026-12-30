@@ -25,7 +25,7 @@ var (
 
 func readColors(t *testing.T, path string) colors {
 	t.Helper()
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer r.Close()
 	par := r.Streams()[0].Par()
@@ -40,14 +40,14 @@ func readColors(t *testing.T, path string) colors {
 func runColors(t *testing.T, text string, opts map[string]any, paths ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "out.mkv")
-	w, err := writer.Create(path, profile.OutputWithName("matroska"))
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"))
 	require.NoError(t, err)
 	g := graph.New()
 	defer g.Close()
 	_, err = g.AddTarget("out", w, graph.WithProfile(videoProfile(t, "ffv1", opts)))
 	require.NoError(t, err)
 	for i, path := range paths {
-		r, err := reader.Open(path)
+		r, err := reader.Open(t.Context(), path)
 		require.NoError(t, err)
 		_, err = g.AddSource(string(rune('a'+i)), r)
 		require.NoError(t, err)

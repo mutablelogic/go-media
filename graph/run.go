@@ -228,7 +228,7 @@ func (r *run) openTarget(ctx context.Context, n *Node) error {
 	}
 	if n.writer != nil && n.open {
 		// It's closed when there's an error
-		if err := reported(func() error { return n.writer.OpenContext(ctx, profiles) }); err != nil {
+		if err := reported(func() error { return n.writer.Open(ctx, profiles) }); err != nil {
 			return err
 		}
 	}

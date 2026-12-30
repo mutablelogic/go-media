@@ -40,7 +40,8 @@ func run() error {
 	if flag.NArg() != 2 || *every <= 0 {
 		return errors.New("usage: frames [-every 5s] <video> <folder>")
 	}
-	r, err := reader.Open(flag.Arg(0))
+	ctx := context.Background()
+	r, err := reader.Open(ctx, flag.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -55,7 +56,7 @@ func run() error {
 	}
 	for at := time.Duration(0); at < r.Duration(); at += *every {
 		path := filepath.Join(flag.Arg(1), fmt.Sprintf("frame-%08.3fs.jpg", at.Seconds()))
-		if ok, err := save(r, stream, at, path); err != nil {
+		if ok, err := save(ctx, r, stream, at, path); err != nil {
 			return err
 		} else if ok {
 			fmt.Println(path)
@@ -66,7 +67,7 @@ func run() error {
 
 // save writes the first frame which is at or after a time, and returns whether
 // there was one
-func save(r *reader.Reader, stream int, at time.Duration, path string) (bool, error) {
+func save(ctx context.Context, r *reader.Reader, stream int, at time.Duration, path string) (bool, error) {
 	// Timestamps may not start at zero. Seeking goes to the keyframe before
 	// the time, as decoding starts from one
 	at += r.StartTime(stream)
@@ -92,7 +93,7 @@ func save(r *reader.Reader, stream int, at time.Duration, path string) (bool, er
 	if err := decoder.Add(stream); err != nil {
 		return false, err
 	}
-	err = r.Decode(context.Background(), nil, decoder)
+	err = r.Decode(ctx, nil, decoder)
 	return saved, err
 }
 

@@ -17,14 +17,14 @@ func resize(ctx context.Context, from, to string) error {
 	defer g.Close()
 
 	// The graph closes the reader and the writer, once they're added
-	r, err := reader.Open(from)
+	r, err := reader.Open(ctx, from)
 	if err != nil {
 		return err
 	}
 	if _, err := g.AddSource("in", r); err != nil {
 		return errors.Join(err, r.Close())
 	}
-	w, err := writer.Create(to, profile.OutputWithName("mp4"))
+	w, err := writer.Create(ctx, to, profile.OutputWithName("mp4"))
 	if err != nil {
 		return err
 	}

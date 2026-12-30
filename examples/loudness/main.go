@@ -37,7 +37,11 @@ func run() error {
 	}
 	g := graph.New()
 	defer g.Close()
-	r, err := reader.Open(flag.Arg(0))
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+
+	r, err := reader.Open(ctx, flag.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -66,8 +70,6 @@ func run() error {
 		return err
 	}
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	if err := g.Run(ctx); err != nil {
 		return err
 	}

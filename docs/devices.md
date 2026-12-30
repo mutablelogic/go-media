@@ -10,7 +10,7 @@ import (
 )
 
 // The first camera, at 30 frames per second
-r, err := reader.Open("0:none", reader.WithInput("avfoundation", "framerate=30"))
+r, err := reader.Open(ctx, "0:none", reader.WithInput("avfoundation", "framerate=30"))
 if err != nil {
     return err
 }
@@ -20,7 +20,7 @@ defer r.Close()
 The segmenter takes the same options, so it can segment a microphone as it records:
 
 ```go
-seg, err := segmenter.Open(":0", 16000,
+seg, err := segmenter.Open(ctx, ":0", 16000,
     segmenter.WithReaderOpt(reader.WithInput("avfoundation")),
     segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0.01),
 )

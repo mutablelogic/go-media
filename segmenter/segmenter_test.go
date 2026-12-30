@@ -59,7 +59,7 @@ func assertContiguous(t *testing.T, segments []segmenter.Segment, sampleRate int
 func TestSegmenter_Open(t *testing.T) {
 	assert := assert.New(t)
 
-	seg, err := segmenter.Open(filepath.Join(testDataPath(t), "sample.mp3"), 16000)
+	seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "sample.mp3"), 16000)
 	require.NoError(t, err)
 	defer seg.Close()
 
@@ -103,7 +103,7 @@ func TestSegmenter_NewReader_RawInput(t *testing.T) {
 }
 
 func TestSegmenter_Decode_NoSegmentation(t *testing.T) {
-	seg, err := segmenter.Open(filepath.Join(testDataPath(t), "jfk.wav"), 16000)
+	seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "jfk.wav"), 16000)
 	require.NoError(t, err)
 	defer seg.Close()
 
@@ -114,7 +114,7 @@ func TestSegmenter_Decode_NoSegmentation(t *testing.T) {
 }
 
 func TestSegmenter_Decode_WithSegmentSize(t *testing.T) {
-	seg, err := segmenter.Open(filepath.Join(testDataPath(t), "jfk.wav"), 16000, segmenter.WithSegments(time.Second))
+	seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "jfk.wav"), 16000, segmenter.WithSegments(time.Second))
 	require.NoError(t, err)
 	defer seg.Close()
 
@@ -130,7 +130,7 @@ func TestSegmenter_Decode_WithSegmentSize(t *testing.T) {
 
 func TestSegmenter_Decode_SampleRate(t *testing.T) {
 	for _, rate := range []int{8000, 22050, 44100, 48000} {
-		seg, err := segmenter.Open(filepath.Join(testDataPath(t), "jfk.wav"), rate)
+		seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "jfk.wav"), rate)
 		require.NoError(t, err)
 		total := assertContiguous(t, decode(t, seg), rate)
 		assert.InDeltaf(t, seg.Duration().Seconds()*float64(rate), total, float64(rate)/100, "rate %d", rate)
@@ -140,7 +140,7 @@ func TestSegmenter_Decode_SampleRate(t *testing.T) {
 
 func TestSegmenter_Decode_WithSilence(t *testing.T) {
 	// The JFK WAV file has speech with pauses
-	seg, err := segmenter.Open(filepath.Join(testDataPath(t), "jfk.wav"), 16000,
+	seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "jfk.wav"), 16000,
 		segmenter.WithSegments(5*time.Second),
 		segmenter.WithMode(segmenter.ModeSilence, 0, 0),
 	)
@@ -244,7 +244,7 @@ func TestSegmenter_Decode_Boundaries(t *testing.T) {
 
 	// With silence detection, a cut is at a pause near the boundary. JFK
 	// pauses at about 2.3-3.2s and 4.5-5.1s
-	seg, err := segmenter.Open(path, 16000,
+	seg, err := segmenter.Open(t.Context(), path, 16000,
 		segmenter.WithBoundaries(3*time.Second, 5*time.Second, 9*time.Second),
 		segmenter.WithMode(segmenter.ModeSilence, 0, 0),
 	)
@@ -267,7 +267,7 @@ func TestSegmenter_Decode_Boundaries(t *testing.T) {
 	}
 
 	// Without silence detection, a cut is at the nearest second
-	seg, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(2500*time.Millisecond, 6*time.Second))
+	seg, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithBoundaries(2500*time.Millisecond, 6*time.Second))
 	require.NoError(t, err)
 	segments = decode(t, seg)
 	seg.Close()
@@ -278,7 +278,7 @@ func TestSegmenter_Decode_Boundaries(t *testing.T) {
 	assert.Equal(t, 6*time.Second, cuts(segments)[1])
 
 	// A boundary after the end of the audio isn't cut at
-	seg, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(5*time.Second, 20*time.Second))
+	seg, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithBoundaries(5*time.Second, 20*time.Second))
 	require.NoError(t, err)
 	segments = decode(t, seg)
 	seg.Close()
@@ -287,7 +287,7 @@ func TestSegmenter_Decode_Boundaries(t *testing.T) {
 }
 
 func TestSegmenter_Decode_EOF(t *testing.T) {
-	seg, err := segmenter.Open(filepath.Join(testDataPath(t), "jfk.wav"), 16000, segmenter.WithSegments(time.Second))
+	seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "jfk.wav"), 16000, segmenter.WithSegments(time.Second))
 	require.NoError(t, err)
 	defer seg.Close()
 
@@ -300,7 +300,7 @@ func TestSegmenter_Decode_EOF(t *testing.T) {
 }
 
 func TestSegmenter_Decode_Cancel(t *testing.T) {
-	seg, err := segmenter.Open(filepath.Join(testDataPath(t), "jfk.wav"), 16000)
+	seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "jfk.wav"), 16000)
 	require.NoError(t, err)
 	defer seg.Close()
 
@@ -352,7 +352,7 @@ func TestSegmenter_Decode_CancelOutputsSamples(t *testing.T) {
 
 func TestSegmenter_Decode_Twice(t *testing.T) {
 	// The reader can't rewind, so a second decode outputs nothing more
-	seg, err := segmenter.Open(filepath.Join(testDataPath(t), "jfk.wav"), 16000)
+	seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "jfk.wav"), 16000)
 	require.NoError(t, err)
 	defer seg.Close()
 
@@ -363,60 +363,60 @@ func TestSegmenter_Decode_Twice(t *testing.T) {
 func TestSegmenter_WithStream(t *testing.T) {
 	path := filepath.Join(testDataPath(t), "sample.mp4")
 
-	seg, err := segmenter.Open(path, 16000)
+	seg, err := segmenter.Open(t.Context(), path, 16000)
 	require.NoError(t, err)
 	stream := seg.Stream()
 	seg.Close()
 
-	seg, err = segmenter.Open(path, 16000, segmenter.WithStream(stream))
+	seg, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithStream(stream))
 	require.NoError(t, err)
 	assert.Equal(t, stream, seg.Stream())
 	assert.Greater(t, assertContiguous(t, decode(t, seg), 16000), 0)
 	seg.Close()
 
 	// The best one, which isn't the first
-	seg, err = segmenter.Open(filepath.Join(testDataPath(t), "streams.mkv"), 16000)
+	seg, err = segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "streams.mkv"), 16000)
 	require.NoError(t, err)
 	assert.Equal(t, 2, seg.Stream())
 	seg.Close()
 
 	// Not an audio stream
-	_, err = segmenter.Open(path, 16000, segmenter.WithStream(stream+1))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithStream(stream+1))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithStream(99))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithStream(99))
 	assert.Error(t, err)
 }
 
 func TestSegmenter_NoAudio(t *testing.T) {
-	_, err := segmenter.Open(filepath.Join(testDataPath(t), "sample.png"), 16000)
+	_, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "sample.png"), 16000)
 	assert.Error(t, err)
 }
 
 func TestSegmenter_Invalid(t *testing.T) {
 	path := filepath.Join(testDataPath(t), "sample.mp3")
 
-	_, err := segmenter.Open(path, 0)
+	_, err := segmenter.Open(t.Context(), path, 0)
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, -1)
+	_, err = segmenter.Open(t.Context(), path, -1)
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithSegments(10*time.Millisecond))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithSegments(10*time.Millisecond))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithStream(-1))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithStream(-1))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries())
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithBoundaries())
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(2*time.Second, time.Second))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithBoundaries(2*time.Second, time.Second))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(0, time.Second))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithBoundaries(0, time.Second))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(1800*time.Millisecond, 2*time.Second))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithBoundaries(1800*time.Millisecond, 2*time.Second))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(2*time.Second, 4*time.Second))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithBoundaries(2*time.Second, 4*time.Second))
 	assert.NoError(t, err)
-	_, err = segmenter.Open("/nonexistent/file.mp3", 16000)
+	_, err = segmenter.Open(t.Context(), "/nonexistent/file.mp3", 16000)
 	assert.Error(t, err)
 
-	seg, err := segmenter.Open(path, 16000)
+	seg, err := segmenter.Open(t.Context(), path, 16000)
 	require.NoError(t, err)
 	assert.Error(t, seg.Decode(context.Background(), nil))
 	require.NoError(t, seg.Close())
@@ -429,7 +429,7 @@ func TestSegment_Int16(t *testing.T) {
 }
 
 func TestSegmenter_Stats(t *testing.T) {
-	seg, err := segmenter.Open(filepath.Join(testDataPath(t), "jfk.wav"), 16000, segmenter.WithSegments(time.Second))
+	seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "jfk.wav"), 16000, segmenter.WithSegments(time.Second))
 	require.NoError(t, err)
 	defer seg.Close()
 
@@ -449,7 +449,7 @@ func TestSegmenter_Stats(t *testing.T) {
 }
 
 func TestSegmenter_VAD(t *testing.T) {
-	seg, err := segmenter.Open(filepath.Join(testDataPath(t), "jfk.wav"), 16000,
+	seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "jfk.wav"), 16000,
 		segmenter.WithSegments(time.Second),
 		segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0),
 	)
@@ -515,7 +515,7 @@ func TestSegmenter_Class_Soundtrack(t *testing.T) {
 	// A cartoon soundtrack of music and sound effects, without speech. The
 	// sound effects have pauses and a spectrum which changes quickly, like
 	// speech, so it's classified as speech, which this only logs
-	seg, err := segmenter.Open(filepath.Join(testDataPath(t), "sample.mp3"), 16000,
+	seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "sample.mp3"), 16000,
 		segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0),
 		segmenter.WithSegments(2*time.Second),
 	)
@@ -593,7 +593,7 @@ func TestSegmenter_VAD_Mode(t *testing.T) {
 	// A more aggressive mode reports less speech
 	prev := -1.0
 	for mode := segmenter.ModeVADQuality; mode <= segmenter.ModeVADVeryAggressive; mode++ {
-		seg, err := segmenter.Open(filepath.Join(testDataPath(t), "jfk.wav"), 16000, segmenter.WithMode(mode, 0, 0))
+		seg, err := segmenter.Open(t.Context(), filepath.Join(testDataPath(t), "jfk.wav"), 16000, segmenter.WithMode(mode, 0, 0))
 		require.NoError(t, err)
 		segments := decode(t, seg)
 		seg.Close()
@@ -614,26 +614,26 @@ func TestSegmenter_VAD_Mode(t *testing.T) {
 func TestSegmenter_VAD_Invalid(t *testing.T) {
 	path := filepath.Join(testDataPath(t), "jfk.wav")
 
-	seg, err := segmenter.Open(path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0))
+	seg, err := segmenter.Open(t.Context(), path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0))
 	if assert.NoError(t, err) {
 		assert.Greater(t, len(decode(t, seg)), 0)
 		seg.Close()
 	}
 
-	_, err = segmenter.Open(path, 16000, segmenter.WithMode(-1, 0, 0))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithMode(-1, 0, 0))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithMode(segmenter.ModeVADVeryAggressive+1, 0, 0))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithMode(segmenter.ModeVADVeryAggressive+1, 0, 0))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 10*time.Millisecond, 0))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 10*time.Millisecond, 0))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 0, -0.1))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 0, -0.1))
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithMode(segmenter.ModeSilence, 0, 1.1))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithMode(segmenter.ModeSilence, 0, 1.1))
 	assert.Error(t, err)
 
 	// Voice activity detection works at any sample rate, and finds speech
 	for _, rate := range []int{8000, 11025, 16000, 22050, 44100, 48000} {
-		seg, err := segmenter.Open(path, rate, segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0))
+		seg, err := segmenter.Open(t.Context(), path, rate, segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0))
 		if !assert.NoErrorf(t, err, "rate %d", rate) {
 			continue
 		}
@@ -653,7 +653,7 @@ func TestSegmenter_VAD_Boundaries(t *testing.T) {
 	path := filepath.Join(testDataPath(t), "jfk.wav")
 
 	// Segments break at the pauses between speech
-	seg, err := segmenter.Open(path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0))
+	seg, err := segmenter.Open(t.Context(), path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0))
 	require.NoError(t, err)
 	segments := decode(t, seg)
 	seg.Close()
@@ -677,14 +677,14 @@ func TestSegmenter_VAD_Boundaries(t *testing.T) {
 	}
 
 	// No pause is as long as two seconds
-	seg, err = segmenter.Open(path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 2*time.Second, 0))
+	seg, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 2*time.Second, 0))
 	require.NoError(t, err)
 	assert.Equal(t, 1, len(decode(t, seg)))
 	seg.Close()
 
 	// A silence threshold counts quiet frames as silence too, so never
 	// produces fewer segments
-	seg, err = segmenter.Open(path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0.05))
+	seg, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0.05))
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(decode(t, seg)), len(segments))
 	seg.Close()
@@ -724,7 +724,7 @@ func TestSegmenter_WithBoundaries(t *testing.T) {
 	path := filepath.Join(testDataPath(t), "jfk.wav")
 
 	// One time cuts the audio in two, at the silence near it
-	seg, err := segmenter.Open(path, 16000,
+	seg, err := segmenter.Open(t.Context(), path, 16000,
 		segmenter.WithBoundaries(5*time.Second),
 		segmenter.WithMode(segmenter.ModeSilence, segmenter.MinSegmentDuration, 0),
 	)
@@ -735,8 +735,8 @@ func TestSegmenter_WithBoundaries(t *testing.T) {
 	require.Len(t, segments, 2)
 	assert.InDelta(t, 5, segments[1].Start.Seconds(), 1)
 
-	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries())
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithBoundaries())
 	assert.Error(t, err)
-	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(0))
+	_, err = segmenter.Open(t.Context(), path, 16000, segmenter.WithBoundaries(0))
 	assert.Error(t, err)
 }

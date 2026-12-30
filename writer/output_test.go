@@ -23,7 +23,7 @@ func write(t *testing.T, path string, output *profile.Output, opts ...writer.Opt
 	require.NoError(t, p.Set(profile.OptionSampleRate, 16000))
 	require.NoError(t, p.Set(profile.OptionSampleFormat, "fltp"))
 	require.NoError(t, p.Set(profile.OptionChannelLayout, "mono"))
-	w, err := writer.Create(path, output, append(opts, writer.WithProfile(0, p))...)
+	w, err := writer.Create(t.Context(), path, output, append(opts, writer.WithProfile(0, p))...)
 	if err != nil {
 		return err
 	}
@@ -71,7 +71,7 @@ func TestWithMetadata_Replace(t *testing.T) {
 	require.NoError(t, write(t, path, profile.OutputWithName("mp4"), writer.WithMetadata(
 		gomedia.NewMetadata("title", "First"), gomedia.NewMetadata("artist", "Someone"), gomedia.NewMetadata("title", "Second"),
 	)))
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer r.Close()
 	title, artist := r.Metadata("title"), r.Metadata("artist")

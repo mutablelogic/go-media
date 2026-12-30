@@ -37,7 +37,7 @@ func TestDecoder_Add_Duplicate(t *testing.T) {
 }
 
 func TestReader_Decode_WithDecoder(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestReader_Decode_WithDecoder(t *testing.T) {
 // The packetfn must see every packet regardless of which streams a Decoder
 // has registered - only frame decoding is gated by Decoder.Add.
 func TestReader_Decode_PacketFnSeesDiscardedStream(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestReader_Decode_PacketFnSeesDiscardedStream(t *testing.T) {
 // Regression test: a FrameFn returning io.EOF must stop Decode early
 // without an error, matching PacketFn's contract.
 func TestReader_Decode_FrameFn_EOF(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -143,7 +143,7 @@ func TestReader_Decode_FrameFn_EOF(t *testing.T) {
 // once it's flushed, at the end of the stream, also stops Decode without
 // an error.
 func TestReader_Decode_FrameFn_EOF_Flush(t *testing.T) {
-	r, err := reader.Open(filepath.Join("..", "etc", "test", "sample.mp4"))
+	r, err := reader.Open(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestReader_Decode_Subtitle_RoundTrip(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "sub.mkv")
-	w, err := writer.Create(path, output, writer.WithProfile(0, sub))
+	w, err := writer.Create(t.Context(), path, output, writer.WithProfile(0, sub))
 	if err != nil {
 		t.Fatalf("writer.Create: %v", err)
 	}
@@ -236,7 +236,7 @@ func TestReader_Decode_Subtitle_RoundTrip(t *testing.T) {
 		t.Fatalf("Close (writer): %v", err)
 	}
 
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -282,7 +282,7 @@ func TestDecoder_CodecOptions(t *testing.T) {
 		"not_an_option=true": false,
 		"skip_frame":         false,
 	} {
-		r, err := reader.Open(filepath.Join("..", "etc", "test", "sample.mp4"))
+		r, err := reader.Open(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,7 +322,7 @@ func TestReader_Decode_InvalidPacket(t *testing.T) {
 		if err := os.WriteFile(path, data, 0o644); err != nil {
 			t.Fatalf("WriteFile: %v", err)
 		}
-		r, err := reader.Open(path)
+		r, err := reader.Open(t.Context(), path)
 		if err != nil {
 			t.Fatalf("Open: %v", err)
 		}
@@ -355,7 +355,7 @@ func TestReader_Decode_InvalidPacket(t *testing.T) {
 }
 
 func TestReader_CheckDecoder(t *testing.T) {
-	r, err := reader.Open("../etc/test/sample.mp4")
+	r, err := reader.Open(t.Context(), "../etc/test/sample.mp4")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestReader_CheckDecoder(t *testing.T) {
 // others are
 func TestDecoder_Remove(t *testing.T) {
 	count := func(remove bool) (video, audio int) {
-		r, err := reader.Open("../etc/test/sample.mp4")
+		r, err := reader.Open(t.Context(), "../etc/test/sample.mp4")
 		if err != nil {
 			t.Fatal(err)
 		}

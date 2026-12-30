@@ -34,7 +34,7 @@ func silentTarget(t *testing.T) (*graph.Graph, <-chan net.Conn) {
 
 	g := graph.New()
 	t.Cleanup(func() { g.Close() })
-	w, err := writer.Create("rtmp://"+listener.Addr().String()+"/live/key", profile.OutputWithName("flv"))
+	w, err := writer.Create(t.Context(), "rtmp://"+listener.Addr().String()+"/live/key", profile.OutputWithName("flv"))
 	require.NoError(t, err)
 	_, err = g.AddTarget("live", w, graph.WithProfile(audioProfile(t, "aac", nil)))
 	require.NoError(t, err)

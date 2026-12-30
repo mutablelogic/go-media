@@ -30,7 +30,7 @@ type subtitle struct {
 // readSubtitles returns the subtitles of a file, and passes each to fn
 func readSubtitles(t *testing.T, path string, fn reader.FrameFn) []subtitle {
 	t.Helper()
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer r.Close()
 	stream, exists := r.FirstStream(profile.Subtitle)
@@ -63,7 +63,7 @@ func createSubtitles(t *testing.T, path, format, codec string) *writer.Writer {
 	t.Helper()
 	p, err := profile.NewSubtitleProfile(codec)
 	require.NoError(t, err)
-	w, err := writer.Create(path, profile.OutputWithName(format), writer.WithProfile(0, p))
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName(format), writer.WithProfile(0, p))
 	require.NoError(t, err)
 	return w
 }
@@ -274,7 +274,7 @@ func TestEncoder_Subtitles_pictures(t *testing.T) {
 		p, err := profile.NewSubtitleProfile(codec)
 		require.NoError(t, err)
 		require.NoError(t, encoder.Add(0, p))
-		r, err := reader.Open(path)
+		r, err := reader.Open(t.Context(), path)
 		require.NoError(t, err)
 		decoder, err := reader.NewDecoder(encoder.Encode)
 		require.NoError(t, err)
@@ -308,7 +308,7 @@ func TestResampler_Time(t *testing.T) {
 				samples += audio.NumSamples()
 				return nil
 			}
-			r, err := reader.Open("../etc/test/sample.mp3")
+			r, err := reader.Open(t.Context(), "../etc/test/sample.mp3")
 			require.NoError(t, err)
 			stream, _ := r.FirstStream(profile.Audio)
 			decoder, err := reader.NewDecoder(func(f frame.Frame) error { return resampler.Process(f, check) })

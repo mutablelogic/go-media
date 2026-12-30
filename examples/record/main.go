@@ -44,9 +44,13 @@ func run() error {
 
 	// Use the first video and the first audio which the devices have
 	video, audio := "", ""
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+
 	for i := 1; i < flag.NArg(); i += 2 {
 		name := fmt.Sprintf("device%d", i/2)
-		r, err := reader.Open(flag.Arg(i+1), reader.WithInput(flag.Arg(i)))
+		r, err := reader.Open(ctx, flag.Arg(i+1), reader.WithInput(flag.Arg(i)))
 		if err != nil {
 			return err
 		}
@@ -66,7 +70,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	w, err := writer.Create(flag.Arg(0), profile.OutputWithName("mp4"))
+	w, err := writer.Create(ctx, flag.Arg(0), profile.OutputWithName("mp4"))
 	if err != nil {
 		return err
 	}
@@ -85,8 +89,6 @@ func run() error {
 	}
 
 	// Cancelling the context ends the recording, with its file complete
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	if *length > 0 {
 		ctx, cancel = context.WithTimeout(ctx, *length)
 		defer cancel()

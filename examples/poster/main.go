@@ -36,12 +36,13 @@ func run() error {
 	if err := file.Same(flag.Arg(1), flag.Arg(0)); err != nil {
 		return err
 	}
-	t, err := thumbnailer.Open(flag.Arg(0), thumbnailer.WithSize(*width, 0))
+	ctx := context.Background()
+	t, err := thumbnailer.Open(ctx, flag.Arg(0), thumbnailer.WithSize(*width, 0))
 	if err != nil {
 		return err
 	}
 	defer t.Close()
-	poster, err := t.Poster(context.Background())
+	poster, err := t.Poster(ctx)
 	if err != nil {
 		return err
 	}

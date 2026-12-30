@@ -55,7 +55,11 @@ func run() error {
 	// The graph closes the reader and writer once they're added to it
 	g := graph.New()
 	defer g.Close()
-	r, err := reader.Open(flag.Arg(0))
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+
+	r, err := reader.Open(ctx, flag.Arg(0))
 	if err != nil {
 		return err
 	}
@@ -71,7 +75,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	w, err := writer.Create(flag.Arg(1), output, writer.WithMetadata(r.Metadata()...))
+	w, err := writer.Create(ctx, flag.Arg(1), output, writer.WithMetadata(r.Metadata()...))
 	if err != nil {
 		return err
 	}
@@ -111,8 +115,6 @@ func run() error {
 			fmt.Printf("%s %d Hz %s\n", p.Codec, p.Format.SampleRate, p.Format.ChannelLayout)
 		}
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	return g.Run(ctx)
 }
 

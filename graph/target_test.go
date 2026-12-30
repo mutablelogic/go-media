@@ -264,7 +264,7 @@ func Test_Target_custom_layout(t *testing.T) {
 
 // A reader's profiles are for copying its streams, not for encoding them
 func Test_Target_copied_streams(t *testing.T) {
-	r, err := reader.Open("../etc/test/sample.mp4")
+	r, err := reader.Open(t.Context(), "../etc/test/sample.mp4")
 	require.NoError(t, err)
 	defer r.Close()
 	var opts []writer.Opt

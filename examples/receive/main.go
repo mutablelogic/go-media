@@ -71,7 +71,12 @@ func run() error {
 	} else if *listen {
 		input = append(input, reader.WithInput("", "listen=1"))
 	}
-	r, err := reader.Open(flag.Arg(0), input...)
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
+
+	r, err := reader.Open(ctx, flag.Arg(0), input...)
 	if err != nil {
 		return err
 	}
@@ -89,16 +94,12 @@ func run() error {
 	if len(opts) == 0 {
 		return errors.New("there's nothing to record")
 	}
-	w, err := writer.Create(flag.Arg(1), output, opts...)
+	w, err := writer.Create(ctx, flag.Arg(1), output, opts...)
 	if err != nil {
 		return err
 	}
 
-	// Ctrl-C ends the recording, with its file complete. A second one ends the
-	// program.
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
-	context.AfterFunc(ctx, cancel)
+	// Ctrl-C ends the recording, with its file complete
 	fmt.Fprintln(os.Stderr, "Recording: Ctrl-C to stop")
 	var failed error
 	err = r.Decode(ctx, func(p *reader.Packet) error {

@@ -12,7 +12,7 @@ import (
 )
 
 func TestReader_PacketTime(t *testing.T) {
-	r, err := reader.Open("../etc/test/sample.mp3")
+	r, err := reader.Open(t.Context(), "../etc/test/sample.mp3")
 	require.NoError(t, err)
 	defer r.Close()
 	stream, exists := r.FirstStream(profile.Audio)

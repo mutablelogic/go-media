@@ -25,7 +25,7 @@ func Test_deviceFrameRate(t *testing.T) {
 
 // A stream which isn't from a device keeps its rate when it's also the timebase
 func Test_Reader_FrameRate_timebase(t *testing.T) {
-	r, err := Open("testsrc2=size=64x48:rate=1000:duration=0.1", WithInput("lavfi"))
+	r, err := Open(t.Context(), "testsrc2=size=64x48:rate=1000:duration=0.1", WithInput("lavfi"))
 	if err != nil {
 		t.Skip("lavfi isn't built in: ", err)
 	}

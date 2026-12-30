@@ -33,7 +33,8 @@ func run() error {
 	if len(os.Args) != 2 {
 		return errors.New("usage: pcm <file or URL> > audio.pcm")
 	}
-	r, err := reader.Open(os.Args[1])
+	ctx := context.Background()
+	r, err := reader.Open(ctx, os.Args[1])
 	if err != nil {
 		return err
 	}
@@ -58,7 +59,7 @@ func run() error {
 	if err := g.Parse("[in:a]aresample=16000,aformat=sample_fmts=s16:channel_layouts=mono[out:0]"); err != nil {
 		return err
 	}
-	if err := g.Run(context.Background()); err != nil {
+	if err := g.Run(ctx); err != nil {
 		return err
 	}
 	return out.Flush()

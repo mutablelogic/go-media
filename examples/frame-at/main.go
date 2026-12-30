@@ -42,14 +42,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	t, err := thumbnailer.Open(flag.Arg(0), thumbnailer.WithSize(*width, 0))
+	ctx := context.Background()
+	t, err := thumbnailer.Open(ctx, flag.Arg(0), thumbnailer.WithSize(*width, 0))
 	if err != nil {
 		return err
 	}
 	defer t.Close()
 
 	// The picture is upright, with square pixels
-	img, err := t.Frame(context.Background(), at)
+	img, err := t.Frame(ctx, at)
 	if err != nil {
 		return err
 	}

@@ -26,7 +26,7 @@ import (
 
 func open(t *testing.T, name string) *reader.Reader {
 	t.Helper()
-	r, err := reader.Open(filepath.Join("..", "etc", "test", name))
+	r, err := reader.Open(t.Context(), filepath.Join("..", "etc", "test", name))
 	require.NoError(t, err)
 	t.Cleanup(func() { r.Close() })
 	return r
@@ -525,7 +525,7 @@ func many(t *testing.T) *reader.Reader {
 		require.NoError(t, audio.Set(profile.OptionChannelLayout, "stereo"))
 		opts = append(opts, writer.WithProfile(i, audio))
 	}
-	w, err := writer.Create(path, profile.OutputWithName("matroska"), opts...)
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"), opts...)
 	require.NoError(t, err)
 	for i := range 2 {
 		f, err := frame.NewAudioFrame(i)
@@ -535,7 +535,7 @@ func many(t *testing.T) *reader.Reader {
 		require.NoError(t, f.Close())
 	}
 	require.NoError(t, w.Close())
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	require.NoError(t, err)
 
 	// Before its directory is removed, which Windows doesn't do to an open file

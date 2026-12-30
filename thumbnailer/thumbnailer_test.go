@@ -98,7 +98,7 @@ func writeVideo(t *testing.T, format string, scenes ...scene) string {
 	require.NoError(t, p.Set(profile.OptionFrameRate, float64(testRate)))
 	require.NoError(t, p.Set(profile.OptionVideoBitrate, uint64(2000000)))
 
-	w, err := writer.Create(path, profile.OutputWithName(format), writer.WithProfile(0, p))
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName(format), writer.WithProfile(0, p))
 	require.NoError(t, err)
 	img := image.NewNRGBA(image.Rect(0, 0, testWidth, testHeight))
 	f, err := frame.NewVideoFrame(0)
@@ -146,7 +146,7 @@ func TestThumbnailer_Scenes(t *testing.T) {
 	path := testVideo(t)
 	for _, mode := range []thumbnailer.Mode{thumbnailer.ModeAuto, thumbnailer.ModeKeyframes, thumbnailer.ModeSeek} {
 		t.Run(mode.String(), func(t *testing.T) {
-			th, err := thumbnailer.Open(path, thumbnailer.WithMode(mode), thumbnailer.WithMaxSamples(40))
+			th, err := thumbnailer.Open(t.Context(), path, thumbnailer.WithMode(mode), thumbnailer.WithMaxSamples(40))
 			require.NoError(t, err)
 			defer th.Close()
 
@@ -192,7 +192,7 @@ func TestThumbnailer_Scenes(t *testing.T) {
 func TestThumbnailer_StartTime(t *testing.T) {
 	// MPEG-TS starts its timestamps after a delay, but times are from the
 	// first frame, so the scenes are at the same times as in mp4
-	th, err := thumbnailer.Open(testVideoFormat(t, "mpegts"), thumbnailer.WithMode(thumbnailer.ModeSeek), thumbnailer.WithMaxSamples(40))
+	th, err := thumbnailer.Open(t.Context(), testVideoFormat(t, "mpegts"), thumbnailer.WithMode(thumbnailer.ModeSeek), thumbnailer.WithMaxSamples(40))
 	require.NoError(t, err)
 	defer th.Close()
 
@@ -215,7 +215,7 @@ func TestThumbnailer_StartTime(t *testing.T) {
 }
 
 func TestThumbnailer_Thumbnails(t *testing.T) {
-	th, err := thumbnailer.Open(testVideo(t), thumbnailer.WithSize(160, 0))
+	th, err := thumbnailer.Open(t.Context(), testVideo(t), thumbnailer.WithSize(160, 0))
 	require.NoError(t, err)
 	defer th.Close()
 
@@ -252,7 +252,7 @@ func TestThumbnailer_Thumbnails(t *testing.T) {
 
 func TestThumbnailer_Sample(t *testing.T) {
 	// A real video, of 5.3s with few keyframes, so it's seeked
-	th, err := thumbnailer.Open(testDataPath(t, "sample.mp4"))
+	th, err := thumbnailer.Open(t.Context(), testDataPath(t, "sample.mp4"))
 	require.NoError(t, err)
 	defer th.Close()
 
@@ -268,7 +268,7 @@ func TestThumbnailer_Sample(t *testing.T) {
 
 func TestThumbnailer_FrameBeforeAnalyse(t *testing.T) {
 	// Analysis is of the whole video, even after Frame has moved the reader
-	th, err := thumbnailer.Open(testVideo(t), thumbnailer.WithMode(thumbnailer.ModeKeyframes))
+	th, err := thumbnailer.Open(t.Context(), testVideo(t), thumbnailer.WithMode(thumbnailer.ModeKeyframes))
 	require.NoError(t, err)
 	defer th.Close()
 
@@ -282,7 +282,7 @@ func TestThumbnailer_FrameBeforeAnalyse(t *testing.T) {
 
 func TestThumbnailer_Short(t *testing.T) {
 	// A video shorter than the time between seeks has a sample
-	th, err := thumbnailer.Open(writeVideo(t, "mp4", scene{200 * time.Millisecond, textured(color.NRGBA{255, 80, 40, 255})}), thumbnailer.WithMode(thumbnailer.ModeSeek))
+	th, err := thumbnailer.Open(t.Context(), writeVideo(t, "mp4", scene{200 * time.Millisecond, textured(color.NRGBA{255, 80, 40, 255})}), thumbnailer.WithMode(thumbnailer.ModeSeek))
 	require.NoError(t, err)
 	defer th.Close()
 
@@ -295,7 +295,7 @@ func TestThumbnailer_Short(t *testing.T) {
 
 func TestThumbnailer_Closed(t *testing.T) {
 	// After closing, thumbnails are an error, even once analysed
-	th, err := thumbnailer.Open(testVideo(t))
+	th, err := thumbnailer.Open(t.Context(), testVideo(t))
 	require.NoError(t, err)
 	_, err = th.Analyse(context.Background())
 	require.NoError(t, err)
@@ -318,7 +318,7 @@ func TestThumbnailer_WithStream(t *testing.T) {
 		{nil, 64, 48},
 		{[]thumbnailer.Opt{thumbnailer.WithStream(0)}, 32, 24},
 	} {
-		th, err := thumbnailer.Open(testDataPath(t, "streams.mkv"), test.opts...)
+		th, err := thumbnailer.Open(t.Context(), testDataPath(t, "streams.mkv"), test.opts...)
 		require.NoError(t, err)
 		width, height := th.Size()
 		assert.Equal(t, test.width, width)
@@ -328,13 +328,13 @@ func TestThumbnailer_WithStream(t *testing.T) {
 }
 
 func TestThumbnailer_Invalid(t *testing.T) {
-	_, err := thumbnailer.Open(testDataPath(t, "sample.mp3"))
+	_, err := thumbnailer.Open(t.Context(), testDataPath(t, "sample.mp3"))
 	assert.Error(t, err)
-	_, err = thumbnailer.Open(testDataPath(t, "sample.mp4"), thumbnailer.WithSize(-1, 0))
+	_, err = thumbnailer.Open(t.Context(), testDataPath(t, "sample.mp4"), thumbnailer.WithSize(-1, 0))
 	assert.Error(t, err)
-	_, err = thumbnailer.Open(testDataPath(t, "sample.mp4"), thumbnailer.WithMode(thumbnailer.ModeSeek+1))
+	_, err = thumbnailer.Open(t.Context(), testDataPath(t, "sample.mp4"), thumbnailer.WithMode(thumbnailer.ModeSeek+1))
 	assert.Error(t, err)
-	_, err = thumbnailer.Open(testDataPath(t, "sample.mp4"), thumbnailer.WithStream(1))
+	_, err = thumbnailer.Open(t.Context(), testDataPath(t, "sample.mp4"), thumbnailer.WithStream(1))
 	assert.Error(t, err)
 }
 
@@ -352,7 +352,7 @@ func TestThumbnailer_NewReader(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 3, len(a.Scenes))
 
-	opened, err := thumbnailer.Open(path, thumbnailer.WithSize(160, 0))
+	opened, err := thumbnailer.Open(t.Context(), path, thumbnailer.WithSize(160, 0))
 	require.NoError(t, err)
 	defer opened.Close()
 	b, err := opened.Analyse(context.Background())
@@ -383,7 +383,7 @@ func TestThumbnailer_NewReaderNoSeek(t *testing.T) {
 func TestThumbnailer_SeekKeyframes(t *testing.T) {
 	// A video with more keyframes than the maximum number of samples, such
 	// as a film, has its keyframes sampled at evenly spaced times
-	th, err := thumbnailer.Open(testVideo(t), thumbnailer.WithMode(thumbnailer.ModeAuto), thumbnailer.WithMaxSamples(8))
+	th, err := thumbnailer.Open(t.Context(), testVideo(t), thumbnailer.WithMode(thumbnailer.ModeAuto), thumbnailer.WithMaxSamples(8))
 	require.NoError(t, err)
 	defer th.Close()
 
@@ -411,7 +411,7 @@ func TestThumbnailer_Rotation(t *testing.T) {
 	// which turns it 90° counterclockwise, as a phone records upright video,
 	// is 240x320, red on the left and blue on the right, as FFmpeg displays
 	// it, and its thumbnails are too
-	th, err := thumbnailer.Open(testDataPath(t, "rotated.mp4"), thumbnailer.WithSize(120, 0))
+	th, err := thumbnailer.Open(t.Context(), testDataPath(t, "rotated.mp4"), thumbnailer.WithSize(120, 0))
 	require.NoError(t, err)
 	defer th.Close()
 
@@ -445,7 +445,7 @@ func TestThumbnailer_Color(t *testing.T) {
 		require.NoError(t, p.Set(profile.OptionColorPrimaries, test[0]))
 		require.NoError(t, p.Set(profile.OptionColorTransfer, test[0]))
 		require.NoError(t, p.Set(profile.OptionColorRange, test[1]))
-		w, err := writer.Create(path, profile.OutputWithName("mp4"), writer.WithProfile(0, p))
+		w, err := writer.Create(t.Context(), path, profile.OutputWithName("mp4"), writer.WithProfile(0, p))
 		require.NoError(t, err)
 		img := image.NewNRGBA(image.Rect(0, 0, testWidth, testHeight))
 		for i := range testWidth * testHeight {
@@ -460,7 +460,7 @@ func TestThumbnailer_Color(t *testing.T) {
 		}
 		require.NoError(t, w.Close())
 
-		th, err := thumbnailer.Open(path)
+		th, err := thumbnailer.Open(t.Context(), path)
 		require.NoError(t, err)
 		got, err := th.Frame(t.Context(), 0)
 		require.NoError(t, err)

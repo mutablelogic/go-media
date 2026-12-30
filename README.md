@@ -77,6 +77,7 @@ This prints the streams of a file:
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -84,7 +85,7 @@ import (
 )
 
 func main() {
-	r, err := reader.Open("video.mp4")
+	r, err := reader.Open(context.Background(), "video.mp4")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

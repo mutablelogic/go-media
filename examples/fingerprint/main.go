@@ -34,7 +34,8 @@ func run() error {
 	}
 	g := graph.New()
 	defer g.Close()
-	r, err := reader.Open(os.Args[1])
+	ctx := context.Background()
+	r, err := reader.Open(ctx, os.Args[1])
 	if err != nil {
 		return err
 	}
@@ -65,7 +66,7 @@ func run() error {
 	if err := g.Parse("[in:a]atrim=end=120,aformat=sample_fmts=s16[fingerprint:0]"); err != nil {
 		return err
 	}
-	if err := g.Run(context.Background()); err != nil {
+	if err := g.Run(ctx); err != nil {
 		return err
 	}
 	if !started {

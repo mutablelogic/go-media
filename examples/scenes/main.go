@@ -45,12 +45,13 @@ func run() error {
 	if len(os.Args) != 2 {
 		return errors.New("usage: scenes <video>")
 	}
-	t, err := thumbnailer.Open(os.Args[1])
+	ctx := context.Background()
+	t, err := thumbnailer.Open(ctx, os.Args[1])
 	if err != nil {
 		return err
 	}
 	defer t.Close()
-	analysis, err := t.Analyse(context.Background())
+	analysis, err := t.Analyse(ctx)
 	if err != nil {
 		return err
 	}

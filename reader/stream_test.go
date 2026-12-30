@@ -14,7 +14,7 @@ import (
 )
 
 func TestReader_FirstStream(t *testing.T) {
-	r, err := reader.Open("../etc/test/sample_with_artwork.mp4")
+	r, err := reader.Open(t.Context(), "../etc/test/sample_with_artwork.mp4")
 	require.NoError(t, err)
 	defer r.Close()
 	index, exists := r.FirstStream(profile.Video)
@@ -53,7 +53,7 @@ func TestReader_BestStream(t *testing.T) {
 		{"sample_with_artwork.mp3", profile.Video, nil, 0, false},
 		{"sample_with_artwork.mp4", profile.Video, nil, 0, true},
 	} {
-		r, err := reader.Open("../etc/test/" + test.file)
+		r, err := reader.Open(t.Context(), "../etc/test/" + test.file)
 		require.NoError(t, err)
 		index, exists := r.BestStream(test.media, test.related...)
 		assert.Equal(t, test.exists, exists, "%+v", test)
@@ -67,7 +67,7 @@ func TestReader_BestStream(t *testing.T) {
 }
 
 func TestReader_BestStreamOf(t *testing.T) {
-	r, err := reader.Open("../etc/test/programs.ts")
+	r, err := reader.Open(t.Context(), "../etc/test/programs.ts")
 	require.NoError(t, err)
 	defer r.Close()
 	for _, test := range []struct {

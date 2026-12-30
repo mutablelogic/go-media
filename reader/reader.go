@@ -57,15 +57,10 @@ const interruptDelay = 100 * time.Millisecond
 
 // Open media from a URL, file path or device, as FFmpeg takes it, except that a
 // "file://" URL is decoded, so "file:///a%20b.mp4" is "/a b.mp4", and can't have
-// a query or fragment
-func Open(url string, opt ...Opt) (*Reader, error) {
-	return OpenContext(context.Background(), url, opt...)
-}
-
-// OpenContext opens media as Open does, and returns the context's error when
-// it's cancelled first, such as while a server doesn't answer. The context is
-// only for opening it: Decode has its own.
-func OpenContext(ctx context.Context, url string, opt ...Opt) (*Reader, error) {
+// a query or fragment. The context's error is returned when it's cancelled first,
+// such as while a server doesn't answer. It's only for opening the media: Decode
+// has its own.
+func Open(ctx context.Context, url string, opt ...Opt) (*Reader, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

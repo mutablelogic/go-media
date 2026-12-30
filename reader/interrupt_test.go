@@ -43,13 +43,13 @@ func count(t *testing.T, r *reader.Reader, ctx context.Context) (int, error) {
 }
 
 func Test_OpenContext(t *testing.T) {
-	r, err := reader.OpenContext(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
+	r, err := reader.Open(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
 	require.NoError(t, err)
 	assert.NoError(t, r.Close())
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = reader.OpenContext(ctx, filepath.Join("..", "etc", "test", "sample.mp4"))
+	_, err = reader.Open(ctx, filepath.Join("..", "etc", "test", "sample.mp4"))
 	assert.Equal(t, context.Canceled, err)
 }
 
@@ -57,7 +57,7 @@ func Test_OpenContext_silent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	_, err := reader.OpenContext(ctx, "http://"+silent(t)+"/a.wav")
+	_, err := reader.Open(ctx, "http://"+silent(t)+"/a.wav")
 	assert.Equal(t, context.DeadlineExceeded, err)
 	assert.Less(t, time.Since(start), 5*time.Second)
 }
@@ -78,13 +78,13 @@ func Test_Decode_stalled(t *testing.T) {
 	}))
 	defer server.Close()
 
-	want, err := reader.Open(filepath.Join("..", "etc", "test", "jfk.wav"))
+	want, err := reader.Open(t.Context(), filepath.Join("..", "etc", "test", "jfk.wav"))
 	require.NoError(t, err)
 	defer want.Close()
 	all, err := count(t, want, t.Context())
 	require.NoError(t, err)
 
-	r, err := reader.Open(server.URL + "/jfk.wav")
+	r, err := reader.Open(t.Context(), server.URL + "/jfk.wav")
 	require.NoError(t, err)
 	defer r.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
@@ -103,7 +103,7 @@ func Test_Decode_stalled(t *testing.T) {
 
 // A file has every packet, though cancelled between them
 func Test_Decode_resume(t *testing.T) {
-	r, err := reader.Open(filepath.Join("..", "etc", "test", "sample.mp4"))
+	r, err := reader.Open(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
 	require.NoError(t, err)
 	defer r.Close()
 	all, err := count(t, r, t.Context())

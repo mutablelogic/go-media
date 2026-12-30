@@ -57,7 +57,7 @@ func TestCreate_WithArtwork(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(tempPath(t, "out.mp4"), output,
+	w, err := writer.Create(t.Context(), tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
 		writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaArtwork, testJPEG(t))),
 	)
@@ -75,7 +75,7 @@ func TestCreate_WithArtwork_Multiple(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(tempPath(t, "out.mp4"), output,
+	w, err := writer.Create(t.Context(), tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
 		writer.WithMetadata(
 			gomedia.NewMetadata(gomedia.MetaArtwork, testJPEG(t)),
@@ -96,7 +96,7 @@ func TestCreate_WithArtwork_InvalidImage(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	_, err := writer.Create(tempPath(t, "out.mp4"), output,
+	_, err := writer.Create(t.Context(), tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
 		writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaArtwork, []byte("not an image"))),
 	)
@@ -111,7 +111,7 @@ func TestCreate_WithMetadata_TextEntry(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(tempPath(t, "out.mp4"), output,
+	w, err := writer.Create(t.Context(), tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
 		writer.WithMetadata(gomedia.NewMetadata("title", "Test Title")),
 	)
@@ -136,7 +136,7 @@ func TestCreate_WithArtwork_EncodeFrame(t *testing.T) {
 
 	encodeOne := func(path string, opts ...writer.Opt) int64 {
 		t.Helper()
-		w, err := writer.Create(path, output, opts...)
+		w, err := writer.Create(t.Context(), path, output, opts...)
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
