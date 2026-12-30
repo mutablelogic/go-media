@@ -144,3 +144,9 @@ func AVBufferSink_get_ch_layout(ctx *AVFilterContext) AVChannelLayout {
 	C.av_buffersink_get_ch_layout((*C.AVFilterContext)(ctx), &layout)
 	return AVChannelLayout(layout)
 }
+
+// Get the hardware frames context of video frames, which is the buffer sink's,
+// or nil when they're in memory
+func AVBufferSink_get_hw_frames_ctx(ctx *AVFilterContext) *AVBufferRef {
+	return (*AVBufferRef)(C.av_buffersink_get_hw_frames_ctx((*C.AVFilterContext)(ctx)))
+}
