@@ -23,12 +23,13 @@ type Resampler struct {
 // samples per frame (all but the last).
 type audioResampler struct {
 	par       *ff.AVCodecParameters
-	frameSize int // 0 = codec accepts any frame size
+	layout    ff.AVChannelLayout // par's channel layout, or the default one when it's only a number of channels
+	frameSize int                // 0 = codec accepts any frame size
 
 	ctx      *ff.SWRContext
 	dest     *frame.AudioFrame // frameSize<=0: swr's direct output target. frameSize>0: accumulation buffer holding pending samples not yet emitted
 	pts      int64
-	capacity int // dest's buffer capacity, in samples
+	capacity int // capacity of the frame swr writes to (dest, or scratch when frameSize>0), in samples
 
 	// frameSize > 0 only: swr output is re-chunked to exactly frameSize
 	// samples per frame, which may take several process() calls to fill -
@@ -79,8 +80,9 @@ type videoRescaler struct {
 // GLOBALS
 
 // defaultResampleCapacity sizes the destination buffer for an audio stream
-// whose codec accepts any frame size (FrameSize == 0) - there's no fixed
-// target to size it to, so just pick something.
+// whose codec accepts any frame size (FrameSize == 0), and scratch - there's
+// no fixed target to size it to, so just pick something. It grows when a frame
+// needs more.
 const defaultResampleCapacity = 8192
 
 //////////////////////////////////////////////////////////////////////////////
@@ -121,7 +123,13 @@ func newAudioResampler(par *ff.AVCodecParameters, frameSize int) (*Resampler, er
 	if !ff.AVUtil_channel_layout_check(&layout) {
 		return nil, gomedia.ErrBadParameter.With("resampler: invalid target channel layout")
 	}
-	return &Resampler{audio: &audioResampler{par: par, frameSize: frameSize}}, nil
+
+	// A layout which is only a number of channels is the default one for it, as
+	// for a source's frames
+	if layout.Order() == ff.AV_CHANNEL_ORDER_UNSPEC {
+		ff.AVUtil_channel_layout_default(&layout, layout.NumChannels())
+	}
+	return &Resampler{audio: &audioResampler{par: par, layout: layout, frameSize: frameSize}}, nil
 }
 
 func newVideoRescaler(par *ff.AVCodecParameters, timebase ff.AVRational) (*Resampler, error) {
@@ -231,7 +239,7 @@ func (r *audioResampler) matches(src *frame.AudioFrame) bool {
 	if src.SampleFormat() != r.par.SampleFormat() || src.SampleRate() != r.par.SampleRate() {
 		return false
 	}
-	srcLayout, dstLayout := src.ChannelLayout(), r.par.ChannelLayout()
+	srcLayout, dstLayout := src.ChannelLayout(), r.layout
 	if !ff.AVUtil_channel_layout_compare(&srcLayout, &dstLayout) {
 		return false
 	}
@@ -268,6 +276,28 @@ func (r *audioResampler) drain(fn func(*frame.AudioFrame) error) error {
 
 // process converts src (nil flushes) and calls fn for every resulting frame.
 func (r *audioResampler) process(src *frame.AudioFrame, fn func(*frame.AudioFrame) error) error {
+	// A layout which is only a number of channels, such as many WAV files
+	// have, is the default one for that number, as swr takes it to be. swr
+	// otherwise sees every frame as a change of format, and starts again.
+	if src != nil {
+		if layout := src.ChannelLayout(); layout.Order() == ff.AV_CHANNEL_ORDER_UNSPEC {
+			ff.AVUtil_channel_layout_default(&layout, layout.NumChannels())
+			if err := src.SetChannelLayout(layout); err != nil {
+				return err
+			}
+		}
+	}
+
+	// The outgoing source's last samples come before the new source's, even
+	// when the new source needs no conversion.
+	if src != nil && r.sourceChanged(src) {
+		if err := r.drain(fn); err != nil {
+			return err
+		}
+		ff.SWResample_free(r.ctx)
+		r.ctx = nil
+	}
+
 	// The fast path only applies with nothing buffered - if a chunk is
 	// still pending, this frame must go through accumulation too, or it
 	// would be emitted out of order, ahead of the older buffered samples.
@@ -282,14 +312,6 @@ func (r *audioResampler) process(src *frame.AudioFrame, fn func(*frame.AudioFram
 		return fn(src)
 	}
 
-	if src != nil && r.sourceChanged(src) {
-		if err := r.drain(fn); err != nil {
-			return err
-		}
-		ff.SWResample_free(r.ctx)
-		r.ctx = nil
-	}
-
 	if r.ctx == nil {
 		if src == nil {
 			return nil // never initialized - nothing buffered to flush
@@ -299,29 +321,33 @@ func (r *audioResampler) process(src *frame.AudioFrame, fn func(*frame.AudioFram
 		}
 	}
 
-	var in *ff.AVFrame
 	if src != nil {
-		in = src.AVFrame
+		if r.frameSize <= 0 {
+			return r.processUnbounded(src.AVFrame, fn)
+		}
+		return r.processChunked(src.AVFrame, false, fn)
 	}
+
+	// A flushed context can't take more samples, so a frame after this one
+	// needs a new context.
+	defer func() {
+		ff.SWResample_free(r.ctx)
+		r.ctx = nil
+	}()
 	if r.frameSize <= 0 {
-		return r.processUnbounded(in, fn)
+		return r.processUnbounded(nil, fn)
 	}
-	return r.processChunked(in, src == nil, fn)
+	return r.processChunked(nil, true, fn)
 }
 
 // processUnbounded is used when the codec accepts any frame size - swr's
 // output is passed straight through, one frame per convert call, with no
 // re-chunking.
 func (r *audioResampler) processUnbounded(in *ff.AVFrame, fn func(*frame.AudioFrame) error) error {
-	// First iteration converts in (nil on a flush); every further iteration
-	// pulls only from swr's internal buffer, so a single call that produces
-	// more than one dest-buffer's worth of output correctly yields >1
-	// output frame instead of silently dropping the rest.
-	for first := true; ; first = false {
-		if !first {
-			in = nil
-		}
-
+	if err := r.reserve(&r.dest, in); err != nil {
+		return err
+	}
+	for {
 		// Offer the full capacity every call - swr shrinks AVFrame's
 		// NumSamples to the actual count written, so it must be reset
 		// before each call or output would shrink monotonically. This must
@@ -351,7 +377,34 @@ func (r *audioResampler) processUnbounded(in *ff.AVFrame, fn func(*frame.AudioFr
 		if err := fn(r.dest); err != nil {
 			return err
 		}
+		if in != nil {
+			return nil
+		}
 	}
+}
+
+// reserve makes the frame which swr writes to large enough for everything it
+// can output for in. Calling swr again without a frame, for what's left, would
+// mean the end of the audio to it: it makes up samples to finish with, and the
+// audio after that is late. That's only done on a flush, when in is nil.
+func (r *audioResampler) reserve(target **frame.AudioFrame, in *ff.AVFrame) error {
+	if in == nil {
+		return nil
+	}
+	n, err := ff.SWResample_get_out_samples(r.ctx, in.NumSamples())
+	if err != nil {
+		return err
+	}
+	if n <= r.capacity {
+		return nil
+	}
+	f, err := newAudioFrameBuffer((*target).Stream(), r.par.SampleFormat(), r.par.SampleRate(), r.layout, n)
+	if err != nil {
+		return err
+	}
+	old := *target
+	*target, r.capacity = f, n
+	return old.Close()
 }
 
 // processChunked is used when the codec requires exactly frameSize samples
@@ -361,12 +414,11 @@ func (r *audioResampler) processUnbounded(in *ff.AVFrame, fn func(*frame.AudioFr
 // it takes. On flush, any samples short of a full chunk are emitted as a
 // final, shorter frame.
 func (r *audioResampler) processChunked(in *ff.AVFrame, flush bool, fn func(*frame.AudioFrame) error) error {
-	for first := true; ; first = false {
-		if !first {
-			in = nil
-		}
-
-		r.scratch.SetNumSamples(defaultResampleCapacity)
+	if err := r.reserve(&r.scratch, in); err != nil {
+		return err
+	}
+	for {
+		r.scratch.SetNumSamples(r.capacity)
 		if err := ff.SWResample_convert_frame(r.ctx, in, r.scratch.AVFrame); err != nil {
 			return err
 		}
@@ -377,6 +429,9 @@ func (r *audioResampler) processChunked(in *ff.AVFrame, flush bool, fn func(*fra
 		}
 		if err := r.accumulate(n, fn); err != nil {
 			return err
+		}
+		if in != nil {
+			break
 		}
 	}
 
@@ -390,7 +445,7 @@ func (r *audioResampler) processChunked(in *ff.AVFrame, flush bool, fn func(*fra
 	r.pts += int64(r.pending)
 	err := fn(r.dest)
 	r.pending = 0
-	r.dest.SetNumSamples(r.capacity)
+	r.dest.SetNumSamples(r.frameSize)
 	return err
 }
 
@@ -405,7 +460,7 @@ func (r *audioResampler) accumulate(n int, fn func(*frame.AudioFrame) error) err
 		// dest may still be referenced by the encoder from a previous
 		// fn(r.dest) call - see processUnbounded for why this must happen
 		// before writing into it. dest's NumSamples never changes here
-		// (always r.capacity), so no reordering concern like
+		// (always r.frameSize), so no reordering concern like
 		// processUnbounded's - just needs to happen before the copy below.
 		if err := r.dest.MakeWritable(); err != nil {
 			return err
@@ -454,7 +509,7 @@ func (r *audioResampler) init(src *frame.AudioFrame) error {
 		return gomedia.ErrInternalError.With("resampler: failed to allocate swr context")
 	}
 
-	srcLayout, dstLayout := src.ChannelLayout(), r.par.ChannelLayout()
+	srcLayout, dstLayout := src.ChannelLayout(), r.layout
 	if err := ff.SWResample_set_opts(ctx,
 		dstLayout, r.par.SampleFormat(), r.par.SampleRate(),
 		srcLayout, src.SampleFormat(), src.SampleRate(),
@@ -472,12 +527,12 @@ func (r *audioResampler) init(src *frame.AudioFrame) error {
 	// ctx (the source side) does. Reusing them keeps any still-pending
 	// partially accumulated chunk intact across the switch.
 	if r.dest == nil {
-		capacity := r.frameSize
-		if capacity <= 0 {
-			capacity = defaultResampleCapacity
+		size := r.frameSize
+		if size <= 0 {
+			size = defaultResampleCapacity
 		}
 
-		dest, err := newAudioFrameBuffer(src.Stream(), r.par.SampleFormat(), r.par.SampleRate(), dstLayout, capacity)
+		dest, err := newAudioFrameBuffer(src.Stream(), r.par.SampleFormat(), r.par.SampleRate(), dstLayout, size)
 		if err != nil {
 			ff.SWResample_free(ctx)
 			return err
@@ -496,7 +551,7 @@ func (r *audioResampler) init(src *frame.AudioFrame) error {
 			}
 		}
 
-		r.dest, r.scratch, r.capacity = dest, scratch, capacity
+		r.dest, r.scratch, r.capacity = dest, scratch, defaultResampleCapacity
 	}
 
 	r.ctx = ctx
