@@ -271,6 +271,9 @@ const (
 
 	OptionSampleAspectRatio = "sample_aspect_ratio"
 
+	// The most frames from one keyframe to the next, as FFmpeg names it
+	OptionKeyframeInterval = "g"
+
 	OptionColorSpace     = "color_space"
 	OptionColorRange     = "color_range"
 	OptionColorPrimaries = "color_primaries"

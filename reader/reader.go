@@ -255,6 +255,23 @@ func (r *Reader) FirstStream(t profile.CodecType) (int, bool) {
 	return first, exists
 }
 
+// PacketTime returns when a packet which Decode reads is decoded, or presented if
+// that isn't known, and whether either is. It's in its stream's own timestamps,
+// which may not start at zero.
+func (r *Reader) PacketTime(packet *Packet) (time.Duration, bool) {
+	if r.input == nil || packet == nil {
+		return 0, false
+	}
+	stream, ts := r.input.Stream(packet.StreamIndex()), packet.Dts()
+	if ts == int64(ff.AV_NOPTS_VALUE) {
+		ts = packet.Pts()
+	}
+	if stream == nil || ts == int64(ff.AV_NOPTS_VALUE) {
+		return 0, false
+	}
+	return time.Duration(ff.AVUtil_rational_rescale_q(ts, stream.TimeBase(), ff.AVUtil_rational(1, int(time.Second)))), true
+}
+
 // Return the duration of the media stream, returns zero if unknown
 func (r *Reader) Duration() time.Duration {
 	if r.input == nil {
@@ -580,6 +597,7 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 	defer ff.AVCodec_packet_free(packet)
 
 	// Read packets until EOF, context cancellation or error
+	var continuity continuity
 	for {
 		// Check context cancellation
 		select {
@@ -615,6 +633,9 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 			return err
 		}
 
+		if r.continuous {
+			continuity.move(r, packet)
+		}
 		if packetfn != nil {
 			if err := packetfn(packet); err != nil {
 				if errors.Is(err, io.EOF) {

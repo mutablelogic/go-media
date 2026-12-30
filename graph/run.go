@@ -319,6 +319,9 @@ func (r *run) drain() error {
 func (r *run) next(s *sink) (bool, error) {
 	f, err := r.build.frame(s.ctx, s.index, ff.AV_BUFFERSINK_FLAG_NO_REQUEST)
 	if errors.Is(err, io.EOF) {
+		if s.node.shortest && !s.ended {
+			r.endTarget(s.node)
+		}
 		s.ended = true
 		return false, nil
 	} else if errors.Is(err, syscall.EAGAIN) {
@@ -338,17 +341,22 @@ func (r *run) next(s *sink) (bool, error) {
 		s.at = float64(raw.Pts()) * ff.AVUtil_rational_q2d(raw.TimeBase())
 	}
 	if err := s.write(f, raw); errors.Is(err, io.EOF) {
-		for _, other := range r.sinks {
-			if other.node == s.node {
-				other.ended = true
-			}
-		}
-		r.stopped = true
-		r.stopUnused()
+		r.endTarget(s.node)
 	} else if err != nil {
 		return false, nodeError(s.node.node.Name, err)
 	}
 	return true, nil
+}
+
+// endTarget ends a target before the graph does, so it takes no more frames
+func (r *run) endTarget(n *Node) {
+	for _, s := range r.sinks {
+		if s.node == n {
+			s.ended = true
+		}
+	}
+	r.stopped = true
+	r.stopUnused()
 }
 
 // stopUnused stops reading the sources' pads which only go to targets which

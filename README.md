@@ -24,7 +24,8 @@ This module is **in development** - the API may still change. Implemented so far
 
 - FFmpeg-backed audio/video: codecs, formats, pixel/sample formats, audio channel layouts,
   devices, demuxing/muxing/remuxing, decoding/encoding and resampling
-- Filter graphs, from files, devices and generated sources to files or a function (`graph`)
+- Filter graphs, from files, devices and generated sources to files or a function (`graph`, see
+  [graph/README.md](graph/README.md))
 - Low-level bindings for Chromaprint, libexif, libheif, LibRaw and libfvad (`sys/`)
 - Segmenting audio at silence or near given times, and classifying segments as speech,
   music, silence or other sound (`segmenter`, see [segmenter/README.md](segmenter/README.md))
@@ -128,10 +129,13 @@ make test-heif        # sys/libheif
 make test-libfvad     # sys/libfvad, segmenter
 make test-musan       # Classify the MUSAN corpus with the segmenter (downloads 11GB)
 make test-profile     # the go-media package, profile/...
+make test-examples    # Build the examples, and run those which need no hardware
 make test-linkcheck   # Run a program which is linked with every library
 ```
 
 ## Usage
+
+[examples/](examples/README.md) has small programs which read, write, convert and record media.
 
 ### Reading Media
 
@@ -164,7 +168,18 @@ func main() {
 }
 ```
 
+The [reader's README](reader/README.md) describes decoding and seeking, and
+[frame's](frame/README.md) what's decoded, as Go images and samples.
+
+### Writing Media
+
+`writer.Create` makes a file, whose streams are encoded from frames, or copied from a reader without
+encoding them again. Its [README](writer/README.md) has an example of each, and describes tags,
+artwork and chapters.
+
 ### Codecs, Formats and Devices
+
+A [profile](profile/README.md) is the codec of a stream which is written, and its options.
 
 `profile` lists what FFmpeg was built with: `ListCodecs`, `ListFormats`, `ListDevices`,
 `ListPixelFormats`, `ListSampleFormats` and `ListChannelLayouts`. `GetCodec` and `GetFormat`
@@ -179,6 +194,12 @@ for _, format := range profile.ListFormats(profile.FormatListRequest{}) {
 	fmt.Println(format.Name, format.Description)
 }
 ```
+
+### Filter Graphs
+
+`graph` passes frames from files, devices and generated sources through FFmpeg's filters, to files
+or a function, such as to scale or overlay video, or mix sound. Its [README](graph/README.md)
+describes how to build, check and run one.
 
 ### Segmenting Audio
 
@@ -219,13 +240,15 @@ sys/ffmpeg80/                                # Low-level CGO FFmpeg bindings
 sys/libheif/, sys/libraw/, sys/libexif/      # Low-level CGO bindings for image metadata/codecs
 sys/chromaprint/, sys/libfvad/               # Other low-level bindings
 
-reader/, writer/, frame/   # Reading and decoding, encoding and writing, and frames
+reader/, writer/, frame/   # Reading and decoding, encoding and writing, and frames (see their READMEs)
 segmenter/           # Segmenting and classifying audio, using reader/ (see its README)
 thumbnailer/         # Finding the scenes and thumbnails of a video, using reader/
 
 graph/               # Filter graphs, from readers to writers or functions
 profile/             # Codecs, formats and devices, and profiles for encoding
 log/                 # How much FFmpeg logs
+
+examples/            # Programs which use the packages
 ```
 
 ## Library Images

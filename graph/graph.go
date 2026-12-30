@@ -154,6 +154,7 @@ func (g *Graph) AddTarget(name string, w *writer.Writer, opts ...TargetOpt) (*No
 			return nil, err
 		}
 	}
+	n.shortest = o.shortest
 	added, err := g.add(schema.NewTarget(name), n, func() error {
 		streams := w.Streams()
 		n.inputs = streamPads(name, streams)

@@ -30,6 +30,7 @@ type Node struct {
 	fn     reader.FrameFn
 
 	profiles map[schema.MediaType]profile.Profile // For a writer without streams
+	shortest bool                                 // A target which ends with its first stream
 
 	live   bool // A source which can't wait
 	shared bool // A source whose clock others share

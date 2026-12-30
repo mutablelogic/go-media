@@ -40,6 +40,9 @@ const maxEarly = 0.6
 // writer.Encode, which numbers frames without their timestamps.
 func (s *sink) write(f frame.Frame, raw *ff.AVFrame) error {
 	if s.node.writer == nil {
+		if video, ok := f.(*frame.VideoFrame); ok && raw.Linesize(0) < 0 {
+			return s.forwards(video)
+		}
 		return s.node.fn(f)
 	}
 	if _, ok := f.(*frame.VideoFrame); ok {
@@ -53,6 +56,27 @@ func (s *sink) write(f frame.Frame, raw *ff.AVFrame) error {
 		s.retimeAudio(raw)
 	}
 	return reported(func() error { return s.node.writer.Encoder.Encode(f) })
+}
+
+// forwards calls the target's function with a copy of a frame whose rows are stored
+// backwards, as "vflip" makes them, which Go can't have as an image or bytes
+func (s *sink) forwards(f *frame.VideoFrame) error {
+	dst, err := frame.NewVideoFrame(f.Stream())
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	dst.SetPixFmt(f.PixFmt())
+	dst.SetWidth(f.Width())
+	dst.SetHeight(f.Height())
+	if err := dst.AllocateBuffers(); err != nil {
+		return err
+	} else if err := ff.AVUtil_frame_copy(dst.AVFrame, f.AVFrame); err != nil {
+		return err
+	} else if err := ff.AVUtil_frame_copy_props(dst.AVFrame, f.AVFrame); err != nil {
+		return err
+	}
+	return s.node.fn(dst)
 }
 
 // retimeVideo sets a frame's timestamp in the encoder's timebase, one of which

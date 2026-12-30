@@ -132,6 +132,16 @@ func (f *mediaFrame) MakeWritable() error {
 	return ff.AVUtil_frame_make_writable(f.AVFrame)
 }
 
+// Metadata returns the frame's tags, which are what filters such as "ebur128" and
+// "cropdetect" measure, or an empty map
+func (f *mediaFrame) Metadata() map[string]string {
+	result := make(map[string]string)
+	for _, tag := range ff.AVUtil_dict_entries(f.AVFrame.Metadata()) {
+		result[tag.Key()] = tag.Value()
+	}
+	return result
+}
+
 // Time returns when the frame is presented, in its stream's own timestamps, which
 // may not start at zero, and whether it's known
 func (f *mediaFrame) Time() (time.Duration, bool) {

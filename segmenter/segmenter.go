@@ -62,7 +62,7 @@ const frameDuration = 100 * time.Millisecond
 //
 // Options:
 //   - WithSegments(duration) - output segments of approximately this duration
-//   - WithSegments(time, time, ...) - output segments cut near these times
+//   - WithBoundaries(time, ...) - output segments cut near these times
 //   - WithMode(mode, silence, threshold) - also break segments where silence has
 //     lasted at least the silence duration, detected by RMS energy (ModeSilence)
 //     or voice activity detection (ModeVAD...)

@@ -88,34 +88,39 @@ func WithStream(stream int) Opt {
 	}
 }
 
-// WithSegments sets how segments are cut. With one duration, it's the target
-// segment duration, so segments are output when they reach approximately
-// this duration (minimum 100ms). With more than one, they're the times from
-// the start to cut segments at, in increasing order, not including the start
-// or the end, at least MinBoundaryInterval apart. Each cut is at a silence
-// within a second of the time if there is one, so one segment is output for
-// each part of the audio between the times.
-func WithSegments(v ...time.Duration) Opt {
+// WithSegments sets the target segment duration, so a segment is output each
+// time it reaches approximately this duration (minimum 100ms). Use
+// WithBoundaries to cut segments at given times instead: the last of the two
+// options is used.
+func WithSegments(d time.Duration) Opt {
 	return func(o *opts) error {
-		switch {
-		case len(v) == 0:
-			return gomedia.ErrBadParameter.With("no segment duration or boundaries")
-		case len(v) == 1:
-			if v[0] < MinSegmentDuration {
-				return gomedia.ErrBadParameter.Withf("segment duration is too short, must be at least %v", MinSegmentDuration)
-			}
-			o.SegmentSize, o.Boundaries = v[0], nil
-		default:
-			for i, b := range v {
-				if b <= 0 || (i > 0 && b <= v[i-1]) {
-					return gomedia.ErrBadParameter.With("segment boundaries must be positive and in increasing order")
-				}
-				if i > 0 && b-v[i-1] < MinBoundaryInterval {
-					return gomedia.ErrBadParameter.Withf("segment boundaries must be at least %v apart", MinBoundaryInterval)
-				}
-			}
-			o.SegmentSize, o.Boundaries = 0, v
+		if d < MinSegmentDuration {
+			return gomedia.ErrBadParameter.Withf("segment duration is too short, must be at least %v", MinSegmentDuration)
 		}
+		o.SegmentSize, o.Boundaries = d, nil
+		return nil
+	}
+}
+
+// WithBoundaries sets the times from the start to cut segments at, in
+// increasing order, not including the start or the end, at least
+// MinBoundaryInterval apart. Each cut is at a silence within a second of the
+// time if there is one, so one segment is output for each part of the audio
+// between the times.
+func WithBoundaries(v ...time.Duration) Opt {
+	return func(o *opts) error {
+		if len(v) == 0 {
+			return gomedia.ErrBadParameter.With("no segment boundaries")
+		}
+		for i, b := range v {
+			if b <= 0 || (i > 0 && b <= v[i-1]) {
+				return gomedia.ErrBadParameter.With("segment boundaries must be positive and in increasing order")
+			}
+			if i > 0 && b-v[i-1] < MinBoundaryInterval {
+				return gomedia.ErrBadParameter.Withf("segment boundaries must be at least %v apart", MinBoundaryInterval)
+			}
+		}
+		o.SegmentSize, o.Boundaries = 0, v
 		return nil
 	}
 }

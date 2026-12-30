@@ -21,6 +21,7 @@ import (
 
 type targetOpts struct {
 	profiles map[schema.MediaType]profile.Profile
+	shortest bool
 }
 
 // TargetOpt is an option for a target
@@ -83,6 +84,16 @@ func WithProfile(p profile.Profile) TargetOpt {
 			return err
 		}
 		o.profiles[media] = clone
+		return nil
+	}
+}
+
+// WithShortest ends a target when the first of its streams does, such as the sound
+// of a recording when its picture ends. The others may be slightly longer.
+// Without it, a target ends when they all have.
+func WithShortest() TargetOpt {
+	return func(o *targetOpts) error {
+		o.shortest = true
 		return nil
 	}
 }

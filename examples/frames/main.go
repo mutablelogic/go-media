@@ -1,0 +1,111 @@
+// frames saves a picture of a video every few seconds, as JPEG. It seeks to
+// each, so only the video around them is decoded.
+//
+// Pictures are as the video's stored, so one from a phone may be sideways: the
+// thumbnailer package turns them upright.
+//
+//	frames [-every 5s] <video> <folder>
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"image/jpeg"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	// Packages
+	frame "github.com/mutablelogic/go-media/frame"
+	log "github.com/mutablelogic/go-media/log"
+	profile "github.com/mutablelogic/go-media/profile"
+	reader "github.com/mutablelogic/go-media/reader"
+)
+
+func main() {
+	log.SetLevel(slog.LevelError)
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	every := flag.Duration("every", 5*time.Second, "time between pictures")
+	flag.Parse()
+	if flag.NArg() != 2 || *every <= 0 {
+		return errors.New("usage: frames [-every 5s] <video> <folder>")
+	}
+	r, err := reader.Open(flag.Arg(0))
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+
+	stream, exists := r.FirstStream(profile.Video)
+	if !exists {
+		return errors.New("there's no video")
+	}
+	if err := os.MkdirAll(flag.Arg(1), 0o755); err != nil {
+		return err
+	}
+	for at := time.Duration(0); at < r.Duration(); at += *every {
+		path := filepath.Join(flag.Arg(1), fmt.Sprintf("frame-%08.3fs.jpg", at.Seconds()))
+		if ok, err := save(r, stream, at, path); err != nil {
+			return err
+		} else if ok {
+			fmt.Println(path)
+		}
+	}
+	return nil
+}
+
+// save writes the first frame which is at or after a time, and returns whether
+// there was one
+func save(r *reader.Reader, stream int, at time.Duration, path string) (bool, error) {
+	// Timestamps may not start at zero. Seeking goes to the keyframe before
+	// the time, as decoding starts from one
+	at += r.StartTime(stream)
+	if err := r.Seek(stream, at); err != nil {
+		return false, err
+	}
+
+	saved := false
+	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
+		video := f.(*frame.VideoFrame)
+		if t, known := video.Time(); known && t < at {
+			return nil
+		}
+		if err := writeJPEG(video, path); err != nil {
+			return err
+		}
+		saved = true
+		return io.EOF // Stops decoding, without an error
+	})
+	if err != nil {
+		return false, err
+	}
+	if err := decoder.Add(stream); err != nil {
+		return false, err
+	}
+	err = r.Decode(context.Background(), nil, decoder)
+	return saved, err
+}
+
+// writeJPEG writes a frame, which may be in any of FFmpeg's pixel formats, as an
+// image with square pixels
+func writeJPEG(video *frame.VideoFrame, path string) error {
+	img, err := video.Image(frame.WithRGB(), frame.WithSquarePixels())
+	if err != nil {
+		return err
+	}
+	w, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(jpeg.Encode(w, img, &jpeg.Options{Quality: 90}), w.Close())
+}

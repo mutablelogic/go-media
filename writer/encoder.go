@@ -16,7 +16,8 @@ import (
 //////////////////////////////////////////////////////////////////////////////
 // TYPES
 
-// PacketFn is called for each packet an Encoder produces. Returning io.EOF
+// PacketFn is called for each packet an Encoder produces, and with nil after those
+// of each call to Encode or Flush. Returning io.EOF
 // stops encoding early without being treated as an error.
 type PacketFn func(*ff.AVPacket) error
 

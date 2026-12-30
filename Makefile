@@ -136,6 +136,13 @@ linkcheck: libraries go-dep
 	@install -d $(dir ${LINKCHECK})
 	@${CGO_ENV} ${GO} build -o ${LINKCHECK} ./etc/linkcheck
 
+# Each of the programs in examples
+.PHONY: examples
+examples: libraries go-dep
+	@echo Build ${BUILD_DIR}/examples
+	@install -d ${BUILD_DIR}/examples
+	@${CGO_ENV} ${GO} build -o ${BUILD_DIR}/examples/ ./examples/...
+
 ###############################################################################
 # FFMPEG
 
@@ -475,7 +482,7 @@ musan: ${MUSAN_STAMP}
 # TESTS
 
 .PHONY: test
-test: libraries test-ffmpeg test-chromaprint test-exif test-raw test-heif test-libfvad test-profile test-linkcheck
+test: libraries test-ffmpeg test-chromaprint test-exif test-raw test-heif test-libfvad test-profile test-examples test-linkcheck
 
 .PHONY: test-chromaprint
 test-chromaprint: chromaprint
@@ -527,6 +534,13 @@ test-profile: ffmpeg
 	@echo ... test go-media profile
 	@${CGO_ENV} ${GO} test ${ARGS} .
 	@${CGO_ENV} ${GO} test ${ARGS} ./profile/...
+
+.PHONY: test-examples
+# Build the examples, and run those which don't need hardware or a network. The
+# result isn't cached, as go test doesn't know about the programs it builds
+test-examples: ffmpeg chromaprint libfvad
+	@echo ... test examples
+	@${CGO_ENV} ${GO} test -count=1 ${ARGS} ./examples
 
 .PHONY: test-linkcheck
 test-linkcheck: linkcheck

@@ -312,6 +312,12 @@ func (ctx *AVFrame) SetColorRange(color_range AVColorRange) {
 	ctx.color_range = C.enum_AVColorRange(color_range)
 }
 
+// Metadata returns the frame's tags, such as those which filters set, which are
+// only valid while the frame has them
+func (ctx *AVFrame) Metadata() *AVDictionary {
+	return &AVDictionary{ctx.metadata}
+}
+
 func (ctx *AVFrame) Pts() int64 {
 	return int64(ctx.pts)
 }

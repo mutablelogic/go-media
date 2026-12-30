@@ -12,6 +12,8 @@ import (
 type opts struct {
 	input   *ff.AVInputFormat
 	options []string // These are key=value pairs
+
+	continuous bool // Timestamps carry on after a jump
 }
 
 type Opt func(o *opts) error
@@ -53,6 +55,18 @@ func WithInput(format string, options ...string) Opt {
 		}
 		// Append format options
 		o.options = append(o.options, options...)
+		return nil
+	}
+}
+
+// WithContinuous makes timestamps carry on from those before when they jump, as
+// those of a network stream do when its sender restarts: when a stream's go
+// backwards, or they're all more than ten seconds later, which leaves out a gap in
+// the stream too. Decode then changes the timestamps of packets, for both its
+// function and its decoder. Each call to Decode starts with the stream's own.
+func WithContinuous() Opt {
+	return func(o *opts) error {
+		o.continuous = true
 		return nil
 	}
 }
