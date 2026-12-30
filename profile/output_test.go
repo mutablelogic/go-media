@@ -91,6 +91,14 @@ func TestOutput_Supports(t *testing.T) {
 	assert.Equal(t, profile.Audio, aac.Type())
 	assert.True(t, profile.OutputWithName("mp3").SupportsArtwork())
 	assert.False(t, profile.OutputWithName("matroska").SupportsArtwork())
+	aiff := profile.OutputWithName("aiff")
+	assert.False(t, aiff.SupportsArtwork())
+	for _, on := range []any{true, 1, "1"} {
+		require.NoError(t, aiff.Set("write_id3v2", on))
+		assert.True(t, aiff.SupportsArtwork(), "%v", on)
+	}
+	require.NoError(t, aiff.Set("write_id3v2", false))
+	assert.False(t, aiff.SupportsArtwork())
 	assert.False(t, profile.OutputWithName("nothing").SupportsArtwork())
 	assert.Equal(t, profile.Video, mpeg4.Type())
 }

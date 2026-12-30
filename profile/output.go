@@ -173,14 +173,23 @@ func (o *Output) Supports(p Profile) bool {
 }
 
 // SupportsArtwork returns whether the format can have artwork, such as cover art,
-// which is read again as artwork. Other formats refuse it, or have it as video.
+// which is read again as artwork. AIFF can when its option "write_id3v2" is on.
 func (o *Output) SupportsArtwork() bool {
 	if o == nil || o.ctx == nil {
 		return false
 	}
 	switch o.ctx.Name() {
-	case "mp3", "mp4", "ipod", "flac", "ogg", "oga", "ogv", "opus", "spx":
+	case "mp3", "mp4", "ipod", "f4v", "flac", "ogg", "oga", "ogv", "opus", "spx", "wtv":
 		return true
+	case "aiff":
+		var opts map[string]any
+		if err := json.Unmarshal(o.Opts, &opts); err != nil {
+			return false
+		}
+		switch opts["write_id3v2"] {
+		case true, 1.0, "1", "true":
+			return true
+		}
 	}
 	return false
 }

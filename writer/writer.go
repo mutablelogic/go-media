@@ -90,6 +90,9 @@ func Create(url string, output *profile.Output, opts ...Opt) (*Writer, error) {
 		return nil, gomedia.ErrBadParameter.With("the url is empty, or the output is nil")
 	}
 	self.format = output
+	if err := self.checkArtwork(); err != nil {
+		return nil, err
+	}
 
 	filename, err := fileurl.Parse(url)
 	if err != nil {
@@ -136,6 +139,9 @@ func NewWriter(w io.Writer, output *profile.Output, opts ...Opt) (*Writer, error
 		return nil, gomedia.ErrBadParameter.Withf("writer and output must be non-nil")
 	}
 	self.format = output
+	if err := self.checkArtwork(); err != nil {
+		return nil, err
+	}
 
 	// Get filename from writer
 	var filename string
@@ -381,6 +387,17 @@ func (w *Writer) Flush(stream int) error {
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// checkArtwork returns an error when there's artwork which the format can't have.
+// FFmpeg may otherwise leave it out, write it as video, or abort, as for WMA.
+func (w *Writer) checkArtwork() error {
+	if w.format.SupportsArtwork() || !slices.ContainsFunc(w.metadata, func(m gomedia.Metadata) bool {
+		return m.Key() == gomedia.MetaArtwork
+	}) {
+		return nil
+	}
+	return gomedia.ErrBadParameter.Withf("%s can't have artwork", w.format.Format)
+}
 
 func (writer *Writer) open() (*Writer, error) {
 	var result error
