@@ -9,9 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"net/url"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +24,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	fileurl "github.com/mutablelogic/go-media/internal/fileurl"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	types "github.com/mutablelogic/go-server/pkg/types"
@@ -58,10 +57,13 @@ type Writer struct {
 //////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-// Create a new writer with a file path or URL, and options. A path or a network
-// URL is as FFmpeg takes it, so a path whose name starts as a URL does, such as
-// "12:30.mp4", is given as "./12:30.mp4". Without the profile of any stream, the file isn't opened until Open is called with them, so one which
-// exists is unchanged until then.
+// Create a new writer with a file path or URL, and options. A path or URL is as
+// FFmpeg takes it, except that a "file://" URL is decoded, so "file:///a%20b.mp4"
+// is "/a b.mp4", and can't have a query or fragment. A path whose name starts as
+// a URL does, such as "12:30.mp4", is given as "./12:30.mp4".
+//
+// Without the profile of any stream, the file isn't opened until Open is called
+// with them, so one which exists is unchanged until then.
 func Create(url string, output *profile.Output, opts ...Opt) (*Writer, error) {
 	self := new(Writer)
 
@@ -84,7 +86,7 @@ func Create(url string, output *profile.Output, opts ...Opt) (*Writer, error) {
 	}
 	self.format = output
 
-	filename, err := outputName(url)
+	filename, err := fileurl.Parse(url)
 	if err != nil {
 		return nil, err
 	}
@@ -248,8 +250,8 @@ func (w *Writer) close() error {
 
 // Open sets up the streams of a writer which was made without any, from the
 // profile of each, by its id, opens the file of one which was made with Create,
-// and writes the header. The writer is closed
-// when there's an error in setting them up.
+// and writes the header. The writer is closed when there's an error in setting
+// them up.
 func (w *Writer) Open(streams map[int]profile.Profile) error {
 	w.Lock()
 	defer w.Unlock()
@@ -666,19 +668,4 @@ func codecFromImageData(data []byte) ff.AVCodecID {
 		// Default to JPEG for unknown image types
 		return ff.AV_CODEC_ID_MJPEG
 	}
-}
-
-// outputName returns what FFmpeg opens for a path or URL. FFmpeg doesn't parse
-// a "file" URL, so it's returned as the path it's for: "file:///C:/a%20b.mp4"
-// is "C:/a b.mp4".
-func outputName(name string) (string, error) {
-	const scheme = "file:"
-	if len(name) < len(scheme) || !strings.EqualFold(name[:len(scheme)], scheme) {
-		return name, nil
-	}
-	u, err := url.Parse(name)
-	if err != nil {
-		return "", gomedia.ErrBadParameter.Withf("%v", err)
-	}
-	return scheme + gomedia.FileProtocolPath(u), nil
 }
