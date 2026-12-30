@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -513,7 +514,7 @@ func (writer *Writer) open() (*Writer, error) {
 	for _, entry := range writer.metadata {
 		// Ogg has artwork as a tag
 		if entry.Key() == gomedia.MetaArtwork && isOgg(writer.output.Output()) {
-			if err := writer.setOggPicture(entry.Bytes()); err != nil {
+			if err := writer.addOggPicture(entry.Bytes()); err != nil {
 				ff.AVUtil_dict_free(metadata)
 				return nil, errors.Join(err, writer.close())
 			}
@@ -567,6 +568,14 @@ func (writer *Writer) open() (*Writer, error) {
 
 		// Set dictionary entry, replacing one with the same key
 		if err := ff.AVUtil_dict_set(metadata, entry.Key(), entry.Value(), ff.AV_DICT_NONE); err != nil {
+			ff.AVUtil_dict_free(metadata)
+			return nil, errors.Join(err, writer.close())
+		}
+	}
+
+	// A stream which is copied from another format may have tags of its own
+	if isOgg(writer.output.Output()) {
+		if err := writer.setOggTags(metadata); err != nil {
 			ff.AVUtil_dict_free(metadata)
 			return nil, errors.Join(err, writer.close())
 		}
@@ -733,6 +742,9 @@ func (w *Writer) copyStream(id int, source *profile.StreamProfile) error {
 	// The stream owns its tags
 	tags := ff.AVUtil_dict_alloc()
 	for _, tag := range source.Metadata() {
+		if isOgg(format) && slices.Contains(containerTags, strings.ToLower(tag.Key())) {
+			continue
+		}
 		if err := ff.AVUtil_dict_set(tags, tag.Key(), tag.Value(), ff.AV_DICT_NONE); err != nil {
 			ff.AVUtil_dict_free(tags)
 			return err
@@ -794,29 +806,54 @@ func isOgg(format *ff.AVOutputFormat) bool {
 	return slices.Contains([]string{"ogg", "oga", "ogv", "opus", "spx"}, format.Name())
 }
 
-// setOggPicture sets the artwork of an Ogg file, as a tag of its first audio
-// stream, or its first stream when there's none. FFmpeg gives the file's own tags
-// to every stream, which would repeat it.
-func (w *Writer) setOggPicture(data []byte) error {
+// containerTags are the tags of a stream which other formats write themselves, and
+// which would be the file's in Ogg
+var containerTags = []string{"duration", "encoder", "handler_name", "vendor_id"}
+
+// oggStream returns the stream whose tags are those of an Ogg file, which is its
+// first audio stream, or its first stream when there's none
+func (w *Writer) oggStream() *ff.AVStream {
+	streams := w.output.Streams()
+	if i := slices.IndexFunc(streams, func(s *ff.AVStream) bool {
+		return s.CodecPar().CodecType() == ff.AVMEDIA_TYPE_AUDIO
+	}); i >= 0 {
+		return streams[i]
+	} else if len(streams) > 0 {
+		return streams[0]
+	}
+	return nil
+}
+
+// setOggTags sets the tags of an Ogg file, in place of any the stream has with the
+// same keys, which FFmpeg would otherwise keep
+func (w *Writer) setOggTags(metadata *ff.AVDictionary) error {
+	stream := w.oggStream()
+	if stream == nil {
+		return nil
+	}
+	tags := stream.Metadata()
+	for _, tag := range ff.AVUtil_dict_entries(metadata) {
+		if err := ff.AVUtil_dict_set(tags, tag.Key(), tag.Value(), ff.AV_DICT_NONE); err != nil {
+			return err
+		}
+	}
+	stream.SetMetadata(tags)
+	return nil
+}
+
+// addOggPicture adds artwork to an Ogg file, as a tag of only one stream. FFmpeg
+// gives the file's own tags to every stream, which would repeat it.
+func (w *Writer) addOggPicture(data []byte) error {
 	picture, err := flacPicture(data)
 	if err != nil {
 		return err
 	}
-	streams := w.output.Streams()
-	if len(streams) == 0 {
+	stream := w.oggStream()
+	if stream == nil {
 		return gomedia.ErrBadParameter.With("artwork in Ogg needs a stream")
 	}
-	stream := streams[0]
-	if i := slices.IndexFunc(streams, func(s *ff.AVStream) bool {
-		return s.CodecPar().CodecType() == ff.AVMEDIA_TYPE_AUDIO
-	}); i >= 0 {
-		stream = streams[i]
-	}
 	tags := stream.Metadata()
-	if ff.AVUtil_dict_get(tags, oggPicture, nil, ff.AV_DICT_NONE) != nil {
-		return gomedia.ErrBadParameter.With("an Ogg file has one artwork")
-	}
-	if err := ff.AVUtil_dict_set(tags, oggPicture, picture, ff.AV_DICT_NONE); err != nil {
+	if err := ff.AVUtil_dict_set(tags, oggPicture, picture, ff.AV_DICT_MULTIKEY); err != nil {
 		return err
 	}
 	stream.SetMetadata(tags)
