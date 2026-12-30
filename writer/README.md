@@ -62,13 +62,57 @@ A writer without any streams doesn't open its file until `Open` gives it them, a
 
 ## Encoding
 
-A frame's `Stream` is the id of the stream it's for.
+`Encode` takes frames which are made, as above, or which a [reader](../reader/README.md) decodes. This
+converts a file's audio to another format, such as FLAC:
 
-- Frames are converted to the profile's size, and pixel or sample format. The size doesn't keep the
-  aspect ratio
-- An audio frame can have any number of samples, which are divided into those the codec needs
+```go
+func convert(ctx context.Context, r *reader.Reader, to string) (result error) {
+	index, exists := r.FirstStream(profile.Audio)
+	if !exists {
+		return errors.New("there's no audio")
+	}
+	audio, err := profile.NewAudioProfile("flac")
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(
+		audio.Set(profile.OptionSampleRate, 48000),
+		audio.Set(profile.OptionSampleFormat, "s16"),
+		audio.Set(profile.OptionChannelLayout, "stereo"),
+	); err != nil {
+		return err
+	}
+	w, err := writer.Create(to, profile.OutputWithName("flac"), writer.WithProfile(0, audio))
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, w.Close()) }()
+
+	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
+		f.(*frame.AudioFrame).SetStream(0) // The writer's stream, not the reader's
+		return w.Encode(f)
+	})
+	if err != nil {
+		return err
+	}
+	if err := decoder.Add(index); err != nil {
+		return err
+	}
+	return r.Decode(ctx, nil, decoder)
+}
+```
+
+- A frame's `Stream` is the id of the writer's stream it's for
+- Frames are [converted](#resampling) to what the profile has, so they can be of any format
 - **The timestamps of frames aren't used**: each follows the one before it, at the profile's frame rate or
-  sample rate. A gap between frames is lost, so use a graph for frames from a file or device
+  sample rate. A gap between frames is lost, and video whose frame rate isn't the profile's plays at
+  another speed, so use a graph for those
+- With several streams, encode their frames in turn, such as a second of each, as packets are kept in
+  memory until the other streams have caught up
+- An encoder keeps some frames back. `Close` writes them, or `Flush` does when one stream ends early, and
+  then the stream takes no more
+
+The [profile](../profile/README.md) has the bitrate, and options such as `preset` and `crf`.
 
 ## Copying
 
@@ -125,7 +169,135 @@ func metadata(cover []byte) writer.Opt {
 - Artwork is an error for a format which can't have it, which `SupportsArtwork` of the output returns.
   Matroska's can be JPEG, PNG or GIF
 
-## Lower Level
+## Resampling
 
-`Encoder` encodes frames into packets, without a file, and `Resampler` converts frames to a codec's
-format. A writer uses both.
+A writer converts frames itself, and a graph does with `aresample`, `aformat` and `scale`. To convert them
+without either, use a `Resampler`. Its target is a profile's parameters, such as 16 kHz mono samples, which
+speech recognition takes:
+
+```go
+func resample(ctx context.Context, r *reader.Reader, stream int, fn func([]float32) error) error {
+	target, err := profile.NewAudioProfile("pcm_f32le")
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(
+		target.Set(profile.OptionSampleRate, 16000),
+		target.Set(profile.OptionSampleFormat, "flt"),
+		target.Set(profile.OptionChannelLayout, "mono"),
+	); err != nil {
+		return err
+	}
+	resampler, err := writer.NewResampler(target.Par(), 0, *target.TimeBase())
+	if err != nil {
+		return err
+	}
+	defer resampler.Close()
+
+	output := func(f frame.Frame) error {
+		audio := f.(*frame.AudioFrame)
+		return fn(audio.Float32(0)[:audio.NumSamples()])
+	}
+	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
+		return resampler.Process(f, output)
+	})
+	if err != nil {
+		return err
+	}
+	if err := decoder.Add(stream); err != nil {
+		return err
+	}
+	if err := r.Decode(ctx, nil, decoder); err != nil {
+		return err
+	}
+
+	// The samples which are left
+	return resampler.Process(nil, output)
+}
+```
+
+| Media | Converts |
+| --- | --- |
+| Audio | The sample rate, sample format and channels. The second argument is the number of samples in each frame, or zero for any number |
+| Video | The size, pixel format, and color space and range. The third argument is the timebase, which is one over the frame rate |
+
+- One frame may give none, one or several. The last frame of audio may be shorter
+- A frame is reused for the next, so copy the samples to keep them
+- The format of the source can change between frames, such as when a second file follows the first
+- Video is scaled without keeping its aspect ratio, and frames aren't added or left out to change the
+  frame rate: use a graph's `fps` for that
+- Timestamps are replaced: `Pts` starts at zero, and counts samples or frames. For the time of audio, divide it
+  by the sample rate, rather than use `Time`
+
+## Encoding to Packets
+
+`Encoder` encodes frames without a file, such as to send the packets over a network. It doesn't convert
+frames, so give it those of a `Resampler`, with the number of samples the codec needs:
+
+```go
+func packets(samples []float32, fn writer.PacketFn) error {
+	audio, err := profile.NewAudioProfile("aac")
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(
+		audio.Set(profile.OptionSampleRate, 48000),
+		audio.Set(profile.OptionSampleFormat, "fltp"),
+		audio.Set(profile.OptionChannelLayout, "stereo"),
+	); err != nil {
+		return err
+	}
+	encoder, err := writer.NewEncoder(fn)
+	if err != nil {
+		return err
+	}
+	defer encoder.Close()
+	if err := encoder.Add(0, audio); err != nil {
+		return err
+	}
+	resampler, err := writer.NewResampler(audio.Par(), encoder.FrameSize(0), *audio.TimeBase())
+	if err != nil {
+		return err
+	}
+	defer resampler.Close()
+
+	// Mono samples, at 16 kHz
+	f, err := frame.NewAudioFrame(0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.FromFloat32(samples, 16000, 1); err != nil {
+		return err
+	}
+	if err := resampler.Process(f, encoder.Encode); err != nil {
+		return err
+	}
+
+	// What's left in the resampler, and then in the encoder
+	if err := resampler.Process(nil, encoder.Encode); err != nil {
+		return err
+	}
+	return encoder.Flush(0)
+}
+```
+
+- **The function is also called with a nil packet**, after the packets of each call to `Encode` or `Flush`,
+  so check for one:
+
+```go
+func write(w io.Writer) writer.PacketFn {
+	return func(packet *ff.AVPacket) error {
+		if packet == nil {
+			return nil
+		}
+		_, err := w.Write(packet.Bytes())
+		return err
+	}
+}
+```
+
+- A [packet](../reader/README.md#packets) is only valid until the function returns, and its times are in
+  its own `TimeBase`
+- `Par` returns the parameters a decoder needs, with what the codec adds, such as AAC's configuration.
+  Free them with `ff.AVCodec_parameters_free`
