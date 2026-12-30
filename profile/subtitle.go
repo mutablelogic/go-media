@@ -54,6 +54,7 @@ func NewSubtitleProfile(codec string) (*SubtitleProfile, error) {
 			Name:  encoder.Name(),
 			codec: encoder,
 			opts:  optionsForCodec(encoder),
+			par:   newPar(),
 		},
 	}
 
@@ -89,6 +90,7 @@ func (r *SubtitleProfile) UnmarshalJSON(data []byte) error {
 	}
 	r.codec = encoder
 	r.opts = optionsForCodec(encoder)
+	r.par = newPar()
 
 	return r.setPar()
 }
@@ -187,7 +189,6 @@ func (r *SubtitleProfileMeta) setPar() error {
 	}
 	r.par.SetCodecType(r.codec.Type())
 	r.par.SetCodecID(r.codec.ID())
-	r.par.SetProfile(ff.AV_PROFILE_UNKNOWN)
 
 	// Return success
 	return nil

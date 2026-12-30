@@ -49,6 +49,7 @@ func NewVideoProfile(codec string) (*VideoProfile, error) {
 			Name:  encoder.Name(),
 			codec: encoder,
 			opts:  optionsForCodec(encoder),
+			par:   newPar(),
 		},
 	}
 
@@ -85,6 +86,7 @@ func (r *VideoProfile) UnmarshalJSON(data []byte) error {
 	}
 	r.codec = encoder
 	r.opts = optionsForCodec(encoder)
+	r.par = newPar()
 
 	return r.setPar()
 }
@@ -136,7 +138,7 @@ func (r VideoProfile) Options() json.RawMessage {
 // that setting an option of either doesn't change the other
 func (r *VideoProfile) Clone() (*VideoProfile, error) {
 	clone := *r
-	clone.par = ff.AVCodecParameters{}
+	clone.par = newPar()
 	if err := clone.setPar(); err != nil {
 		return nil, err
 	}

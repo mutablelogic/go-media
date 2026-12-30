@@ -136,7 +136,7 @@ func (r *StreamProfile) UnmarshalJSON(data []byte) error {
 		r.metadata = metadataFromList(meta.Metadata)
 	}
 
-	var par ff.AVCodecParameters
+	par := newPar()
 	par.SetCodecType(ff.AVMediaType(meta.Type))
 
 	if meta.Codec != nil {

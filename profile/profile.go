@@ -114,6 +114,22 @@ func NewProfileMeta(p Profile) *ProfileMeta {
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
+// newPar returns codec parameters with FFmpeg's defaults. Those of some fields
+// aren't zero: a level of zero is one which was asked for, and a color space of
+// zero is RGB. The pixel or sample format is zero, which is yuv420p or u8, until
+// it's set.
+func newPar() ff.AVCodecParameters {
+	par := ff.AVCodec_parameters_alloc()
+	if par == nil {
+		panic("unable to allocate codec parameters")
+	}
+	defer ff.AVCodec_parameters_free(par)
+	par.SetPixelFormat(0)
+
+	// It has no memory of its own
+	return *par
+}
+
 // populateProfileMetaStream fills in meta's Stream block, plus its
 // Audio/Video block derived from the stream's demuxed codec parameters (a
 // StreamProfile has no native Bitrate/SampleRate/Width/... fields of its

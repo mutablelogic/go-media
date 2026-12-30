@@ -49,6 +49,7 @@ func NewAudioProfile(codec string) (*AudioProfile, error) {
 		AudioProfileMeta: AudioProfileMeta{
 			codec: encoder,
 			opts:  optionsForCodec(encoder),
+			par:   newPar(),
 		},
 	}
 
@@ -85,6 +86,8 @@ func (r *AudioProfile) UnmarshalJSON(data []byte) error {
 	}
 	r.codec = encoder
 	r.opts = optionsForCodec(encoder)
+	r.par.UninitChannelLayout()
+	r.par = newPar()
 
 	return r.setPar()
 }
@@ -136,7 +139,7 @@ func (r AudioProfile) Options() json.RawMessage {
 // that setting an option of either doesn't change the other
 func (r *AudioProfile) Clone() (*AudioProfile, error) {
 	clone := *r
-	clone.par = ff.AVCodecParameters{}
+	clone.par = newPar()
 	if err := clone.setPar(); err != nil {
 		return nil, err
 	}

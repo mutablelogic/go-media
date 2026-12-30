@@ -205,11 +205,9 @@ func (ctx *AVCodecParameters) SetCodecTag(tag uint32) {
 }
 
 // AV_PROFILE_UNKNOWN indicates no specific codec profile is requested; the
-// encoder picks its own default. This is the zero value ffmpeg itself uses,
-// not Go's zero value (0), which collides with real profile IDs (e.g. AAC's
-// FF_PROFILE_AAC_MAIN) — a freshly zero-valued AVCodecParameters must have
-// this set explicitly before being copied onto an AVCodecContext, or the
-// encoder will reject it as an unsupported profile.
+// encoder picks its own default. AVCodec_parameters_alloc sets it, but a
+// zero-valued AVCodecParameters has a profile of 0, which is a real one for some
+// codecs (e.g. AAC's FF_PROFILE_AAC_MAIN).
 const AV_PROFILE_UNKNOWN = -99
 
 func (ctx *AVCodecParameters) Profile() int {
