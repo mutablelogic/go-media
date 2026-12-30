@@ -166,13 +166,13 @@ func main() {
 
 ### Codecs, Formats and Devices
 
-`profile/schema` lists what FFmpeg was built with: `ListCodecs`, `ListFormats`, `ListDevices`,
+`profile` lists what FFmpeg was built with: `ListCodecs`, `ListFormats`, `ListDevices`,
 `ListPixelFormats`, `ListSampleFormats` and `ListChannelLayouts`. `GetCodec` and `GetFormat`
 return one by name, with its options:
 
 ```go
 import (
-	profile "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 )
 
 for _, format := range profile.ListFormats(profile.FormatListRequest{}) {
@@ -224,7 +224,7 @@ segmenter/           # Segmenting and classifying audio, using reader/ (see its 
 thumbnailer/         # Finding the scenes and thumbnails of a video, using reader/
 
 graph/               # Filter graphs, from readers to writers or functions
-profile/schema/      # Codecs, formats and devices, and profiles for encoding
+profile/             # Codecs, formats and devices, and profiles for encoding
 ```
 
 ## Library Images

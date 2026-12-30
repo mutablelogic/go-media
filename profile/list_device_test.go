@@ -1,10 +1,10 @@
-package schema_test
+package profile_test
 
 import (
 	"testing"
 
 	// Packages
-	schema "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	types "github.com/mutablelogic/go-server/pkg/types"
 	require "github.com/stretchr/testify/require"
 )
@@ -17,7 +17,7 @@ func TestListDevicesAll(t *testing.T) {
 
 	// Device availability is host-dependent (CI runners may have none), so
 	// this only checks the call succeeds and returns internally-consistent data.
-	resp := schema.ListDevices(schema.DeviceListRequest{})
+	resp := profile.ListDevices(profile.DeviceListRequest{})
 	for _, d := range resp {
 		require.NotEmpty(d.Format)
 		require.NotEmpty(d.Name)
@@ -28,13 +28,13 @@ func TestListDevicesAll(t *testing.T) {
 func TestListDevicesFilterFormat(t *testing.T) {
 	require := require.New(t)
 
-	all := schema.ListDevices(schema.DeviceListRequest{})
+	all := profile.ListDevices(profile.DeviceListRequest{})
 	if len(all) == 0 {
 		t.Skip("no devices available on this host")
 	}
 
 	format := all[0].Format
-	resp := schema.ListDevices(schema.DeviceListRequest{Format: types.Ptr(format)})
+	resp := profile.ListDevices(profile.DeviceListRequest{Format: types.Ptr(format)})
 	require.NotEmpty(resp)
 	for _, d := range resp {
 		require.Equal(format, d.Format)
@@ -44,6 +44,6 @@ func TestListDevicesFilterFormat(t *testing.T) {
 func TestListDevicesFilterNoMatch(t *testing.T) {
 	require := require.New(t)
 
-	resp := schema.ListDevices(schema.DeviceListRequest{Name: types.Ptr("not-a-real-device")})
+	resp := profile.ListDevices(profile.DeviceListRequest{Name: types.Ptr("not-a-real-device")})
 	require.Empty(resp)
 }

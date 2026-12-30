@@ -35,7 +35,7 @@ match a request:
 
 ```go
 import (
-    profile "github.com/mutablelogic/go-media/profile/schema"
+    profile "github.com/mutablelogic/go-media/profile"
 )
 
 for _, device := range profile.ListDevices(profile.DeviceListRequest{}) {

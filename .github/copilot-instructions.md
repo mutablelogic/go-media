@@ -11,7 +11,7 @@ This Go module provides CGO bindings to several media C libraries, layered consi
    - `reader/` - demuxing and decoding from a file, URL, device or `io.Reader` (`Reader`, `Decoder`)
    - `writer/` - encoding and muxing (`Writer`, `Encoder`), and `Resampler`, which converts audio and video frames to a target format
    - `frame/` - `AudioFrame`, `VideoFrame` and `SubtitleFrame`, wrapping `AVFrame`/`AVSubtitle`
-   - `profile/schema/` - codecs, formats and devices, and encoding profiles
+   - `profile/` - codecs, formats and devices, and encoding profiles
    - `segmenter/` - segments audio at silence, a fixed duration or given times, and classifies segments as speech, music, silence or other sound, using `reader/`; see its README
    - `graph/` - a graph of `reader/` sources, FFmpeg's filters, and `writer/` or function targets, with the profile each is encoded with (`Graph`, `Node`), which is checked with `Validate` and run with `Run`, and which filters are built in, with their options and pads; `graph/schema/` is a graph's structure and text, in pure Go
 
@@ -73,7 +73,7 @@ There is currently no automatic per-extension heuristic (e.g. auto-tuning MPEG-T
 
 ## Common Gotchas
 
-1. **Stream JSON Marshaling**: `AVStream.MarshalJSON` delegates to the C struct and produces garbage. Use manual field extraction via `Id()`, `CodecPar()`, `TimeBase()`, etc. (see `profile/schema/stream.go`).
+1. **Stream JSON Marshaling**: `AVStream.MarshalJSON` delegates to the C struct and produces garbage. Use manual field extraction via `Id()`, `CodecPar()`, `TimeBase()`, etc. (see `profile/stream.go`).
 2. **AVStream API naming**: methods are `Id()` not `ID()`; use `AVCodecID.Name()`, not `AVCodec_get_name()`.
 3. **AV_NOPTS_VALUE**: cast to `int64` for comparisons: `pts != int64(ff.AV_NOPTS_VALUE)`.
 4. **Audio Channel Layouts**: modern FFmpeg uses the `AVChannelLayout` struct, not legacy channel-mask integers.
@@ -82,6 +82,6 @@ There is currently no automatic per-extension heuristic (e.g. auto-tuning MPEG-T
 
 ## File Conventions
 
-- `schema/` packages (`profile/schema/` and `graph/schema/`) define the types which are stored as JSON
+- `profile/` and `graph/schema/` define the types which are stored as JSON
 - FFmpeg C types are prefixed with `AV` (`AVCodec`, `AVFormatContext`, `AVFrame`); Go wrappers omit the prefix (`reader.Reader`, `reader.Decoder`, `frame.AudioFrame` wraps `AVFrame`)
 - Metadata keys use a `namespace:name` convention (e.g. `exif:DateTimeOriginal`, `tiff:Make`, `artwork:thumbnail`) - see `gomedia.Metadata.Key()`

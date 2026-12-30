@@ -1,10 +1,10 @@
-package schema_test
+package profile_test
 
 import (
 	"testing"
 
 	// Packages
-	schema "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
@@ -22,7 +22,7 @@ func TestNewOutputFormat_DefaultCodecFirst(t *testing.T) {
 			if fmt_ == nil {
 				t.Skipf("format %q not available", name)
 			}
-			f := schema.NewOutputFormat(fmt_)
+			f := profile.NewOutputFormat(fmt_)
 			if f == nil {
 				t.Fatal("NewOutputFormat: nil")
 			}

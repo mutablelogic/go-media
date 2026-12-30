@@ -1,11 +1,11 @@
-package schema_test
+package profile_test
 
 import (
 	"strings"
 	"testing"
 
 	// Packages
-	schema "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	types "github.com/mutablelogic/go-server/pkg/types"
 	require "github.com/stretchr/testify/require"
 )
@@ -16,7 +16,7 @@ import (
 func TestListFormats_FilterByName(t *testing.T) {
 	require := require.New(t)
 
-	resp := schema.ListFormats(schema.FormatListRequest{Name: types.Ptr("mp4")})
+	resp := profile.ListFormats(profile.FormatListRequest{Name: types.Ptr("mp4")})
 	require.NotEmpty(resp)
 	for _, format := range resp {
 		// Name is comma-joined when a format has more than one (e.g. the mp4
@@ -37,7 +37,7 @@ func TestListFormats_FilterByName(t *testing.T) {
 func TestListFormats_FilterByExt(t *testing.T) {
 	require := require.New(t)
 
-	resp := schema.ListFormats(schema.FormatListRequest{Ext: types.Ptr("mp4")})
+	resp := profile.ListFormats(profile.FormatListRequest{Ext: types.Ptr("mp4")})
 	require.NotEmpty(resp)
 	for _, format := range resp {
 		require.Contains(format.Ext, "mp4")
@@ -47,7 +47,7 @@ func TestListFormats_FilterByExt(t *testing.T) {
 func TestListFormats_FilterByType(t *testing.T) {
 	require := require.New(t)
 
-	resp := schema.ListFormats(schema.FormatListRequest{Type: types.Ptr("video/mp4")})
+	resp := profile.ListFormats(profile.FormatListRequest{Type: types.Ptr("video/mp4")})
 	require.NotEmpty(resp)
 	for _, format := range resp {
 		require.Contains(format.Type, "video/mp4")
@@ -57,23 +57,23 @@ func TestListFormats_FilterByType(t *testing.T) {
 func TestListFormats_FilterNoMatch(t *testing.T) {
 	require := require.New(t)
 
-	resp := schema.ListFormats(schema.FormatListRequest{Name: types.Ptr("not-a-real-format")})
+	resp := profile.ListFormats(profile.FormatListRequest{Name: types.Ptr("not-a-real-format")})
 	require.Empty(resp)
 }
 
 func TestListFormats_NoFilterReturnsMultiple(t *testing.T) {
 	require := require.New(t)
 
-	resp := schema.ListFormats(schema.FormatListRequest{})
+	resp := profile.ListFormats(profile.FormatListRequest{})
 	require.Greater(len(resp), 1)
 }
 
 func TestListFormats_ExcludesDevices(t *testing.T) {
 	require := require.New(t)
 
-	resp := schema.ListFormats(schema.FormatListRequest{})
+	resp := profile.ListFormats(profile.FormatListRequest{})
 	for _, format := range resp {
-		devices := schema.ListDevices(schema.DeviceListRequest{Format: types.Ptr(format.Name)})
+		devices := profile.ListDevices(profile.DeviceListRequest{Format: types.Ptr(format.Name)})
 		require.Empty(devices, "format %q should not be a device format", format.Name)
 	}
 }

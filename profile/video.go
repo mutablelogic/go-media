@@ -1,4 +1,4 @@
-package schema
+package profile
 
 import (
 	"encoding/json"
@@ -13,8 +13,9 @@ import (
 ////////////////////////////////////////////////////////////////////////////////
 // TYPES
 
-type AudioProfileMeta struct {
-	ProfileMetaAudio
+type VideoProfileMeta struct {
+	Name string `json:"codec"  arg:"" required:""` // "libx264", "libx265", "copy", ...
+	ProfileMetaVideo
 	Opts json.RawMessage `json:"options,omitempty"` // Additional codec options
 
 	// Unexported fields
@@ -24,29 +25,28 @@ type AudioProfileMeta struct {
 	opts     map[string]Option    `json:"-"` // Internal codec options
 }
 
-type AudioProfile struct {
-	Id   uuid.UUID `json:"id,omitempty"`              // Unique identifier for the audio profile
-	Name string    `json:"codec"  arg:"" required:""` // "aac", "libmp3lame", "copy", ...
-	AudioProfileMeta
+type VideoProfile struct {
+	Id uuid.UUID `json:"id,omitempty"` // Unique identifier for the video profile
+	VideoProfileMeta
 }
 
-var _ Profile = (*AudioProfile)(nil)
+var _ Profile = (*VideoProfile)(nil)
 
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-func NewAudioProfile(codec string) (*AudioProfile, error) {
-	// Create a new audio profile with default values
+func NewVideoProfile(codec string) (*VideoProfile, error) {
+	// Create a new video profile with default values
 	encoder := ff.AVCodec_find_encoder_by_name(codec)
 	if encoder == nil {
 		return nil, gomedia.ErrBadParameter.Withf("codec %q is not found", codec)
-	} else if encoder.Type() != ff.AVMEDIA_TYPE_AUDIO || encoder.IsEncoder() == false {
-		return nil, gomedia.ErrBadParameter.Withf("codec %q is not an audio encoding codec", codec)
+	} else if encoder.Type() != ff.AVMEDIA_TYPE_VIDEO || encoder.IsEncoder() == false {
+		return nil, gomedia.ErrBadParameter.Withf("codec %q is not a video encoding codec", codec)
 	}
 
-	self := &AudioProfile{
-		Name: encoder.Name(),
-		AudioProfileMeta: AudioProfileMeta{
+	self := &VideoProfile{
+		VideoProfileMeta: VideoProfileMeta{
+			Name:  encoder.Name(),
 			codec: encoder,
 			opts:  optionsForCodec(encoder),
 		},
@@ -65,13 +65,13 @@ func NewAudioProfile(codec string) (*AudioProfile, error) {
 // MARSHALING
 
 // UnmarshalJSON is required because codec/par/timebase/opts are unexported
-// (see NewAudioProfile) - without it, a client decoding an AudioProfile from
+// (see NewVideoProfile) - without it, a client decoding a VideoProfile from
 // JSON would get one with a valid Name but a nil codec, which panics the
 // first time it's used (e.g. writer.WithProfile). Resolves the codec from
-// the decoded Name, exactly as NewAudioProfile does, then rebuilds par from
-// whichever exported fields (Bitrate, SampleRate, ...) were decoded.
-func (r *AudioProfile) UnmarshalJSON(data []byte) error {
-	type alias AudioProfile
+// the decoded Name, exactly as NewVideoProfile does, then rebuilds par from
+// whichever exported fields (Bitrate, Width, ...) were decoded.
+func (r *VideoProfile) UnmarshalJSON(data []byte) error {
+	type alias VideoProfile
 	aux := (*alias)(r)
 	if err := json.Unmarshal(data, aux); err != nil {
 		return err
@@ -80,8 +80,8 @@ func (r *AudioProfile) UnmarshalJSON(data []byte) error {
 	encoder := ff.AVCodec_find_encoder_by_name(r.Name)
 	if encoder == nil {
 		return gomedia.ErrBadParameter.Withf("codec %q is not found", r.Name)
-	} else if encoder.Type() != ff.AVMEDIA_TYPE_AUDIO || encoder.IsEncoder() == false {
-		return gomedia.ErrBadParameter.Withf("codec %q is not an audio encoding codec", r.Name)
+	} else if encoder.Type() != ff.AVMEDIA_TYPE_VIDEO || encoder.IsEncoder() == false {
+		return gomedia.ErrBadParameter.Withf("codec %q is not a video encoding codec", r.Name)
 	}
 	r.codec = encoder
 	r.opts = optionsForCodec(encoder)
@@ -92,49 +92,49 @@ func (r *AudioProfile) UnmarshalJSON(data []byte) error {
 ////////////////////////////////////////////////////////////////////////////////
 // STRINGIFY
 
-func (r AudioProfile) String() string {
+func (r VideoProfile) String() string {
 	return types.Stringify(r)
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - PROFILE INTERFACE
 
-func (r AudioProfile) UUID() uuid.UUID {
+func (r VideoProfile) UUID() uuid.UUID {
 	return r.Id
 }
 
-func (r AudioProfile) Type() CodecType {
+func (r VideoProfile) Type() CodecType {
 	if r.codec == nil {
 		return CodecType(ff.AVMEDIA_TYPE_UNKNOWN)
 	}
 	return CodecType(r.codec.Type())
 }
 
-func (r AudioProfile) Codec() *Codec {
+func (r VideoProfile) Codec() *Codec {
 	if r.codec == nil {
 		return nil
 	}
 	return NewCodec(r.codec)
 }
 
-func (r AudioProfile) Par() *ff.AVCodecParameters {
+func (r VideoProfile) Par() *ff.AVCodecParameters {
 	return types.Ptr(r.par)
 }
 
-func (r AudioProfile) TimeBase() *ff.AVRational {
+func (r VideoProfile) TimeBase() *ff.AVRational {
 	if r.timebase.Num() == 0 {
 		return nil
 	}
 	return types.Ptr(r.timebase)
 }
 
-func (r AudioProfile) Options() json.RawMessage {
+func (r VideoProfile) Options() json.RawMessage {
 	return r.Opts
 }
 
 // Clone returns a copy of the profile, whose codec parameters are its own, so
 // that setting an option of either doesn't change the other
-func (r *AudioProfile) Clone() (*AudioProfile, error) {
+func (r *VideoProfile) Clone() (*VideoProfile, error) {
 	clone := *r
 	clone.par = ff.AVCodecParameters{}
 	if err := clone.setPar(); err != nil {
@@ -143,22 +143,16 @@ func (r *AudioProfile) Clone() (*AudioProfile, error) {
 	return &clone, nil
 }
 
-// Release frees the memory which a custom channel layout has, once the profile,
-// and what was made with it, such as a writer, aren't used any more
-func (r *AudioProfile) Release() {
-	r.par.UninitChannelLayout()
-}
-
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - GET/SET OPTIONS
 
-// Set an audio profile option. If value is nil, the option is removed.
+// Set a video profile option. If value is nil, the option is removed.
 // TODO: If an error is returned, the option is not set and the profile is unchanged.
-func (r *AudioProfileMeta) Set(name string, value any) error {
+func (r *VideoProfileMeta) Set(name string, value any) error {
 	// Check for existing option
 	opt, exists := r.opts[name]
 	if !exists {
-		return gomedia.ErrBadParameter.Withf("option %q is not supported by codec %q", name, r.codec.Name())
+		return gomedia.ErrBadParameter.Withf("option %q is not supported by codec %q", name, r.Name)
 	}
 
 	// Unmarshal the options JSON into a map
@@ -172,20 +166,24 @@ func (r *AudioProfileMeta) Set(name string, value any) error {
 	// Remove existing option
 	if value == nil {
 		switch name {
-		case OptionAudioBitrate:
+		case OptionVideoBitrate:
 			r.Bitrate = nil
-		case OptionAudioProfile:
+		case OptionVideoProfile:
 			if len(r.codec.Profiles()) > 0 {
 				r.Profile = nil
 			} else {
 				delete(opts, name)
 			}
-		case OptionSampleRate:
-			r.SampleRate = nil
-		case OptionSampleFormat:
-			r.SampleFormat = nil
-		case OptionChannelLayout:
-			r.ChannelLayout = nil
+		case OptionWidth:
+			r.Width = nil
+		case OptionHeight:
+			r.Height = nil
+		case OptionPixelFormat:
+			r.PixelFormat = nil
+		case OptionFrameRate:
+			r.FrameRate = nil
+		case OptionSampleAspectRatio:
+			r.SampleAspectRatio = nil
 		default:
 			delete(opts, name)
 		}
@@ -194,25 +192,35 @@ func (r *AudioProfileMeta) Set(name string, value any) error {
 	} else {
 		// Set the option value
 		switch name {
-		case OptionAudioBitrate:
+		case OptionVideoBitrate:
 			r.Bitrate = types.Ptr(value.(uint64))
-		case OptionAudioProfile:
-			// Codecs that expose "profile" only as their own private string
-			// option (rather than the generic AVCodecParameters.profile
-			// field) don't declare anything in codec.Profiles() — for
-			// those, defer to the codec's own option dict instead of the
-			// dedicated numeric field.
+		case OptionVideoProfile:
+			// Some encoders (e.g. libx264, libx265) expose "profile" only as
+			// their own private string option rather than the generic
+			// AVCodecParameters.profile field, and don't declare anything
+			// in codec.Profiles() — for those, defer to the codec's own
+			// option dict instead of the dedicated numeric field.
 			if len(r.codec.Profiles()) > 0 {
 				r.Profile = types.Ptr(value.(string))
 			} else {
 				opts[name] = value
 			}
-		case OptionSampleRate:
-			r.SampleRate = types.Ptr(value.(uint64))
-		case OptionSampleFormat:
-			r.SampleFormat = types.Ptr(value.(string))
-		case OptionChannelLayout:
-			r.ChannelLayout = types.Ptr(value.(string))
+		case OptionWidth:
+			r.Width = types.Ptr(value.(uint64))
+		case OptionHeight:
+			r.Height = types.Ptr(value.(uint64))
+		case OptionPixelFormat:
+			r.PixelFormat = types.Ptr(value.(string))
+		case OptionFrameRate:
+			r.FrameRate = types.Ptr(value.(float64))
+		case OptionSampleAspectRatio:
+			ratio := value.(string)
+			if ratio != "" {
+				if _, err := parseAspectRatio(ratio); err != nil {
+					return err
+				}
+			}
+			r.SampleAspectRatio = types.Ptr(ratio)
 		default:
 			opts[name] = value
 		}
@@ -237,7 +245,7 @@ func (r *AudioProfileMeta) Set(name string, value any) error {
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - GET/SET OPTIONS
 
-func (r *AudioProfileMeta) setPar() error {
+func (r *VideoProfileMeta) setPar() error {
 	// Check for codec
 	if r.codec == nil {
 		return gomedia.ErrInternalError.With("codec is not set")
@@ -258,31 +266,38 @@ func (r *AudioProfileMeta) setPar() error {
 		r.par.SetBitRate(int64(bitrate))
 	}
 
-	// Sample Format
-	if samplefmt := types.Value(r.SampleFormat); samplefmt != "" {
-		if samplefmt_ := ff.AVUtil_get_sample_fmt(samplefmt); samplefmt_ == ff.AV_SAMPLE_FMT_NONE {
-			return gomedia.ErrBadParameter.Withf("unknown sample format %q", samplefmt)
+	// Pixel format
+	if pixelformat := types.Value(r.PixelFormat); pixelformat != "" {
+		if pixelformat_ := ff.AVUtil_get_pix_fmt(pixelformat); pixelformat_ == ff.AV_PIX_FMT_NONE {
+			return gomedia.ErrBadParameter.Withf("unknown pixel format %q", pixelformat)
 		} else {
-			r.par.SetSampleFormat(samplefmt_)
+			r.par.SetPixelFormat(pixelformat_)
 		}
 	}
 
-	// Channel layout
-	var ch ff.AVChannelLayout
-	if channellayout := types.Value(r.ChannelLayout); channellayout != "" {
-		if err := ff.AVUtil_channel_layout_from_string(&ch, channellayout); err != nil {
-			return gomedia.ErrBadParameter.Withf("invalid channel layout %q: %w", channellayout, err)
-		}
-		defer ff.AVUtil_channel_layout_uninit(&ch)
-		if err := r.par.SetChannelLayout(ch); err != nil {
+	// Width, height
+	if width := types.Value(r.Width); width > 0 {
+		r.par.SetWidth(int(width))
+	}
+	if height := types.Value(r.Height); height > 0 {
+		r.par.SetHeight(int(height))
+	}
+
+	// Sample aspect ratio, which isn't known when it's 0/1
+	sar := ff.AVUtil_rational(0, 1)
+	if ratio := types.Value(r.SampleAspectRatio); ratio != "" {
+		var err error
+		if sar, err = parseAspectRatio(ratio); err != nil {
 			return err
 		}
 	}
+	r.par.SetSampleAspectRatio(sar)
 
-	// Sample rate
-	if samplerate := types.Value(r.SampleRate); samplerate > 0 {
-		r.par.SetSampleRate(int(samplerate))
-		r.timebase = ff.AVUtil_rational(1, int(samplerate))
+	// Frame rate: the timebase is the reciprocal of the frame rate, in the
+	// same way an audio profile's timebase is the reciprocal of its sample
+	// rate (one tick per frame instead of one tick per sample).
+	if framerate := types.Value(r.FrameRate); framerate > 0 {
+		r.timebase = ff.AVUtil_rational_invert(ff.AVUtil_rational_d2q(framerate, 0))
 	}
 
 	// Return success

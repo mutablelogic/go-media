@@ -1,10 +1,10 @@
-package schema_test
+package profile_test
 
 import (
 	"testing"
 
 	// Packages
-	schema "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	types "github.com/mutablelogic/go-server/pkg/types"
 	require "github.com/stretchr/testify/require"
 )
@@ -15,18 +15,18 @@ import (
 func TestListChannelLayoutsAll(t *testing.T) {
 	require := require.New(t)
 
-	resp := schema.ListChannelLayouts(schema.ChannelLayoutListRequest{})
+	resp := profile.ListChannelLayouts(profile.ChannelLayoutListRequest{})
 	require.NotEmpty(resp)
 }
 
 func TestListChannelLayoutsFilterName(t *testing.T) {
 	require := require.New(t)
 
-	all := schema.ListChannelLayouts(schema.ChannelLayoutListRequest{})
+	all := profile.ListChannelLayouts(profile.ChannelLayoutListRequest{})
 	require.NotEmpty(all)
 
 	name := all[0].Name
-	resp := schema.ListChannelLayouts(schema.ChannelLayoutListRequest{Name: types.Ptr(name)})
+	resp := profile.ListChannelLayouts(profile.ChannelLayoutListRequest{Name: types.Ptr(name)})
 	require.NotEmpty(resp)
 	for _, cl := range resp {
 		require.Equal(name, cl.Name)
@@ -36,7 +36,7 @@ func TestListChannelLayoutsFilterName(t *testing.T) {
 func TestListChannelLayoutsFilterNumChannels(t *testing.T) {
 	require := require.New(t)
 
-	resp := schema.ListChannelLayouts(schema.ChannelLayoutListRequest{NumChannels: types.Ptr(uint64(2))})
+	resp := profile.ListChannelLayouts(profile.ChannelLayoutListRequest{NumChannels: types.Ptr(uint64(2))})
 	require.NotEmpty(resp)
 	for _, cl := range resp {
 		require.Equal(2, cl.NumChannels)
@@ -46,6 +46,6 @@ func TestListChannelLayoutsFilterNumChannels(t *testing.T) {
 func TestListChannelLayoutsFilterNoMatch(t *testing.T) {
 	require := require.New(t)
 
-	resp := schema.ListChannelLayouts(schema.ChannelLayoutListRequest{Name: types.Ptr("not-a-real-channel-layout")})
+	resp := profile.ListChannelLayouts(profile.ChannelLayoutListRequest{Name: types.Ptr("not-a-real-channel-layout")})
 	require.Empty(resp)
 }

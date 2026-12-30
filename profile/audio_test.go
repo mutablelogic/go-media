@@ -1,10 +1,10 @@
-package schema_test
+package profile_test
 
 import (
 	"testing"
 
 	// Packages
-	schema "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
@@ -15,29 +15,29 @@ func TestNewAudioProfile_Print(t *testing.T) {
 		if ff.AVCodec_find_encoder_by_name(candidate) == nil {
 			continue
 		}
-		profile, err := schema.NewAudioProfile(candidate)
+		p, err := profile.NewAudioProfile(candidate)
 		if err != nil {
 			t.Fatalf("NewAudioProfile(%q): %v", candidate, err)
 		}
-		if profile == nil {
+		if p == nil {
 			t.Fatalf("NewAudioProfile(%q): nil profile", candidate)
 		}
 
-		options := schema.OptionsForCodec(ff.AVCodec_find_encoder_by_name(candidate))
-		t.Logf("codec=%s profile=%s options=%v", candidate, profile.String(), options)
+		options := profile.OptionsForCodec(ff.AVCodec_find_encoder_by_name(candidate))
+		t.Logf("codec=%s profile=%s options=%v", candidate, p.String(), options)
 	}
 
 }
 
 func TestAudioProfileOptionsValidate(t *testing.T) {
-	_, err := schema.NewAudioProfile("aac")
+	_, err := profile.NewAudioProfile("aac")
 	if err != nil {
 		t.Fatalf("NewAudioProfile(%q): %v", "aac", err)
 	}
 
-	var coder *schema.Option
-	var ms *schema.Option
-	options := schema.OptionsForCodec(ff.AVCodec_find_encoder_by_name("aac"))
+	var coder *profile.Option
+	var ms *profile.Option
+	options := profile.OptionsForCodec(ff.AVCodec_find_encoder_by_name("aac"))
 	for i := range options {
 		switch options[i].Name {
 		case "aac_coder":
@@ -75,19 +75,19 @@ func TestAudioProfileOptionsValidate(t *testing.T) {
 // discoverable option for it at all — Set() should reject it rather than
 // silently accepting a value the codec can never act on.
 func TestAudioProfile_Set_Profile_Unsupported(t *testing.T) {
-	profile, err := schema.NewAudioProfile("aac")
+	p, err := profile.NewAudioProfile("aac")
 	if err != nil {
 		t.Fatalf("NewAudioProfile(aac): %v", err)
 	}
 
-	options := schema.OptionsForCodec(ff.AVCodec_find_encoder_by_name("aac"))
+	options := profile.OptionsForCodec(ff.AVCodec_find_encoder_by_name("aac"))
 	for _, opt := range options {
-		if opt.Name == schema.OptionAudioProfile {
+		if opt.Name == profile.OptionAudioProfile {
 			t.Skip("aac encoder now declares a profile option; this codec no longer demonstrates the unsupported case")
 		}
 	}
 
-	if err := profile.Set(schema.OptionAudioProfile, "LC"); err == nil {
+	if err := p.Set(profile.OptionAudioProfile, "LC"); err == nil {
 		t.Fatal("Set(profile): expected error for codec with no profile concept")
 	}
 }
@@ -100,33 +100,33 @@ func TestOptionsForCodec_NoProfileOption_Audio(t *testing.T) {
 	if codec == nil {
 		t.Skip("libmp3lame encoder not available")
 	}
-	for _, opt := range schema.OptionsForCodec(codec) {
-		if opt.Name == schema.OptionAudioProfile {
-			t.Fatalf("OptionsForCodec(libmp3lame): unexpected %q option for a codec with no profile concept", schema.OptionAudioProfile)
+	for _, opt := range profile.OptionsForCodec(codec) {
+		if opt.Name == profile.OptionAudioProfile {
+			t.Fatalf("OptionsForCodec(libmp3lame): unexpected %q option for a codec with no profile concept", profile.OptionAudioProfile)
 		}
 	}
 }
 
 func TestAudioProfile_Set_Bitrate(t *testing.T) {
-	profile, err := schema.NewAudioProfile("aac")
+	p, err := profile.NewAudioProfile("aac")
 	if err != nil {
 		t.Fatalf("NewAudioProfile(aac): %v", err)
 	}
 
-	if err := profile.Set(schema.OptionAudioBitrate, uint64(128000)); err != nil {
+	if err := p.Set(profile.OptionAudioBitrate, uint64(128000)); err != nil {
 		t.Fatalf("Set(bitrate): %v", err)
 	}
-	if got := profile.Par().BitRate(); got != 128000 {
+	if got := p.Par().BitRate(); got != 128000 {
 		t.Fatalf("Par().BitRate() = %d, want 128000", got)
 	}
 }
 
 func TestAudioProfile_Release(t *testing.T) {
-	p, err := schema.NewAudioProfile("aac")
+	p, err := profile.NewAudioProfile("aac")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Set(schema.OptionChannelLayout, "2 channels (FR+FL)"); err != nil {
+	if err := p.Set(profile.OptionChannelLayout, "2 channels (FR+FL)"); err != nil {
 		t.Fatal(err)
 	}
 	clone, err := p.Clone()

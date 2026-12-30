@@ -11,7 +11,7 @@ import (
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
-	profile "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	writer "github.com/mutablelogic/go-media/writer"
 )
 

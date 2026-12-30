@@ -1,17 +1,17 @@
-package schema_test
+package profile_test
 
 import (
 	"testing"
 
 	// Packages
-	schema "github.com/mutablelogic/go-media/profile/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
 func TestNewCodec_IsHardware(t *testing.T) {
 	// A well-known software encoder must never report itself as hardware.
 	if sw := ff.AVCodec_find_encoder_by_name("libx264"); sw != nil {
-		if codec := schema.NewCodec(sw); codec.IsHardware {
+		if codec := profile.NewCodec(sw); codec.IsHardware {
 			t.Fatalf("NewCodec(%q): expected IsHardware=false for a software codec", sw.Name())
 		}
 	}
@@ -31,7 +31,7 @@ func TestNewCodec_IsHardware(t *testing.T) {
 			continue
 		}
 		found = true
-		if c := schema.NewCodec(codec); !c.IsHardware {
+		if c := profile.NewCodec(codec); !c.IsHardware {
 			t.Fatalf("NewCodec(%q): expected IsHardware=true for a codec with AV_CODEC_CAP_HARDWARE", codec.Name())
 		}
 	}
