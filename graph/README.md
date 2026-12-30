@@ -77,6 +77,8 @@ graph as it was.
   recorded together
 - `WithLive` is for a stream which can't wait: its oldest frames are left out when the graph is
   more than a second behind. A device is always live
+- `reader.WithContinuous` is for a network stream whose sender may restart, so that its timestamps carry
+  on from those before
 - Video from a phone is turned upright, unless `WithoutRotation` is given
 - A filter without inputs, such as `testsrc2` or `sine`, is a source without a reader
 
@@ -91,6 +93,9 @@ video, err := profile.NewVideoProfile("libx264")
 ...
 g.AddTarget("out", w, graph.WithProfile(video))
 ```
+
+A target ends when all of its streams have. With `WithShortest`, it ends with the first of them, such
+as the sound of a recording when its picture ends.
 
 Frames are converted to a profile's pixel or sample format and its color space and range. They
 aren't converted to its size, frame rate, sample rate or channels, so add a filter for those.
