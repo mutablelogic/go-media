@@ -14,6 +14,18 @@ import (
 #include <libavutil/buffer.h>
 #include <libavutil/frame.h>
 #include <stdlib.h>
+#include <string.h>
+
+// frame_display_matrix copies the display matrix of a frame, and returns zero when
+// it has none
+static int frame_display_matrix(const AVFrame *frame, int32_t *matrix) {
+	const AVFrameSideData *sd = av_frame_get_side_data(frame, AV_FRAME_DATA_DISPLAYMATRIX);
+	if (sd == NULL || sd->size < 9 * sizeof(int32_t)) {
+		return 0;
+	}
+	memcpy(matrix, sd->data, 9 * sizeof(int32_t));
+	return 1;
+}
 */
 import "C"
 
@@ -201,6 +213,14 @@ func AVUtil_frame_copy_props(dst, src *AVFrame) error {
 // AVUtil_frame_has_side_data returns whether a frame has side data of a type
 func AVUtil_frame_has_side_data(frame *AVFrame, t AVFrameSideDataType) bool {
 	return C.av_frame_get_side_data((*C.AVFrame)(frame), C.enum_AVFrameSideDataType(t)) != nil
+}
+
+// AVUtil_frame_display_matrix returns the display matrix of a frame, which is 3x3, by
+// row, and transforms the picture to be displayed, or false when it has none
+func AVUtil_frame_display_matrix(frame *AVFrame) ([9]int32, bool) {
+	var matrix [9]int32
+	ok := C.frame_display_matrix((*C.AVFrame)(frame), (*C.int32_t)(unsafe.Pointer(&matrix[0])))
+	return matrix, ok != 0
 }
 
 // AVUtil_frame_remove_side_data removes the side data of a type from a frame,

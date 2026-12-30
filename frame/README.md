@@ -50,7 +50,8 @@ func save(f *frame.VideoFrame, w io.Writer) error {
 | `WithImageSize(width, height)` | Scale to a size. Either can be zero, to keep the aspect ratio |
 
 Without options, the image may share the frame's pixels, so it's only valid as long as the frame is.
-Video from a phone may be stored sideways, which `Rotation` of the reader returns. A graph turns it upright.
+Video from a phone, or a photo, may be stored sideways, which `Rotation` of the reader returns. A graph
+turns it upright.
 
 `FromImage` copies an image to a frame, to encode it. It takes `*image.RGBA`, `*image.NRGBA`, `*image.Gray`,
 `*image.YCbCr` and `*frame.RGB24`, so draw any other type of image to one of these first.

@@ -111,11 +111,9 @@ func (g *Graph) Nodes() []*Node {
 // or "a", for the best of its video or audio streams, as BestStream of the
 // reader chooses. The reader is closed with the graph, unless there's an error.
 //
-// Video which is stored turned or mirrored, such as by a phone, is turned to be
-// as it's displayed, before any filter, unless WithoutRotation is given. That's
-// from the display matrix of its container's stream: one which only its frames
-// have, such as from a photo's EXIF orientation, isn't applied, and stays on
-// the frames.
+// Video which is stored turned or mirrored, such as by a phone, and a photo with an
+// EXIF orientation, is turned to be as it's displayed, before any filter, unless
+// WithoutRotation is given. See Rotation of the reader for where that's from.
 func (g *Graph) AddSource(name string, r *reader.Reader, opts ...SourceOpt) (*Node, error) {
 	if r == nil {
 		return nil, gomedia.ErrBadParameter.Withf("%s: the reader is nil", name)

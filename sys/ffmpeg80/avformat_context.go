@@ -153,3 +153,9 @@ func (ctx *AVFormatContext) NumPrograms() uint {
 func (ctx *AVFormatContext) ContextFlags() int {
 	return int(ctx.ctx_flags)
 }
+
+// Seekable returns whether an input's I/O can seek, and its format doesn't say that it
+// can't, as for a live stream. It's false for a format which opens its own.
+func (ctx *AVFormatContext) Seekable() bool {
+	return ctx.pb != nil && ctx.pb.seekable&C.AVIO_SEEKABLE_NORMAL != 0 && ctx.ctx_flags&C.AVFMTCTX_UNSEEKABLE == 0
+}

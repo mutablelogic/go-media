@@ -39,6 +39,23 @@ static void go_interrupt_attach(AVFormatContext* ctx, go_interrupt* i) {
 	ctx->interrupt_callback.callback = i ? go_interrupt_callback : NULL;
 	ctx->interrupt_callback.opaque = i;
 }
+
+// A protocol whose connection was interrupted while it was seeking, such as HTTP,
+// doesn't make another when it's at the position it's asked for, so it's moved to
+// another and back.
+static void go_clear_error(AVFormatContext* ctx) {
+	AVIOContext* pb = ctx->pb;
+	if (!pb) {
+		return;
+	}
+	pb->error = 0;
+	pb->eof_reached = 0;
+	if (pb->seek && (pb->seekable & AVIO_SEEKABLE_NORMAL)) {
+		int64_t pos = pb->pos;
+		pb->seek(pb->opaque, pos > 0 ? pos - 1 : 1, SEEK_SET);
+		pb->seek(pb->opaque, pos, SEEK_SET);
+	}
+}
 */
 import "C"
 
@@ -86,8 +103,5 @@ func (ctx *AVFormatContext) SetInterrupt(i *AVInterrupt) {
 // ClearError clears the error, or end, of a context's I/O, so that it can be
 // read again after it was interrupted.
 func (ctx *AVFormatContext) ClearError() {
-	if ctx.pb != nil {
-		ctx.pb.error = 0
-		ctx.pb.eof_reached = 0
-	}
+	C.go_clear_error((*C.AVFormatContext)(ctx))
 }

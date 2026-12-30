@@ -1,6 +1,7 @@
 package thumbnailer_test
 
 import (
+	"bytes"
 	"context"
 	"image"
 	"image/color"
@@ -12,6 +13,7 @@ import (
 
 	// Packages
 	frame "github.com/mutablelogic/go-media/frame"
+	phototest "github.com/mutablelogic/go-media/internal/phototest"
 	profile "github.com/mutablelogic/go-media/profile"
 	thumbnailer "github.com/mutablelogic/go-media/thumbnailer"
 	writer "github.com/mutablelogic/go-media/writer"
@@ -469,5 +471,20 @@ func TestThumbnailer_Color(t *testing.T) {
 		assert.InDelta(t, 0, g>>8, 4, "%v", test)
 		assert.InDelta(t, 0, b>>8, 4, "%v", test)
 		require.NoError(t, th.Close())
+	}
+}
+
+// A photo's thumbnail is as it's displayed
+func TestThumbnailer_Photo(t *testing.T) {
+	for i := range phototest.Orientations {
+		th, err := thumbnailer.NewReader(bytes.NewReader(phototest.JPEG(t, i+1)), thumbnailer.WithSize(64, 0))
+		require.NoError(t, err)
+		defer th.Close()
+		w, h := th.Size()
+		assert.Equal(t, [2]int{phototest.Width, phototest.Height}, [2]int{w, h}, i+1)
+		poster, err := th.Poster(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, image.Rect(0, 0, 64, 32), poster.Image.Bounds(), i+1)
+		phototest.Check(t, poster.Image, i+1)
 	}
 }
