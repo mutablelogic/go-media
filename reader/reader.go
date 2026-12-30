@@ -597,6 +597,7 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 	defer ff.AVCodec_packet_free(packet)
 
 	// Read packets until EOF, context cancellation or error
+	var continuity continuity
 	for {
 		// Check context cancellation
 		select {
@@ -632,6 +633,9 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 			return err
 		}
 
+		if r.continuous {
+			continuity.move(r, packet)
+		}
 		if packetfn != nil {
 			if err := packetfn(packet); err != nil {
 				if errors.Is(err, io.EOF) {
