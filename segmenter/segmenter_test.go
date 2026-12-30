@@ -713,3 +713,24 @@ func TestSegmenter_NewReader_NotSeekable(t *testing.T) {
 	}()
 	assert.Equal(t, seekable, samples(r))
 }
+
+func TestSegmenter_WithBoundaries(t *testing.T) {
+	path := filepath.Join(testDataPath(t), "jfk.wav")
+
+	// One time cuts the audio in two, at the silence near it
+	seg, err := segmenter.Open(path, 16000,
+		segmenter.WithBoundaries(5*time.Second),
+		segmenter.WithMode(segmenter.ModeSilence, segmenter.MinSegmentDuration, 0),
+	)
+	require.NoError(t, err)
+	defer seg.Close()
+	segments := decode(t, seg)
+	assertContiguous(t, segments, 16000)
+	require.Len(t, segments, 2)
+	assert.InDelta(t, 5, segments[1].Start.Seconds(), 1)
+
+	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries())
+	assert.Error(t, err)
+	_, err = segmenter.Open(path, 16000, segmenter.WithBoundaries(0))
+	assert.Error(t, err)
+}

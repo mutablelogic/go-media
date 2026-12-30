@@ -31,6 +31,9 @@ on from each other with no gaps. A segment's samples are only valid during
 the callback, so copy them to keep them. Return `io.EOF` from the callback to
 stop early.
 
+The [examples](../examples/README.md#segmenting-audio) split recordings, cut speech into chunks
+for speech recognition, and classify sound.
+
 ## Building
 
 The segmenter uses cgo, and links FFmpeg and [libfvad](https://github.com/dpirch/libfvad)
@@ -62,7 +65,7 @@ In another module which uses the segmenter, set `PKG_CONFIG_PATH` to the
 | Option | Description |
 | --- | --- |
 | `WithSegments(d)` | Output a segment when it reaches the duration `d` (minimum 100ms) |
-| `WithSegments(t1, t2, ...)` | Cut segments near these times from the start, at least two seconds apart, preferring a silence within a second of each, so there's one segment for each part between them |
+| `WithBoundaries(t1, t2, ...)` | Cut segments near these times from the start, at least two seconds apart, preferring a silence within a second of each, so there's one segment for each part between them |
 | `WithMode(mode, silence, threshold)` | How silence is detected, and whether segments are classified (see below) |
 | `WithStream(index)` | The audio stream to decode. Without it, the audio stream with the lowest index is decoded |
 | `WithReaderOpt(opt)` | An option for the reader, such as `reader.WithInput("s16le", "sample_rate=16000", "channels=1")` for raw audio, or `reader.WithInput("avfoundation")` for a device |
@@ -94,7 +97,7 @@ the detector.
   when sound starts again or it reaches the segment duration. A segment
   shorter than half the segment duration is output with the start of the
   silence after it, rather than on its own.
-- **Near times you give**, with `WithSegments(t1, t2, ...)`. The audio is cut
+- **Near times you give**, with `WithBoundaries(t1, t2, ...)`. The audio is cut
   into pieces of at most a second, and at silences, and the pieces are joined
   together up to each time. Each cut is at the edge between two pieces which
   is nearest the time, preferring an edge next to silence within a second of
@@ -172,7 +175,7 @@ as files, and adds little latency:
   duration, or it reaches the segment duration. The voice activity detector
   takes about 120ms to notice that speech has ended.
 - Classification only uses audio before the end of a segment.
-- With `WithSegments(t1, t2, ...)`, a segment is output when audio has arrived
+- With `WithBoundaries(t1, t2, ...)`, a segment is output when audio has arrived
   up to a second after its time, to look for a silence near it.
 - When the context passed to `Decode` is cancelled, such as to stop
   recording, the audio so far is output as the last segment.
