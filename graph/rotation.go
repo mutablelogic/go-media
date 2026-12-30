@@ -12,7 +12,9 @@ import (
 // PRIVATE METHODS
 
 // addUpright adds the filters after a buffer source which turn its frames to be
-// as they're displayed, when its stream's are stored turned or mirrored
+// as they're displayed, when its stream's display matrix says that they're
+// stored turned or mirrored. The graph is built before any frame is decoded, so
+// a matrix which only the frames have isn't applied.
 func (b *build) addUpright(n *Node, pad Pad, source *ff.AVFilterContext) error {
 	if n.stored || pad.Type != schema.MediaVideo {
 		return nil
@@ -40,8 +42,8 @@ func (b *build) addUpright(n *Node, pad Pad, source *ff.AVFilterContext) error {
 // PRIVATE FUNCTIONS
 
 // uprightFilters returns the filters, with their arguments, which make a
-// picture as its display matrix displays it, as FFmpeg's command line does:
-// there are none when it's as it's stored, or turned by an angle which isn't
+// picture as a display matrix displays it, the same ones as FFmpeg's command
+// line: there are none when it's as it's stored, or turned by an angle which isn't
 // within a degree of a quarter turn
 func uprightFilters(matrix [9]int32) []schema.Option {
 	// A pixel at x, y is displayed at ax+cy, bx+dy
