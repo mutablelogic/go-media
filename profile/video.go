@@ -203,7 +203,7 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 		// Set the option value
 		switch name {
 		case OptionVideoBitrate:
-			r.Bitrate = types.Ptr(value.(uint64))
+			r.Bitrate, err = optionUint(name, value)
 		case OptionVideoProfile:
 			// Some encoders (e.g. libx264, libx265) expose "profile" only as
 			// their own private string option rather than the generic
@@ -211,24 +211,27 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 			// in codec.Profiles() — for those, defer to the codec's own
 			// option dict instead of the dedicated numeric field.
 			if len(r.codec.Profiles()) > 0 {
-				r.Profile = types.Ptr(value.(string))
+				r.Profile, err = optionString(name, value)
 			} else {
 				opts[name] = value
 			}
 		case OptionWidth:
-			r.Width = types.Ptr(value.(uint64))
+			r.Width, err = optionUint(name, value)
 		case OptionHeight:
-			r.Height = types.Ptr(value.(uint64))
+			r.Height, err = optionUint(name, value)
 		case OptionPixelFormat:
-			r.PixelFormat = types.Ptr(value.(string))
+			r.PixelFormat, err = optionString(name, value)
 		case OptionFrameRate:
-			r.FrameRate = types.Ptr(value.(float64))
+			r.FrameRate, err = optionFloat(name, value)
 		case OptionSampleAspectRatio:
-			r.SampleAspectRatio = types.Ptr(value.(string))
+			r.SampleAspectRatio, err = optionString(name, value)
 		case OptionColorSpace, OptionColorRange, OptionColorPrimaries, OptionColorTransfer:
-			*r.Color.option(name) = types.Ptr(value.(string))
+			*r.Color.option(name), err = optionString(name, value)
 		default:
 			opts[name] = value
+		}
+		if err != nil {
+			return err
 		}
 	}
 

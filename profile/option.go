@@ -193,6 +193,34 @@ func optionValueEqual(a, b any) bool {
 	return a == b
 }
 
+// optionUint returns a number of any type as the value of an option which is a
+// whole number, and isn't negative
+func optionUint(name string, value any) (*uint64, error) {
+	v, ok := numericValue(value)
+	if !ok || v < 0 || v > math.MaxInt64 || v != math.Trunc(v) {
+		return nil, gomedia.ErrBadParameter.Withf("option %q must be a whole number, not %v", name, value)
+	}
+	return types.Ptr(uint64(v)), nil
+}
+
+// optionFloat returns a number of any type as an option's value
+func optionFloat(name string, value any) (*float64, error) {
+	v, ok := numericValue(value)
+	if !ok || math.IsNaN(v) || math.IsInf(v, 0) {
+		return nil, gomedia.ErrBadParameter.Withf("option %q must be a number, not %v", name, value)
+	}
+	return types.Ptr(v), nil
+}
+
+// optionString returns text as an option's value
+func optionString(name string, value any) (*string, error) {
+	v, ok := value.(string)
+	if !ok {
+		return nil, gomedia.ErrBadParameter.Withf("option %q must be a string, not %v", name, value)
+	}
+	return types.Ptr(v), nil
+}
+
 func numericValue(value any) (float64, bool) {
 	switch v := value.(type) {
 	case int:
