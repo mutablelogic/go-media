@@ -166,7 +166,7 @@ func (r *run) open() error {
 		if n.node.Type != schema.NodeSource {
 			continue
 		}
-		s := newSource(n, r.build.sources, shared)
+		s := newSource(r.build, n, shared)
 		if len(s.pads) == 0 {
 			continue
 		} else if err := s.rewind(); err != nil {
