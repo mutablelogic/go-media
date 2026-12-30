@@ -135,9 +135,12 @@ func (f *mediaFrame) MakeWritable() error {
 // Time returns when the frame is presented, in its stream's own timestamps, which
 // may not start at zero, and whether it's known
 func (f *mediaFrame) Time() (time.Duration, bool) {
-	ts, timebase := f.BestEffortTs(), f.TimeBase()
+	// The decoder's estimate is only for a frame without a pts. It's in the
+	// timebase of the frame as it was decoded, which isn't its own any more
+	// once it's been filtered or resampled
+	ts, timebase := f.Pts(), f.TimeBase()
 	if ts == int64(ff.AV_NOPTS_VALUE) {
-		ts = f.Pts()
+		ts = f.BestEffortTs()
 	}
 	if ts == int64(ff.AV_NOPTS_VALUE) || timebase.Num() <= 0 || timebase.Den() <= 0 {
 		return 0, false

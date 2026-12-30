@@ -337,6 +337,21 @@ func (ctx *AVFrame) IsKeyFrame() bool {
 	return ctx.flags&C.AV_FRAME_FLAG_KEY != 0
 }
 
+// IsInterlaced returns true if the frame's lines are of two fields, each of its
+// own time
+func (ctx *AVFrame) IsInterlaced() bool {
+	return ctx.flags&C.AV_FRAME_FLAG_INTERLACED != 0
+}
+
+// SetInterlaced sets whether the frame's lines are of two fields
+func (ctx *AVFrame) SetInterlaced(interlaced bool) {
+	if interlaced {
+		ctx.flags |= C.AV_FRAME_FLAG_INTERLACED
+	} else {
+		ctx.flags &^= C.AV_FRAME_FLAG_INTERLACED
+	}
+}
+
 // BestEffortTs returns the frame's timestamp as estimated by the decoder,
 // in the frame's timebase, which is set when the pts isn't, or
 // AV_NOPTS_VALUE if it's unknown

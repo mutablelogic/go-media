@@ -6,6 +6,7 @@ import (
 	"time"
 
 	// Packages
+	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	assert "github.com/stretchr/testify/assert"
@@ -100,6 +101,37 @@ func TestImage_Convert(t *testing.T) {
 	f.SetPixFmt(ff.AV_PIX_FMT_VIDEOTOOLBOX)
 	_, err = f.Image(frame.WithRGB())
 	assert.Error(t, err)
+
+	// One without any pixels
+	f.SetPixFmt(ff.AV_PIX_FMT_NV12)
+	f.SetWidth(64)
+	f.SetHeight(48)
+	_, err = f.Image()
+	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+
+	// A color space which FFmpeg doesn't convert
+	ictcp := flat(t, ff.AV_PIX_FMT_YUV420P10LE, 64, 48, 940, 512, 512)
+	ictcp.SetColorspace(ff.AVCOL_SPC_ICTCP)
+	_, err = ictcp.Image()
+	assert.ErrorContains(t, err, "ictcp")
+}
+
+// Each field of an interlaced frame is converted
+func TestImage_Interlaced(t *testing.T) {
+	f := flat(t, ff.AV_PIX_FMT_YUV420P, 64, 48, 63, 102, 240)
+	f.SetColorspace(ff.AVCOL_SPC_BT709)
+	f.SetInterlaced(true)
+	for _, opts := range [][]frame.ImageOpt{{frame.WithRGB()}, {frame.WithRGB(), frame.WithImageSize(32, 0)}, {frame.WithRGB(), frame.WithImageSize(33, 25)}} {
+		img, err := f.Image(opts...)
+		require.NoError(t, err)
+		for y := range img.Bounds().Dy() {
+			r, g, b, _ := img.At(10, y).RGBA()
+			assert.InDelta(t, 255, r>>8, 3)
+			assert.InDelta(t, 0, g>>8, 3)
+			assert.InDelta(t, 0, b>>8, 3)
+		}
+	}
+	assert.True(t, f.IsInterlaced())
 }
 
 func TestTime(t *testing.T) {
@@ -115,7 +147,12 @@ func TestTime(t *testing.T) {
 	at, known := f.Time()
 	assert.True(t, known)
 	assert.Equal(t, 1200*time.Millisecond, at)
+
+	// The decoder's estimate, which is only used without a pts
 	f.SetBestEffortTs(50)
+	at, _ = f.Time()
+	assert.Equal(t, 1200*time.Millisecond, at)
+	f.SetPts(int64(ff.AV_NOPTS_VALUE))
 	at, _ = f.Time()
 	assert.Equal(t, 2*time.Second, at)
 }

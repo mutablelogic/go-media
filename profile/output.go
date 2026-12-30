@@ -3,6 +3,7 @@ package profile
 import (
 	"encoding/json"
 	"math"
+	"slices"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -139,11 +140,47 @@ func (o *Output) Set(name string, value any) error {
 	return nil
 }
 
+// The codecs of formats for which FFmpeg doesn't know whether they can have one,
+// which are those that their streams can be read as
+var (
+	oggCodecs    = []string{"flac", "opus", "speex", "theora", "vorbis", "vp8"}
+	mpegtsCodecs = []string{
+		"aac", "aac_latm", "ac3", "arib_caption", "avs2", "avs3", "cavs", "dirac", "dts", "dvb_subtitle",
+		"dvb_teletext", "eac3", "h264", "hdmv_pgs_subtitle", "hdmv_text_subtitle", "hevc", "klv", "mp2", "mp3",
+		"mpeg1video", "mpeg2video", "mpeg4", "opus", "pcm_bluray", "smpte_2038", "timed_id3", "truehd", "vc1", "vvc",
+	}
+	formatCodecs = map[string][]string{
+		"ogg": oggCodecs, "oga": oggCodecs, "ogv": oggCodecs, "opus": oggCodecs, "spx": oggCodecs,
+		"mpegts": mpegtsCodecs, "hls": append([]string{"webvtt"}, mpegtsCodecs...),
+	}
+)
+
 // Supports returns whether the format can have a stream with a profile's codec,
-// such as one of a reader's to copy
+// such as one of a reader's to copy. It's true when that isn't known, as for a few
+// formats, such as RTP, so writing one can still be an error.
 func (o *Output) Supports(p Profile) bool {
 	if o == nil || o.ctx == nil || p == nil {
 		return false
 	}
-	return ff.AVFormat_query_codec(o.ctx, p.Par().CodecID(), ff.FF_COMPLIANCE_NORMAL) != 0
+	codec := p.Par().CodecID()
+	if codec == ff.AV_CODEC_ID_NONE {
+		return false
+	}
+	if codecs, exists := formatCodecs[o.ctx.Name()]; exists {
+		return slices.Contains(codecs, codec.Name())
+	}
+	return ff.AVFormat_query_codec(o.ctx, codec, ff.FF_COMPLIANCE_NORMAL) != 0
+}
+
+// SupportsArtwork returns whether the format can have artwork, such as cover art,
+// which is read again as artwork. Other formats refuse it, or have it as video.
+func (o *Output) SupportsArtwork() bool {
+	if o == nil || o.ctx == nil {
+		return false
+	}
+	switch o.ctx.Name() {
+	case "mp3", "mp4", "ipod", "flac", "ogg", "oga", "ogv", "opus", "spx":
+		return true
+	}
+	return false
 }

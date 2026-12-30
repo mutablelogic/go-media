@@ -443,7 +443,7 @@ func Test_Run_cancel(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.NoError(t, g.Parse(text))
-			assert.ErrorIs(t, g.Run(ctx), context.Canceled)
+			assert.True(t, g.Run(ctx) == ctx.Err())
 			got := decode(t, path)
 			require.NotEmpty(t, got)
 			assert.GreaterOrEqual(t, len(got[0].at), 9)
@@ -455,6 +455,41 @@ func Test_Run_cancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	assert.ErrorIs(t, g.Run(ctx), context.Canceled)
+}
+
+// full is a writer which has an error once it's cancelled
+type full struct{ ctx context.Context }
+
+func (w full) Write(data []byte) (int, error) {
+	if w.ctx.Err() != nil {
+		return 0, errors.New("disk is full")
+	}
+	return len(data), nil
+}
+
+// An error from completing the output isn't hidden when it's cancelled
+func Test_Run_cancel_fails(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	g := newGraph(t)
+	require.NoError(t, g.Remove("out"))
+	w, err := writer.NewWriter(full{ctx}, profile.OutputWithName("matroska"))
+	require.NoError(t, err)
+	_, err = g.AddTarget("file", w, graph.WithProfile(videoProfile(t, "mpeg4", nil)))
+	require.NoError(t, err)
+	n := 0
+	_, err = g.AddFrameTarget("count", func(frame.Frame) error {
+		if n++; n == 10 {
+			cancel()
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("[cam:v]split[file:0][count:0]"))
+	err = g.Run(ctx)
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.False(t, err == ctx.Err())
+	assert.ErrorContains(t, err, "file:")
 }
 
 func Test_Run_target_stops(t *testing.T) {

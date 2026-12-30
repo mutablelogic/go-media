@@ -76,7 +76,21 @@ func TestOutput_Supports(t *testing.T) {
 	assert.True(t, profile.OutputWithName("mp4").Supports(mpeg4))
 	assert.False(t, profile.OutputWithName("webm").Supports(aac))
 	assert.False(t, profile.OutputWithName("ipod").Supports(nil))
+
+	// FFmpeg doesn't know for these formats
+	flac, err := profile.NewAudioProfile("flac")
+	require.NoError(t, err)
+	assert.False(t, profile.OutputWithName("ogg").Supports(aac))
+	assert.True(t, profile.OutputWithName("ogg").Supports(flac))
+	for _, name := range []string{"mpegts", "hls"} {
+		assert.True(t, profile.OutputWithName(name).Supports(aac), name)
+		assert.True(t, profile.OutputWithName(name).Supports(mpeg4), name)
+		assert.False(t, profile.OutputWithName(name).Supports(flac), name)
+	}
 	assert.False(t, profile.OutputWithName("nothing").Supports(aac))
 	assert.Equal(t, profile.Audio, aac.Type())
+	assert.True(t, profile.OutputWithName("mp3").SupportsArtwork())
+	assert.False(t, profile.OutputWithName("matroska").SupportsArtwork())
+	assert.False(t, profile.OutputWithName("nothing").SupportsArtwork())
 	assert.Equal(t, profile.Video, mpeg4.Type())
 }

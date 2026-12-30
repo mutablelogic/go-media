@@ -162,6 +162,9 @@ func (f *VideoFrame) rgb(o imageOpts) (image.Image, error) {
 	if f.PixFmt() == ff.AV_PIX_FMT_NONE || ff.AVUtil_pix_fmt_is_hwaccel(f.PixFmt()) {
 		return nil, gomedia.ErrNotImplemented.Withf("unsupported pixel format: %v", f.PixFmt())
 	}
+	if !ff.AVUtil_frame_is_allocated(f.AVFrame) {
+		return nil, gomedia.ErrBadParameter.With("frame has no pixels")
+	}
 	pixfmt := ff.AV_PIX_FMT_RGB24
 	if ff.AVUtil_pix_fmt_has_alpha(f.PixFmt()) {
 		pixfmt = ff.AV_PIX_FMT_RGBA
@@ -198,6 +201,10 @@ func (f *VideoFrame) convert(pixfmt ff.AVPixelFormat, width, height int) (*Video
 	dst.SetHeight(height)
 	dst.SetColorspace(ff.AVCOL_SPC_RGB)
 	dst.SetColorRange(ff.AVCOL_RANGE_JPEG)
+
+	// Each field is converted on its own, and FFmpeg doesn't convert interlaced
+	// frames to progressive ones
+	dst.SetInterlaced(f.IsInterlaced())
 	if err := dst.AllocateBuffers(); err != nil {
 		dst.Close()
 		return nil, err
@@ -210,7 +217,7 @@ func (f *VideoFrame) convert(pixfmt ff.AVPixelFormat, width, height int) (*Video
 	defer ff.SWScale_free_context(ctx)
 	if err := ff.SWScale_scale_frame(ctx, dst.AVFrame, f.AVFrame, true); err != nil {
 		dst.Close()
-		return nil, gomedia.ErrNotImplemented.Withf("can't convert %v to %v: %v", f.PixFmt(), pixfmt, err)
+		return nil, gomedia.ErrNotImplemented.Withf("can't convert %v to %v, from the color space %v: %v", f.PixFmt(), pixfmt, ff.AVUtil_color_space_name(f.Colorspace()), err)
 	}
 	return dst, nil
 }
