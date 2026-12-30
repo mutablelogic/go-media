@@ -61,7 +61,7 @@ func output(path string) (*profile.Output, error) {
 ```
 
 - `Supports` returns whether it can have a stream, such as one of a reader's to copy
-- `SupportsArtwork` returns whether it can have artwork
+- `SupportsArtwork` returns whether it can have artwork, with the options which are set
 - `OutputWithName` returns nil when there's no format with the name
 
 The names are FFmpeg's, so MKV is `matroska`, and M4A is `ipod`.
@@ -166,7 +166,8 @@ func create(path, settings string) (*writer.Writer, error) {
 - An option which the codec or format doesn't have is an error when the writer is created, not when
   it's read
 
-A reader's streams can be written too, to describe a file. `ProfileMeta` reads a profile of any type:
+A reader's streams can be written too, to describe a file. `ProfileMeta` reads a stream of any type, but
+not the profiles above:
 
 ```go
 func describe(r *reader.Reader) error {
@@ -178,6 +179,10 @@ func describe(r *reader.Reader) error {
 		var meta profile.ProfileMeta
 		if err := json.Unmarshal(data, &meta); err != nil {
 			return err
+		}
+		if meta.Codec == nil {
+			fmt.Println(meta.Type) // Such as data, or a codec which isn't known
+			continue
 		}
 		fmt.Println(meta.Type, meta.Codec.Name)
 	}

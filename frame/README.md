@@ -85,7 +85,7 @@ take the first `NumSamples` of it, times the number of channels when they're int
 
 ## Subtitles
 
-A subtitle frame has one or more `Rects`, each of which is text or a picture. Its time isn't set, so take it
+A subtitle frame has zero or more `Rects`, each of which is text or a picture. Its time isn't set, so take it
 from the [packet](../reader/README.md#packets), which `Decode` passes just before the frame:
 
 ```go
@@ -126,6 +126,8 @@ func subtitles(ctx context.Context, r *reader.Reader) error {
 | `ff.SUBTITLE_ASS` | Text, such as SRT, WebVTT or MP4's | `Text`, as an event of the ASS format: `0,0,Default,,0,0,0,,Hello, {\i1}world{\i0}`. Its styles are in braces, and `\N` is a new line |
 | `ff.SUBTITLE_BITMAP` | Pictures, such as a DVD's or a Blu-ray's | `X`, `Y`, `Width`, `Height` and `Data` |
 
-- How long it's shown for is the packet's `Duration`, in units of the stream's timebase
+- A frame without any `Rects` clears the screen, as Blu-ray's do
+- How long text is shown for is the packet's `Duration`, in units of the stream's timebase. It's zero for
+  Blu-ray's pictures, which are shown until the next frame replaces or clears them
 - To put subtitles in another file, [copy](../writer/README.md#copying) their stream. A writer can't encode
   subtitles in formats such as SRT and WebVTT, and a graph doesn't have them

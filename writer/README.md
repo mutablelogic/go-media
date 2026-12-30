@@ -166,8 +166,16 @@ func metadata(cover []byte) writer.Opt {
 ```
 
 - Which tags are kept depends on the format, and one it can't have is left out without an error
-- Artwork is an error for a format which can't have it, which `SupportsArtwork` of the output returns.
-  Matroska's can be JPEG, PNG or GIF
+- Artwork is an error for a format which can't have it, which `SupportsArtwork` of the output returns, such as
+  a fragmented MP4. So is a type of image which it can't have, before the file is opened:
+
+| Format | Artwork |
+| --- | --- |
+| MP3, AIFF, Ogg | JPEG, PNG, GIF, BMP or WebP. AIFF needs its option `write_id3v2` |
+| FLAC | JPEG, PNG, BMP or WebP |
+| MP4, M4A, F4V | JPEG, PNG or BMP |
+| Matroska | JPEG, PNG or GIF |
+| WTV | One JPEG |
 
 ## Resampling
 
