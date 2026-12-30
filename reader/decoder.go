@@ -127,6 +127,10 @@ func (d *Decoder) open(input *ff.AVFormatContext) error {
 			return err
 		}
 		ctx.SetTimeBase(stream.TimeBase())
+		if ctx.CodecType() == ff.AVMEDIA_TYPE_SUBTITLE {
+			// A subtitle's time and duration are from its packet's
+			ctx.SetPktTimeBase(stream.TimeBase())
+		}
 
 		if err := d.openCodec(ctx, codec, d.options[index]); err != nil {
 			ff.AVCodec_free_context(ctx)

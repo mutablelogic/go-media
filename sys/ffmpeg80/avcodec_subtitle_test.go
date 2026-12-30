@@ -295,11 +295,7 @@ func Test_subtitle_settext_replaces_prior_rect(t *testing.T) {
 }
 
 // End-to-end: encode a SetASS-built subtitle with the real "ass" encoder.
-// (Of the sampled text subtitle encoders - ass, srt, mov_text, webvtt - only
-// "ass" opens cleanly against this build of libavcodec; the others fail
-// AVCodec_open with AVERROR_INVALIDDATA for reasons unrelated to these
-// bindings, so "ass" is the one used here to prove the construction/encode
-// path genuinely works end to end.)
+// The others, such as srt, need a header, which SetSubtitleHeader sets.
 func Test_subtitle_encode_ass_001(t *testing.T) {
 	codec := ff.AVCodec_find_encoder_by_name("ass")
 	if codec == nil {

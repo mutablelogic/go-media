@@ -104,15 +104,43 @@ func convert(ctx context.Context, r *reader.Reader, to string) (result error) {
 
 - A frame's `Stream` is the id of the writer's stream it's for
 - Frames are [converted](#resampling) to what the profile has, so they can be of any format
-- **The timestamps of frames aren't used**: each follows the one before it, at the profile's frame rate or
-  sample rate. A gap between frames is lost, and video whose frame rate isn't the profile's plays at
-  another speed, so use a graph for those
+- **The timestamps of audio and video frames aren't used**: each follows the one before it, at the profile's
+  frame rate or sample rate. A gap between frames is lost, and video whose frame rate isn't the profile's
+  plays at another speed, so use a graph for those
 - With several streams, encode their frames in turn, such as a second of each, as packets are kept in
   memory until the other streams have caught up
 - An encoder keeps some frames back. `Close` writes them, or `Flush` does when one stream ends early, and
   then the stream takes no more
 
 The [profile](../profile/README.md) has the bitrate, and options such as `preset` and `crf`.
+
+### Subtitles
+
+Text [subtitles](../frame/README.md#subtitles) are encoded with the format's own codec, whether they're made or
+decoded from another format. Their timestamps are used, unlike those of audio and video:
+
+```go
+func create(path string) (*writer.Writer, error) {
+	subtitles, err := profile.NewSubtitleProfile("srt")
+	if err != nil {
+		return nil, err
+	}
+	return writer.Create(path, profile.OutputWithName("srt"), writer.WithProfile(0, subtitles))
+}
+```
+
+| Format | Codec |
+| --- | --- |
+| `srt`, `webvtt`, `ass` | `srt`, `webvtt`, `ass` |
+| `mp4` | `mov_text` |
+| `matroska` | `srt` or `ass` |
+
+A subtitle without an end is shown until the next one, or for five seconds if it's the last. It's written once the
+next is encoded, and one without any `Rects` clears the screen.
+
+Every subtitle has the default style, and a screen of 384x288, which the positions and sizes in ASS events are
+relative to. [Copy](#copying) the subtitles of an ASS file, as those which are positioned for another size may be
+off the screen when they're encoded.
 
 ## Copying
 
@@ -234,8 +262,7 @@ func resample(ctx context.Context, r *reader.Reader, stream int, fn func([]float
 - The format of the source can change between frames, such as when a second file follows the first
 - Video is scaled without keeping its aspect ratio, and frames aren't added or left out to change the
   frame rate: use a graph's `fps` for that
-- Timestamps are replaced: `Pts` starts at zero, and counts samples or frames. For the time of audio, divide it
-  by the sample rate, rather than use `Time`
+- Timestamps are replaced: they start at zero, and count samples or frames
 
 ## Encoding to Packets
 
