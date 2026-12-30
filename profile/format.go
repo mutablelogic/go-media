@@ -5,8 +5,8 @@ import (
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	types "github.com/mutablelogic/go-media/internal/types"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	types "github.com/mutablelogic/go-server/pkg/types"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -14,9 +14,7 @@ import (
 
 // FormatMeta identifies a format - its name, human-readable description,
 // MIME type, and file extensions - independent of whether it's usable as an
-// input, an output, or what codecs it supports. This is the subset of
-// Format fit to embed in output that isn't specifically about container
-// format capabilities, e.g. ProbeResponse.
+// input, an output, or what codecs it supports.
 type FormatMeta struct {
 	Name        string `json:"name" help:"Format name." example:"mp4"`
 	Description string `json:"description,omitempty" help:"Human-readable format description." example:"MP4 (MPEG-4 Part 14)"`

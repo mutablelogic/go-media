@@ -6,7 +6,7 @@ This Go module provides CGO bindings to several media C libraries, layered consi
 
 1. **sys/\*** - low-level CGO bindings, mirroring each C library's API 1:1
    - `sys/ffmpeg80/` - FFmpeg bindings, selected via `SYS_VERSION` in the Makefile
-   - `sys/libheif/`, `sys/libraw/`, `sys/libexif/`, `sys/libfvad/`, `sys/chromaprint/`, `sys/dvb/`
+   - `sys/libheif/`, `sys/libraw/`, `sys/libexif/`, `sys/libfvad/`, `sys/chromaprint/`
 2. **High-level packages** - idiomatic Go APIs over `sys/ffmpeg80`
    - `reader/` - demuxing and decoding from a file, URL, device or `io.Reader` (`Reader`, `Decoder`)
    - `writer/` - encoding and muxing (`Writer`, `Encoder`), and `Resampler`, which converts audio and video frames to a target format

@@ -5,8 +5,8 @@ import (
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	types "github.com/mutablelogic/go-media/internal/types"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	types "github.com/mutablelogic/go-server/pkg/types"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -20,8 +20,8 @@ import (
 // "height", dvbsub's "min_bpp", dvdsub's "palette") flow through Opts like
 // any other private codec option, the same as x264's crf/preset.
 type SubtitleProfileMeta struct {
-	Name string          `json:"codec"  arg:"" required:""` // "srt", "ass", "webvtt", "mov_text", "copy", ...
-	Opts json.RawMessage `json:"options,omitempty"`         // Additional codec options
+	Name string          `json:"codec"`             // "srt", "ass", "webvtt", "mov_text", "copy", ...
+	Opts json.RawMessage `json:"options,omitempty"` // Additional codec options
 
 	// Unexported fields
 	codec *ff.AVCodec          `json:"-"` // Internal codec
@@ -52,7 +52,6 @@ func NewSubtitleProfile(codec string) (*SubtitleProfile, error) {
 			Name:  encoder.Name(),
 			codec: encoder,
 			opts:  optionsForCodec(encoder),
-			par:   newPar(),
 		},
 	}
 
@@ -88,7 +87,6 @@ func (r *SubtitleProfile) UnmarshalJSON(data []byte) error {
 	}
 	r.codec = encoder
 	r.opts = optionsForCodec(encoder)
-	r.par = newPar()
 
 	return r.setPar()
 }
@@ -181,6 +179,7 @@ func (r *SubtitleProfileMeta) setPar() error {
 	if r.codec == nil {
 		return gomedia.ErrInternalError.With("codec is not set")
 	}
+	r.par = newPar()
 	r.par.SetCodecType(r.codec.Type())
 	r.par.SetCodecID(r.codec.ID())
 

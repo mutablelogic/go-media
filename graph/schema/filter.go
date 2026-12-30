@@ -2,7 +2,7 @@ package schema
 
 import (
 	// Packages
-	types "github.com/mutablelogic/go-server/pkg/types"
+	types "github.com/mutablelogic/go-media/internal/types"
 )
 
 ////////////////////////////////////////////////////////////////////////////////

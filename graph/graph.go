@@ -11,7 +11,7 @@ import (
 	schema "github.com/mutablelogic/go-media/graph/schema"
 	reader "github.com/mutablelogic/go-media/reader"
 	writer "github.com/mutablelogic/go-media/writer"
-	types "github.com/mutablelogic/go-server/pkg/types"
+	types "github.com/mutablelogic/go-media/internal/types"
 )
 
 ////////////////////////////////////////////////////////////////////////////////

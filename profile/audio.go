@@ -2,11 +2,12 @@ package profile
 
 import (
 	"encoding/json"
+	"errors"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	types "github.com/mutablelogic/go-media/internal/types"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	types "github.com/mutablelogic/go-server/pkg/types"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -24,7 +25,7 @@ type AudioProfileMeta struct {
 }
 
 type AudioProfile struct {
-	Name string `json:"codec"  arg:"" required:""` // "aac", "libmp3lame", "copy", ...
+	Name string `json:"codec"` // "aac", "libmp3lame", "copy", ...
 	AudioProfileMeta
 }
 
@@ -47,7 +48,6 @@ func NewAudioProfile(codec string) (*AudioProfile, error) {
 		AudioProfileMeta: AudioProfileMeta{
 			codec: encoder,
 			opts:  optionsForCodec(encoder),
-			par:   newPar(),
 		},
 	}
 
@@ -84,8 +84,6 @@ func (r *AudioProfile) UnmarshalJSON(data []byte) error {
 	}
 	r.codec = encoder
 	r.opts = optionsForCodec(encoder)
-	r.par.UninitChannelLayout()
-	r.par = newPar()
 
 	return r.setPar()
 }
@@ -133,7 +131,7 @@ func (r AudioProfile) Options() json.RawMessage {
 // that setting an option of either doesn't change the other
 func (r *AudioProfile) Clone() (*AudioProfile, error) {
 	clone := *r
-	clone.par = newPar()
+	clone.par = ff.AVCodecParameters{}
 	if err := clone.setPar(); err != nil {
 		return nil, err
 	}
@@ -149,9 +147,22 @@ func (r *AudioProfile) Release() {
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - GET/SET OPTIONS
 
-// Set an audio profile option. If value is nil, the option is removed.
-// TODO: If an error is returned, the option is not set and the profile is unchanged.
+// Set an audio profile option. If value is nil, the option is removed. The
+// profile is unchanged when there's an error.
 func (r *AudioProfileMeta) Set(name string, value any) error {
+	meta, opts := r.ProfileMetaAudio, r.Opts
+	err := r.set(name, value)
+	if err != nil {
+		r.ProfileMetaAudio, r.Opts = meta, opts
+		return errors.Join(err, r.setPar())
+	}
+	return nil
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS - GET/SET OPTIONS
+
+func (r *AudioProfileMeta) set(name string, value any) error {
 	// Check for existing option
 	opt, exists := r.opts[name]
 	if !exists {
@@ -231,17 +242,17 @@ func (r *AudioProfileMeta) Set(name string, value any) error {
 	return nil
 }
 
-////////////////////////////////////////////////////////////////////////////////
-// PRIVATE METHODS - GET/SET OPTIONS
-
 func (r *AudioProfileMeta) setPar() error {
 	// Check for codec
 	if r.codec == nil {
 		return gomedia.ErrInternalError.With("codec is not set")
-	} else {
-		r.par.SetCodecType(r.codec.Type())
-		r.par.SetCodecID(r.codec.ID())
 	}
+
+	// Start again, so an option which is removed has no value
+	r.par.UninitChannelLayout()
+	r.par, r.timebase = newPar(), ff.AVRational{}
+	r.par.SetCodecType(r.codec.Type())
+	r.par.SetCodecID(r.codec.ID())
 
 	// Profile
 	if id, err := resolveProfileID(r.codec, types.Value(r.Profile)); err != nil {

@@ -2,18 +2,19 @@ package profile
 
 import (
 	"encoding/json"
+	"errors"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	types "github.com/mutablelogic/go-media/internal/types"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	types "github.com/mutablelogic/go-server/pkg/types"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
 // TYPES
 
 type VideoProfileMeta struct {
-	Name string `json:"codec"  arg:"" required:""` // "libx264", "libx265", "copy", ...
+	Name string `json:"codec"` // "libx264", "libx265", "copy", ...
 	ProfileMetaVideo
 	Opts json.RawMessage `json:"options,omitempty"` // Additional codec options
 
@@ -47,7 +48,6 @@ func NewVideoProfile(codec string) (*VideoProfile, error) {
 			Name:  encoder.Name(),
 			codec: encoder,
 			opts:  optionsForCodec(encoder),
-			par:   newPar(),
 		},
 	}
 
@@ -84,7 +84,6 @@ func (r *VideoProfile) UnmarshalJSON(data []byte) error {
 	}
 	r.codec = encoder
 	r.opts = optionsForCodec(encoder)
-	r.par = newPar()
 
 	return r.setPar()
 }
@@ -132,7 +131,7 @@ func (r VideoProfile) Options() json.RawMessage {
 // that setting an option of either doesn't change the other
 func (r *VideoProfile) Clone() (*VideoProfile, error) {
 	clone := *r
-	clone.par = newPar()
+	clone.par = ff.AVCodecParameters{}
 	if err := clone.setPar(); err != nil {
 		return nil, err
 	}
@@ -142,9 +141,22 @@ func (r *VideoProfile) Clone() (*VideoProfile, error) {
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - GET/SET OPTIONS
 
-// Set a video profile option. If value is nil, the option is removed.
-// TODO: If an error is returned, the option is not set and the profile is unchanged.
+// Set a video profile option. If value is nil, the option is removed. The
+// profile is unchanged when there's an error.
 func (r *VideoProfileMeta) Set(name string, value any) error {
+	meta, opts := r.ProfileMetaVideo, r.Opts
+	err := r.set(name, value)
+	if err != nil {
+		r.ProfileMetaVideo, r.Opts = meta, opts
+		return errors.Join(err, r.setPar())
+	}
+	return nil
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS - GET/SET OPTIONS
+
+func (r *VideoProfileMeta) set(name string, value any) error {
 	// Check for existing option
 	opt, exists := r.opts[name]
 	if !exists {
@@ -212,20 +224,9 @@ func (r *VideoProfileMeta) Set(name string, value any) error {
 		case OptionFrameRate:
 			r.FrameRate = types.Ptr(value.(float64))
 		case OptionSampleAspectRatio:
-			ratio := value.(string)
-			if ratio != "" {
-				if _, err := parseAspectRatio(ratio); err != nil {
-					return err
-				}
-			}
-			r.SampleAspectRatio = types.Ptr(ratio)
+			r.SampleAspectRatio = types.Ptr(value.(string))
 		case OptionColorSpace, OptionColorRange, OptionColorPrimaries, OptionColorTransfer:
-			color := r.Color
-			*color.option(name) = types.Ptr(value.(string))
-			if err := color.set(&r.par); err != nil {
-				return err
-			}
-			r.Color = color
+			*r.Color.option(name) = types.Ptr(value.(string))
 		default:
 			opts[name] = value
 		}
@@ -247,17 +248,16 @@ func (r *VideoProfileMeta) Set(name string, value any) error {
 	return nil
 }
 
-////////////////////////////////////////////////////////////////////////////////
-// PRIVATE METHODS - GET/SET OPTIONS
-
 func (r *VideoProfileMeta) setPar() error {
 	// Check for codec
 	if r.codec == nil {
 		return gomedia.ErrInternalError.With("codec is not set")
-	} else {
-		r.par.SetCodecType(r.codec.Type())
-		r.par.SetCodecID(r.codec.ID())
 	}
+
+	// Start again, so an option which is removed has no value
+	r.par, r.timebase = newPar(), ff.AVRational{}
+	r.par.SetCodecType(r.codec.Type())
+	r.par.SetCodecID(r.codec.ID())
 
 	// Profile
 	if id, err := resolveProfileID(r.codec, types.Value(r.Profile)); err != nil {

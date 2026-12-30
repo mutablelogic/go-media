@@ -27,7 +27,7 @@ import (
 	fileurl "github.com/mutablelogic/go-media/internal/fileurl"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	types "github.com/mutablelogic/go-server/pkg/types"
+	types "github.com/mutablelogic/go-media/internal/types"
 )
 
 //////////////////////////////////////////////////////////////////////////////

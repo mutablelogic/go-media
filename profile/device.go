@@ -1,11 +1,10 @@
 package profile
 
 import (
-	"strings"
 
 	// Packages
+	types "github.com/mutablelogic/go-media/internal/types"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	types "github.com/mutablelogic/go-server/pkg/types"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -65,26 +64,6 @@ func (r Device) String() string {
 
 func (r DeviceList) String() string {
 	return types.Stringify(r)
-}
-
-////////////////////////////////////////////////////////////////////////////////
-// PUBLIC METHODS
-
-func (r Device) Kind() string {
-	if r.IsInput && r.IsOutput {
-		return "input/output"
-	}
-	if r.IsInput {
-		return "input"
-	}
-	if r.IsOutput {
-		return "output"
-	}
-	return ""
-}
-
-func (r Device) Media() string {
-	return strings.Join(r.MediaTypes, ",")
 }
 
 ////////////////////////////////////////////////////////////////////////////////

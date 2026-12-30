@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	// Packages
+	types "github.com/mutablelogic/go-media/internal/types"
 	profile "github.com/mutablelogic/go-media/profile"
-	types "github.com/mutablelogic/go-server/pkg/types"
 	require "github.com/stretchr/testify/require"
 )
 

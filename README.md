@@ -217,7 +217,7 @@ graph := ff.AVFilterGraph_alloc()
 ```text
 sys/ffmpeg80/                                # Low-level CGO FFmpeg bindings
 sys/libheif/, sys/libraw/, sys/libexif/      # Low-level CGO bindings for image metadata/codecs
-sys/chromaprint/, sys/dvb/, sys/libfvad/     # Other low-level bindings
+sys/chromaprint/, sys/libfvad/               # Other low-level bindings
 
 reader/, writer/, frame/   # Reading and decoding, encoding and writing, and frames
 segmenter/           # Segmenting and classifying audio, using reader/ (see its README)
@@ -297,9 +297,6 @@ go build ./...
 On Linux, the libraries need a glibc as new as Debian trixie's; on another distribution, the
 dev image is the better choice. `make libraries-archive` packages the libraries the same way, on
 any platform.
-
-For GPU-accelerated encoding/decoding with Vulkan, see [Docker GPU Setup](docs/docker-gpu.md)
-for instructions on passing through GPU devices from the host.
 
 ## License & Distribution
 
