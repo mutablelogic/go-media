@@ -96,6 +96,8 @@ frame, or both. Either function can return `io.EOF` to stop early, which isn't a
 - A packet or [frame](../frame/README.md) is only valid until the function returns
 - Cancelling the context stops it before the next packet. A read which is waiting, such as for a
   network stream, isn't cancelled until it returns
+- `WithInput("", "rw_timeout=10000000")` returns an error when a network stream sends nothing for ten
+  seconds, while it's being opened as well. It's in microseconds, and is `timeout` for RTSP and UDP
 
 ## Packets
 

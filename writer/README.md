@@ -111,6 +111,8 @@ func convert(ctx context.Context, r *reader.Reader, to string) (result error) {
   memory until the other streams have caught up
 - An encoder keeps some frames back. `Close` writes them, or `Flush` does when one stream ends early, and
   then the stream takes no more
+- HDR10 video loses its mastering display and light level metadata, which a display uses to show its
+  brightness. [Copy](#copying) the stream to keep them
 
 The [profile](../profile/README.md) has the bitrate, and options such as `preset` and `crf`.
 
