@@ -46,7 +46,7 @@ func run() error {
 	}
 	defer r.Close()
 
-	stream, exists := r.FirstStream(profile.Video)
+	stream, exists := r.BestStream(profile.Video)
 	if !exists {
 		return errors.New("there's no video")
 	}

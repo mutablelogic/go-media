@@ -25,7 +25,7 @@ type opts struct {
 	Mode             Mode            // Silence detection mode
 	SilenceSize      time.Duration   // Size of silence to consider a segment boundary
 	SilenceThreshold float64         // Silence threshold (RMS energy 0.0-1.0), zero means none
-	stream           int             // Audio stream to decode, or -1 for the first one
+	stream           int             // Audio stream to decode, or -1 for the best one
 	readerOpts       []reader.Opt    // Reader options
 }
 
@@ -77,7 +77,7 @@ func WithReaderOpt(opt reader.Opt) Opt {
 }
 
 // WithStream sets the index of the audio stream to decode. Without it, the
-// audio stream with the lowest index is decoded.
+// best one is decoded, as BestStream of the reader chooses.
 func WithStream(stream int) Opt {
 	return func(o *opts) error {
 		if stream < 0 {

@@ -374,6 +374,12 @@ func TestSegmenter_WithStream(t *testing.T) {
 	assert.Greater(t, assertContiguous(t, decode(t, seg), 16000), 0)
 	seg.Close()
 
+	// The best one, which isn't the first
+	seg, err = segmenter.Open(filepath.Join(testDataPath(t), "streams.mkv"), 16000)
+	require.NoError(t, err)
+	assert.Equal(t, 2, seg.Stream())
+	seg.Close()
+
 	// Not an audio stream
 	_, err = segmenter.Open(path, 16000, segmenter.WithStream(stream+1))
 	assert.Error(t, err)

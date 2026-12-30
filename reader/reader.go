@@ -1,9 +1,11 @@
 package reader
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -243,8 +245,44 @@ func (r *Reader) Close() error {
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
+// BestStream returns the index of the stream of a type, such as profile.Audio, which
+// a player would choose, and whether there is one. It's the one which its file says
+// is the default, rather than one for people who can't see or hear well, and then
+// the one with the highest bitrate, or the largest picture when that's the same or
+// isn't known. One which can't be decoded is only returned when none can.
+//
+// A file, such as a recording of television, may have several programs. When a
+// related stream is given, such as the video to find the audio for, it's the best
+// one of that stream's program, if it has one of the type.
+func (r *Reader) BestStream(t profile.CodecType, related ...int) (int, bool) {
+	return r.BestStreamOf(t, slices.Collect(maps.Keys(r.Streams())), related...)
+}
+
+// BestStreamOf returns the best stream of a type, as BestStream does, of those whose
+// indexes are given
+func (r *Reader) BestStreamOf(t profile.CodecType, streams []int, related ...int) (int, bool) {
+	// Artwork isn't one of the streams
+	all := r.Streams()
+	candidates := make([]int, 0, len(streams))
+	for _, index := range streams {
+		if stream, exists := all[index]; exists && stream.Type() == t {
+			candidates = append(candidates, index)
+		}
+	}
+	if len(candidates) == 0 {
+		return 0, false
+	}
+	return slices.MaxFunc(r.related(candidates, related), func(a, b int) int {
+		x, y := rankOf(r.input.Stream(a)), rankOf(r.input.Stream(b))
+		return cmp.Or(
+			cmp.Compare(x.decodes, y.decodes), cmp.Compare(x.disposition, y.disposition),
+			cmp.Compare(x.bitrate, y.bitrate), cmp.Compare(x.pixels, y.pixels), cmp.Compare(b, a),
+		)
+	}), true
+}
+
 // FirstStream returns the index of the first stream of a type, such as
-// profile.Video, and whether there is one
+// profile.Video, and whether there is one. See BestStream for the one to use.
 func (r *Reader) FirstStream(t profile.CodecType) (int, bool) {
 	first, exists := 0, false
 	for index, stream := range r.Streams() {

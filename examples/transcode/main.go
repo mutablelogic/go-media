@@ -79,7 +79,7 @@ func run() error {
 		return errors.Join(err, w.Close())
 	}
 
-	// Link the first video and audio streams, if the input has them, and
+	// Link the best video and audio streams, if the input has them, and
 	// they're wanted
 	_, video := r.FirstStream(profile.Video)
 	_, audio := r.FirstStream(profile.Audio)

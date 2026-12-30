@@ -49,7 +49,7 @@ pad, which are written as `node:pad`:
 
 | Node | Pads |
 | --- | --- |
-| Source | The index of a stream of its reader, or `v` or `a` for its first video or audio stream |
+| Source | The index of a stream of its reader, or `v` or `a` for its [best](../reader/README.md#properties) video or audio stream |
 | Filter | The index of an input or output |
 | Target | The id of a stream of its writer, or for a function, any number, which is the frame's `Stream` |
 

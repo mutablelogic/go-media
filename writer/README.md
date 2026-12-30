@@ -67,7 +67,7 @@ converts a file's audio to another format, such as FLAC:
 
 ```go
 func convert(ctx context.Context, r *reader.Reader, to string) (result error) {
-	index, exists := r.FirstStream(profile.Audio)
+	index, exists := r.BestStream(profile.Audio)
 	if !exists {
 		return errors.New("there's no audio")
 	}

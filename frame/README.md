@@ -90,7 +90,7 @@ from the [packet](../reader/README.md#packets), which `Decode` passes just befor
 
 ```go
 func subtitles(ctx context.Context, r *reader.Reader) error {
-	stream, exists := r.FirstStream(profile.Subtitle)
+	stream, exists := r.BestStream(profile.Subtitle)
 	if !exists {
 		return errors.New("there are no subtitles")
 	}

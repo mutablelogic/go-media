@@ -309,6 +309,24 @@ func TestThumbnailer_Closed(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestThumbnailer_WithStream(t *testing.T) {
+	// The best stream, which isn't the first, and one which is given
+	for _, test := range []struct {
+		opts          []thumbnailer.Opt
+		width, height int
+	}{
+		{nil, 64, 48},
+		{[]thumbnailer.Opt{thumbnailer.WithStream(0)}, 32, 24},
+	} {
+		th, err := thumbnailer.Open(testDataPath(t, "streams.mkv"), test.opts...)
+		require.NoError(t, err)
+		width, height := th.Size()
+		assert.Equal(t, test.width, width)
+		assert.Equal(t, test.height, height)
+		require.NoError(t, th.Close())
+	}
+}
+
 func TestThumbnailer_Invalid(t *testing.T) {
 	_, err := thumbnailer.Open(testDataPath(t, "sample.mp3"))
 	assert.Error(t, err)

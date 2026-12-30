@@ -10,6 +10,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
@@ -144,7 +145,7 @@ func (s *Segmenter) open(r *reader.Reader) (*Segmenter, error) {
 	case len(audio) == 0:
 		return nil, errors.Join(gomedia.ErrNotFound.With("no audio stream"), r.Close())
 	default:
-		s.stream = audio[0]
+		s.stream, _ = r.BestStream(profile.Audio)
 	}
 
 	s.reader = r
