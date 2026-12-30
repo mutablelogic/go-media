@@ -66,3 +66,17 @@ func TestOutput_Set(t *testing.T) {
 	// A format which isn't there
 	assert.Error(t, profile.OutputWithName("nothing").Set("a", 1))
 }
+
+func TestOutput_Supports(t *testing.T) {
+	aac, err := profile.NewAudioProfile("aac")
+	require.NoError(t, err)
+	mpeg4, err := profile.NewVideoProfile("mpeg4")
+	require.NoError(t, err)
+	assert.True(t, profile.OutputWithName("mp4").Supports(aac))
+	assert.True(t, profile.OutputWithName("mp4").Supports(mpeg4))
+	assert.False(t, profile.OutputWithName("webm").Supports(aac))
+	assert.False(t, profile.OutputWithName("ipod").Supports(nil))
+	assert.False(t, profile.OutputWithName("nothing").Supports(aac))
+	assert.Equal(t, profile.Audio, aac.Type())
+	assert.Equal(t, profile.Video, mpeg4.Type())
+}

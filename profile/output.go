@@ -138,3 +138,12 @@ func (o *Output) Set(name string, value any) error {
 	o.Opts = data
 	return nil
 }
+
+// Supports returns whether the format can have a stream with a profile's codec,
+// such as one of a reader's to copy
+func (o *Output) Supports(p Profile) bool {
+	if o == nil || o.ctx == nil || p == nil {
+		return false
+	}
+	return ff.AVFormat_query_codec(o.ctx, p.Par().CodecID(), ff.FF_COMPLIANCE_NORMAL) != 0
+}
