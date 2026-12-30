@@ -69,12 +69,12 @@ const frameDuration = 100 * time.Millisecond
 //     or voice activity detection (ModeVAD...)
 //   - WithStream(index) - the audio stream to decode
 //   - WithReaderOpt(opt) - options for the reader
-func Open(url string, sampleRate int, opts ...Opt) (*Segmenter, error) {
+func Open(ctx context.Context, url string, sampleRate int, opts ...Opt) (*Segmenter, error) {
 	s, err := newSegmenter(sampleRate, opts...)
 	if err != nil {
 		return nil, err
 	}
-	r, err := reader.Open(url, s.readerOpts...)
+	r, err := reader.Open(ctx, url, s.readerOpts...)
 	if err != nil {
 		return nil, err
 	}

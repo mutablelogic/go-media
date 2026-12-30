@@ -38,7 +38,8 @@ func run() error {
 	}
 	g := graph.New()
 	defer g.Close()
-	r, err := reader.Open(os.Args[1])
+	ctx := context.Background()
+	r, err := reader.Open(ctx, os.Args[1])
 	if err != nil {
 		return err
 	}
@@ -55,7 +56,7 @@ func run() error {
 	}
 
 	// "ipod" is FFmpeg's name for M4A
-	w, err := writer.Create(os.Args[2], profile.OutputWithName("ipod"),
+	w, err := writer.Create(ctx, os.Args[2], profile.OutputWithName("ipod"),
 		writer.WithMetadata(r.Metadata()...),
 		writer.WithMetadata(r.Metadata(gomedia.MetaArtwork)...),
 	)
@@ -68,5 +69,5 @@ func run() error {
 	if err := g.Parse("[in:a][out:0]"); err != nil {
 		return err
 	}
-	return g.Run(context.Background())
+	return g.Run(ctx)
 }

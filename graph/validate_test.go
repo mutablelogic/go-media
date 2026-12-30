@@ -318,7 +318,7 @@ func Test_Validate_files_errors(t *testing.T) {
 
 // A graph can be validated from a callback of its reader, which is busy
 func Test_Validate_reading(t *testing.T) {
-	r, err := reader.Open(filepath.Join("..", "etc", "test", "sample.mp4"))
+	r, err := reader.Open(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
 	require.NoError(t, err)
 	g := newGraph(t)
 	_, err = g.AddSource("busy", r)

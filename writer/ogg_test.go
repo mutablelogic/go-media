@@ -27,7 +27,7 @@ func TestOgg_Metadata(t *testing.T) {
 	require.NoError(t, p.Set(profile.OptionChannelLayout, "mono"))
 	path := filepath.Join(dir, "a.ogg")
 	jpeg, png := testJPEG(t), testPNG(t)
-	w, err := writer.Create(path, profile.OutputWithName("ogg"), writer.WithProfile(0, p), writer.WithMetadata(
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("ogg"), writer.WithProfile(0, p), writer.WithMetadata(
 		gomedia.NewMetadata("title", "First"), gomedia.NewMetadata("artist", "Someone"), gomedia.NewMetadata(gomedia.MetaArtwork, jpeg),
 	))
 	require.NoError(t, err)
@@ -69,7 +69,7 @@ func TestOgg_Metadata(t *testing.T) {
 	source := next
 	next = filepath.Join(dir, "two.ogg")
 	first := r.Streams()[0]
-	w, err = writer.Create(next, profile.OutputWithName("ogg"), writer.WithProfile(0, first), writer.WithProfile(5, p),
+	w, err = writer.Create(t.Context(), next, profile.OutputWithName("ogg"), writer.WithProfile(0, first), writer.WithProfile(5, p),
 		writer.WithMetadata(gomedia.NewMetadata("title", "Two"), gomedia.NewMetadata(gomedia.MetaArtwork, png)))
 	require.NoError(t, err)
 	require.NoError(t, r.Decode(t.Context(), w.WritePacket, nil))
@@ -117,7 +117,7 @@ func TestOgg_StreamTags(t *testing.T) {
 	require.NoError(t, p.Set(profile.OptionSampleRate, 16000))
 	require.NoError(t, p.Set(profile.OptionSampleFormat, "s16"))
 	require.NoError(t, p.Set(profile.OptionChannelLayout, "mono"))
-	w, err := writer.Create(source, profile.OutputWithName("matroska"), writer.WithProfile(0, p), writer.WithProfile(1, p))
+	w, err := writer.Create(t.Context(), source, profile.OutputWithName("matroska"), writer.WithProfile(0, p), writer.WithProfile(1, p))
 	require.NoError(t, err)
 	for stream := range 2 {
 		f, err := frame.NewAudioFrame(stream)
@@ -147,7 +147,7 @@ func TestOgg_StreamTags(t *testing.T) {
 
 	for _, test := range []struct{ given, want string }{{"New", "New"}, {"", "Speech"}} {
 		path := filepath.Join(dir, "b.ogg")
-		w, err := writer.Create(path, profile.OutputWithName("ogg"), append(opts, writer.WithMetadata(gomedia.NewMetadata("TITLE", test.given)))...)
+		w, err := writer.Create(t.Context(), path, profile.OutputWithName("ogg"), append(opts, writer.WithMetadata(gomedia.NewMetadata("TITLE", test.given)))...)
 		require.NoError(t, err)
 		require.NoError(t, open(t, source).Decode(t.Context(), w.WritePacket, nil))
 		require.NoError(t, w.Close())

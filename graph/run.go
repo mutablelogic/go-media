@@ -57,9 +57,9 @@ const flushTime = 2 * time.Second
 //
 // When the context is cancelled, the sources stop, the frames in the graph
 // are passed to the targets, and the context's error is returned. Any other
-// error stops the graph, and has the name of the node it's from. A source
-// which is waiting for its input, such as a network stream, stops when that
-// returns, and opening a writer's output, such as to a network, isn't cancelled.
+// error stops the graph, and has the name of the node it's from. A reader which
+// is waiting for its input, or a writer for its output to open, such as on a
+// network, is stopped. One which is writing or completing its output isn't.
 //
 // A filter with no inputs, such as "testsrc2", is also a source, which keeps
 // its own timestamps, and may not end: the graph then runs until it's
@@ -74,7 +74,8 @@ const flushTime = 2 * time.Second
 //
 // Writers are closed when the graph stops, so their output is complete. To run
 // it again, replace the targets which have writers: a source is read from its
-// start, which is an error when it ended and can't seek.
+// start, which is an error when it ended and can't seek. A live one goes on, unless
+// it was stopped while it waited for its input, which is an error.
 //
 // A source is read as the graph needs it, except for a device, or one with
 // WithLive, which doesn't wait: when the graph is more than a second behind,
@@ -94,6 +95,12 @@ func (g *Graph) Run(ctx context.Context) (result error) {
 		return err
 	}
 
+	// Without the graph's lock, so that Close can cancel it
+	if err := r.open(ctx); err != nil {
+		g.end(r)
+		return err
+	}
+
 	// Also when a target's function panics
 	defer func() {
 		if err := g.stop(r); err != nil {
@@ -106,7 +113,7 @@ func (g *Graph) Run(ctx context.Context) (result error) {
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// start builds the graph, and opens its targets' writers
+// start builds the graph, which is then running
 func (g *Graph) start(cancel context.CancelFunc) (*run, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -135,14 +142,8 @@ func (g *Graph) start(cancel context.CancelFunc) (*run, error) {
 		return nil, v.Err()
 	}
 
-	r := &run{cancel: cancel, done: make(chan struct{}), build: b, state: g.state}
-	if err := r.open(); err != nil {
-		b.release()
-		b.close()
-		return nil, err
-	}
-	g.run = r
-	return r, nil
+	g.run = &run{cancel: cancel, done: make(chan struct{}), build: b, state: g.state}
+	return g.run, nil
 }
 
 // stop completes the output, stops the sources, and frees the graph
@@ -150,22 +151,29 @@ func (g *Graph) stop(r *run) error {
 	// Complete the output before waiting for the sources
 	result := r.closeTargets()
 	r.stopSources()
+	g.mu.Lock()
+	for _, s := range r.sources {
+		s.node.ran, s.node.ended = true, s.ended
+	}
+	g.mu.Unlock()
+	g.end(r)
+	return result
+}
+
+// end frees a run, after which the graph isn't running
+func (g *Graph) end(r *run) {
 	r.build.release()
 	r.build.close()
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, s := range r.sources {
-		s.node.ran, s.node.ended = true, s.ended
-	}
 	g.run = nil
 	close(r.done)
-	return result
 }
 
 // open makes the sources and sinks, with the sources at their start, then
-// opens the writers
-func (r *run) open() error {
+// opens the writers, unless it's cancelled
+func (r *run) open(ctx context.Context) error {
 	shared := new(clock)
 	for _, n := range r.state.list() {
 		if r.build.generators[n.node.Name] != nil {
@@ -186,15 +194,23 @@ func (r *run) open() error {
 		if n.node.Type != schema.NodeTarget {
 			continue
 		}
-		if err := r.openTarget(n); err != nil {
+		if err := r.openTarget(ctx, n); err != nil {
 			// The writers which were opened can't be opened again
-			return errors.Join(nodeError(n.node.Name, err), r.closeTargets())
+			if cerr := ctx.Err(); cerr != nil {
+				err = cerr
+			} else {
+				err = nodeError(n.node.Name, err)
+			}
+			if cerr := r.closeTargets(); cerr != nil {
+				return errors.Join(err, cerr)
+			}
+			return err
 		}
 	}
 	return nil
 }
 
-func (r *run) openTarget(n *Node) error {
+func (r *run) openTarget(ctx context.Context, n *Node) error {
 	profiles := make(map[int]profile.Profile)
 	var sinks []*sink
 	for _, link := range r.state.schema.Links {
@@ -213,7 +229,7 @@ func (r *run) openTarget(n *Node) error {
 	}
 	if n.writer != nil && n.open {
 		// It's closed when there's an error
-		if err := reported(func() error { return n.writer.Open(profiles) }); err != nil {
+		if err := reported(func() error { return n.writer.Open(ctx, profiles) }); err != nil {
 			return err
 		}
 	}

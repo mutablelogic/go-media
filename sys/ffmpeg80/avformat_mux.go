@@ -69,16 +69,18 @@ func AVFormat_alloc_output(filename string, format *AVOutputFormat) (*AVFormatCo
 }
 
 // Open the file of a context from AVFormat_alloc_output for writing, if the
-// format needs one. An existing file is truncated.
+// format needs one. An existing file is truncated. The context's interrupt stops
+// it.
 func AVFormat_open_output(ctx *AVFormatContext, filename string) error {
 	if ctx.Output().Flags().Is(AVFMT_NOFILE) {
 		return nil
 	}
-	ioctx, err := AVFormat_avio_open(filename, AVIO_FLAG_WRITE)
-	if err != nil {
+	cFilename := C.CString(filename)
+	defer C.free(unsafe.Pointer(cFilename))
+	octx := (*C.struct_AVFormatContext)(ctx)
+	if err := AVError(C.avio_open2(&octx.pb, cFilename, C.AVIO_FLAG_WRITE, &octx.interrupt_callback, nil)); err < 0 {
 		return err
 	}
-	ctx.SetPb(ioctx)
 	return nil
 }
 

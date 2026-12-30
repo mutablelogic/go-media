@@ -2,6 +2,8 @@ package writer
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -29,6 +31,7 @@ import (
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	fileurl "github.com/mutablelogic/go-media/internal/fileurl"
+	interrupt "github.com/mutablelogic/go-media/internal/interrupt"
 	types "github.com/mutablelogic/go-media/internal/types"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
@@ -50,12 +53,13 @@ type Writer struct {
 	format     *profile.Output
 	filename   string // The file which Open opens, when it isn't open yet
 	output     *ff.AVFormatContext
-	avio       *ff.AVIOContextEx  // The I/O of an io.Writer, if it has one
-	index      map[int]int        // Map of stream id to its index in the output
-	sources    map[int]int        // Map of a copied stream's index in its reader to its id
-	header     bool               // Track if header was successfully written (for Close)
-	artwork    map[int][]byte     // Map of stream index to artwork data
-	resamplers map[int]*Resampler // Map of stream index to its resampler, if any (audio/video only)
+	avio       *ff.AVIOContextEx    // The I/O of an io.Writer, if it has one
+	wait       *interrupt.Interrupt // Stops opening the file, or nil for an io.Writer
+	index      map[int]int          // Map of stream id to its index in the output
+	sources    map[int]int          // Map of a copied stream's index in its reader to its id
+	header     bool                 // Track if header was successfully written (for Close)
+	artwork    map[int][]byte       // Map of stream index to artwork data
+	resamplers map[int]*Resampler   // Map of stream index to its resampler, if any (audio/video only)
 	once       sync.Once
 }
 
@@ -69,7 +73,13 @@ type Writer struct {
 //
 // Without the profile of any stream, the file isn't opened until Open is called
 // with them, so one which exists is unchanged until then.
-func Create(url string, output *profile.Output, opts ...Opt) (*Writer, error) {
+//
+// The context's error is returned when it's cancelled first, such as while a
+// server doesn't answer. It's only for opening the output, and writing its header.
+func Create(ctx context.Context, url string, output *profile.Output, opts ...Opt) (*Writer, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	self := new(Writer)
 
 	// Set writer options
@@ -99,21 +109,25 @@ func Create(url string, output *profile.Output, opts ...Opt) (*Writer, error) {
 		return nil, err
 	}
 
-	// Without streams, the file is only opened, which truncates one which
-	// exists, once they're known
-	if len(self.streams) == 0 {
-		self.output, err = ff.AVFormat_alloc_output(filename, output.Context())
-		if err != nil {
-			return nil, err
-		}
-		self.filename = filename
-		return self, nil
-	}
-	self.output, err = ff.AVFormat_create_file(filename, output.Context())
+	self.output, err = ff.AVFormat_alloc_output(filename, output.Context())
 	if err != nil {
 		return nil, err
 	}
-	return self.open()
+	self.filename = filename
+	if self.wait = interrupt.New(); self.wait == nil {
+		return nil, errors.Join(gomedia.ErrInternalError.With("failed to allocate an interrupt"), self.close())
+	}
+	self.output.SetInterrupt(self.wait.Context())
+
+	// Without streams, the file is only opened, which truncates one which
+	// exists, once they're known
+	if len(self.streams) == 0 {
+		return self, nil
+	}
+	if err := self.openFile(ctx); err != nil {
+		return nil, err
+	}
+	return self, nil
 }
 
 // Create a new writer with an io.Writer and options. Without the profile of
@@ -246,6 +260,10 @@ func (w *Writer) close() error {
 		ff.AVFormat_avio_context_free(w.avio)
 		w.avio = nil
 	}
+	if w.wait != nil {
+		w.wait.Close()
+		w.wait = nil
+	}
 
 	// Free resources and clear artwork data
 	w.output = nil
@@ -263,7 +281,11 @@ func (w *Writer) close() error {
 // profile of each, by its id, opens the file of one which was made with Create,
 // and writes the header. The writer is closed when there's an error in setting
 // them up.
-func (w *Writer) Open(streams map[int]profile.Profile) error {
+//
+// The context's error is returned, with the writer closed, when it's cancelled
+// first, such as while a server doesn't answer. It's only for opening the output,
+// and writing its header: an io.Writer isn't stopped.
+func (w *Writer) Open(ctx context.Context, streams map[int]profile.Profile) error {
 	w.Lock()
 	defer w.Unlock()
 	if w.output == nil {
@@ -284,9 +306,10 @@ func (w *Writer) Open(streams map[int]profile.Profile) error {
 	}
 	w.streams = maps.Clone(streams)
 	if w.avio == nil {
-		if err := ff.AVFormat_open_output(w.output, w.filename); err != nil {
-			return errors.Join(err, w.close())
-		}
+		return w.openFile(ctx)
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, w.close())
 	}
 	_, err := w.open()
 	return err
@@ -421,6 +444,27 @@ func (w *Writer) checkArtwork() error {
 		if count++; count > 1 && name == "wtv" {
 			return gomedia.ErrBadParameter.Withf("%s can only have one image as artwork", name)
 		}
+	}
+	return nil
+}
+
+// openFile opens the file, then the streams, unless it's cancelled. The writer is
+// closed when there's an error.
+func (w *Writer) openFile(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, w.close())
+	}
+
+	// It's still interrupted when it's closed, which may write to it
+	wait := w.wait
+	defer wait.Watch(ctx, 0)()
+	if err := ff.AVFormat_open_output(w.output, w.filename); err != nil {
+		return cmp.Or(ctx.Err(), errors.Join(err, w.close()))
+	} else if _, err := w.open(); err != nil {
+		return cmp.Or(ctx.Err(), err)
+	} else if wait.IsSet() {
+		w.close()
+		return ctx.Err()
 	}
 	return nil
 }

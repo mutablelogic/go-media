@@ -11,7 +11,7 @@ import (
 )
 
 // Write stereo samples as M4A
-func encode(path string, samples []float32) (result error) {
+func encode(ctx context.Context, path string, samples []float32) (result error) {
 	audio, err := profile.NewAudioProfile("aac")
 	if err != nil {
 		return err
@@ -23,7 +23,7 @@ func encode(path string, samples []float32) (result error) {
 	); err != nil {
 		return err
 	}
-	w, err := writer.Create(path, profile.OutputWithName("ipod"), writer.WithProfile(0, audio))
+	w, err := writer.Create(ctx, path, profile.OutputWithName("ipod"), writer.WithProfile(0, audio))
 	if err != nil {
 		return err
 	}
@@ -60,6 +60,9 @@ is also an `io.Seeker`. Both take the output's format, from `profile.OutputWithN
 
 A writer without any streams doesn't open its file until `Open` gives it them, as a graph does.
 
+`Create` and `Open` stop when their context is cancelled, such as while a server doesn't answer. It's
+only for opening the output: a write which is waiting isn't stopped.
+
 ## Encoding
 
 `Encode` takes frames which are made, as above, or which a [reader](../reader/README.md) decodes. This
@@ -82,7 +85,7 @@ func convert(ctx context.Context, r *reader.Reader, to string) (result error) {
 	); err != nil {
 		return err
 	}
-	w, err := writer.Create(to, profile.OutputWithName("flac"), writer.WithProfile(0, audio))
+	w, err := writer.Create(ctx, to, profile.OutputWithName("flac"), writer.WithProfile(0, audio))
 	if err != nil {
 		return err
 	}
@@ -122,12 +125,12 @@ Text [subtitles](../frame/README.md#subtitles) are encoded with the format's own
 decoded from another format. Their timestamps are used, unlike those of audio and video:
 
 ```go
-func create(path string) (*writer.Writer, error) {
+func create(ctx context.Context, path string) (*writer.Writer, error) {
 	subtitles, err := profile.NewSubtitleProfile("srt")
 	if err != nil {
 		return nil, err
 	}
-	return writer.Create(path, profile.OutputWithName("srt"), writer.WithProfile(0, subtitles))
+	return writer.Create(ctx, path, profile.OutputWithName("srt"), writer.WithProfile(0, subtitles))
 }
 ```
 
@@ -151,7 +154,7 @@ lost:
 
 ```go
 func remux(ctx context.Context, from, to string) error {
-	r, err := reader.Open(from)
+	r, err := reader.Open(ctx, from)
 	if err != nil {
 		return err
 	}
@@ -169,7 +172,7 @@ func remux(ctx context.Context, from, to string) error {
 			opts = append(opts, writer.WithProfile(index, streams[index]))
 		}
 	}
-	w, err := writer.Create(to, output, opts...)
+	w, err := writer.Create(ctx, to, output, opts...)
 	if err != nil {
 		return err
 	}

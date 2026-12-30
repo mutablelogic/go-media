@@ -44,7 +44,7 @@ func packets(t *testing.T, r *reader.Reader) (map[int][][32]byte, map[int][2]flo
 // open opens a file, which is closed when the test ends
 func open(t *testing.T, path string) *reader.Reader {
 	t.Helper()
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { r.Close() })
 	return r
@@ -58,7 +58,7 @@ func copyTo(t *testing.T, r *reader.Reader, path string, opts ...writer.Opt) err
 	for i, p := range r.Streams() {
 		opts = append(opts, writer.WithProfile(i, p))
 	}
-	w, err := writer.Create(path, output, opts...)
+	w, err := writer.Create(t.Context(), path, output, opts...)
 	if err != nil {
 		return err
 	}
@@ -107,7 +107,7 @@ func TestWritePacket(t *testing.T) {
 func TestWritePacket_Some(t *testing.T) {
 	r := open(t, media+"sample.mp4")
 	path := filepath.Join(t.TempDir(), "a.m4a")
-	w, err := writer.Create(path, profile.OutputWithName("ipod"), writer.WithProfile(1, r.Streams()[1]))
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("ipod"), writer.WithProfile(1, r.Streams()[1]))
 	require.NoError(t, err)
 	frames := 0
 	decoder, err := reader.NewDecoder(func(frame.Frame) error { frames++; return nil })
@@ -133,7 +133,7 @@ func TestWritePacket_Errors(t *testing.T) {
 	assert.ErrorContains(t, err, "h264")
 
 	// A copied stream doesn't take frames
-	w, err := writer.Create(filepath.Join(dir, "a.mkv"), profile.OutputWithName("matroska"), writer.WithProfile(1, r.Streams()[1]))
+	w, err := writer.Create(t.Context(), filepath.Join(dir, "a.mkv"), profile.OutputWithName("matroska"), writer.WithProfile(1, r.Streams()[1]))
 	require.NoError(t, err)
 	f, err := frame.NewAudioFrame(1)
 	require.NoError(t, err)
@@ -150,7 +150,7 @@ func TestWritePacket_Errors(t *testing.T) {
 func TestWritePacket_Renumbered(t *testing.T) {
 	r := open(t, media+"sample.mp4")
 	path := filepath.Join(t.TempDir(), "a.mkv")
-	w, err := writer.Create(path, profile.OutputWithName("matroska"),
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"),
 		writer.WithProfile(0, r.Streams()[1]), writer.WithProfile(5, r.Streams()[0]))
 	require.NoError(t, err)
 	require.NoError(t, r.Decode(t.Context(), w.WritePacket, nil))
@@ -162,7 +162,7 @@ func TestWritePacket_Renumbered(t *testing.T) {
 	assert.Equal(t, want[0], got[1])
 
 	// The same stream twice
-	_, err = writer.Create(path, profile.OutputWithName("matroska"),
+	_, err = writer.Create(t.Context(), path, profile.OutputWithName("matroska"),
 		writer.WithProfile(0, r.Streams()[1]), writer.WithProfile(1, r.Streams()[1]))
 	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
 }
@@ -178,7 +178,7 @@ func TestWritePacket_AspectRatio(t *testing.T) {
 	require.NoError(t, p.Set(profile.OptionPixelFormat, "yuv420p"))
 	require.NoError(t, p.Set(profile.OptionFrameRate, 25))
 	require.NoError(t, p.Set(profile.OptionSampleAspectRatio, "4:3"))
-	w, err := writer.Create(from, profile.OutputWithName("matroska"), writer.WithProfile(0, p))
+	w, err := writer.Create(t.Context(), from, profile.OutputWithName("matroska"), writer.WithProfile(0, p))
 	require.NoError(t, err)
 	f, err := frame.NewVideoFrame(0)
 	require.NoError(t, err)

@@ -77,13 +77,13 @@ const (
 ///////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-// Open opens a video from a file path or URL.
-func Open(path string, opt ...Opt) (*Thumbnailer, error) {
+// Open opens a video from a file path or URL, unless the context is cancelled first.
+func Open(ctx context.Context, path string, opt ...Opt) (*Thumbnailer, error) {
 	o, err := applyOpts(opt...)
 	if err != nil {
 		return nil, err
 	}
-	r, err := reader.Open(path, o.readerOpts...)
+	r, err := reader.Open(ctx, path, o.readerOpts...)
 	if err != nil {
 		return nil, err
 	}

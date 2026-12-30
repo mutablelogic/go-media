@@ -17,14 +17,14 @@ func resize(ctx context.Context, from, to string) error {
 	defer g.Close()
 
 	// The graph closes the reader and the writer, once they're added
-	r, err := reader.Open(from)
+	r, err := reader.Open(ctx, from)
 	if err != nil {
 		return err
 	}
 	if _, err := g.AddSource("in", r); err != nil {
 		return errors.Join(err, r.Close())
 	}
-	w, err := writer.Create(to, profile.OutputWithName("mp4"))
+	w, err := writer.Create(ctx, to, profile.OutputWithName("mp4"))
 	if err != nil {
 		return err
 	}
@@ -187,8 +187,8 @@ if err := g.Run(ctx); err != ctx.Err() {
 ## Limits
 
 - Options can't be changed while a graph runs
-- A source which waits for its input, or an output which is being opened, such as on a network,
-  isn't cancelled until it returns. A reader can have a [timeout](../reader/README.md#reading)
+- Cancelling doesn't stop an output which is waiting to write, such as to a server which has stopped
+  reading
 - A photo isn't turned upright by its EXIF orientation, and nor is video whose rotation is only in its
   frames
 - Frames are decoded, filtered and encoded by the CPU

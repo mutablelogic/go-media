@@ -44,7 +44,12 @@ func run() error {
 	if flag.NArg() != 2 {
 		return errors.New("usage: hls [-format avfoundation] [-codec libx264] <file or device> <folder>")
 	}
-	r, err := reader.Open(flag.Arg(0), reader.WithInput(*format), reader.WithContinuous())
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
+
+	r, err := reader.Open(ctx, flag.Arg(0), reader.WithInput(*format), reader.WithContinuous())
 	if err != nil {
 		return err
 	}
@@ -71,7 +76,7 @@ func run() error {
 	); err != nil {
 		return err
 	}
-	w, err := writer.Create(filepath.Join(flag.Arg(1), "index.m3u8"), output)
+	w, err := writer.Create(ctx, filepath.Join(flag.Arg(1), "index.m3u8"), output)
 	if err != nil {
 		return err
 	}
@@ -113,9 +118,6 @@ func run() error {
 	}
 
 	// Ctrl-C ends the playlist, so players know there's no more
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
-	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
 	if err := g.Run(ctx); err != ctx.Err() {
 		return err
 	}

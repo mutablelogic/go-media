@@ -140,7 +140,7 @@ func save(path string, settings Settings) error {
 Profiles which are read are ready to use, such as to create a file:
 
 ```go
-func create(path, settings string) (*writer.Writer, error) {
+func create(ctx context.Context, path, settings string) (*writer.Writer, error) {
 	data, err := os.ReadFile(settings)
 	if err != nil {
 		return nil, err
@@ -156,7 +156,7 @@ func create(path, settings string) (*writer.Writer, error) {
 	if s.Audio != nil {
 		opts = append(opts, writer.WithProfile(2, s.Audio))
 	}
-	return writer.Create(path, s.Output, opts...)
+	return writer.Create(ctx, path, s.Output, opts...)
 }
 ```
 

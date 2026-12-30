@@ -16,7 +16,7 @@ import (
 func Test_Run_rotation(t *testing.T) {
 	open := func(opts ...graph.SourceOpt) *graph.Graph {
 		t.Helper()
-		r, err := reader.Open(samplePath("rotated.mp4"))
+		r, err := reader.Open(t.Context(), samplePath("rotated.mp4"))
 		require.NoError(t, err)
 		g := graph.New()
 		t.Cleanup(func() { g.Close() })
@@ -52,7 +52,7 @@ func Test_Run_rotation(t *testing.T) {
 	require.Len(t, v.Links, 1)
 	assert.Equal(t, []int{240, 320}, []int{v.Links[0].Format.Width, v.Links[0].Format.Height})
 	require.NoError(t, g.Run(t.Context()))
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer r.Close()
 	par := r.Streams()[0].Par()
@@ -66,7 +66,7 @@ func Test_Run_rotation_matrix(t *testing.T) {
 		opts []graph.SourceOpt
 		want bool
 	}{{nil, false}, {[]graph.SourceOpt{graph.WithoutRotation()}, true}} {
-		r, err := reader.Open(samplePath("rotated.mp4"))
+		r, err := reader.Open(t.Context(), samplePath("rotated.mp4"))
 		require.NoError(t, err)
 		g := graph.New()
 		_, err = g.AddSource("cam", r, test.opts...)

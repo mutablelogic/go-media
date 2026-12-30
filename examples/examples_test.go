@@ -93,7 +93,7 @@ func video(t *testing.T, path, filter string) {
 	t.Helper()
 	p, err := profile.NewVideoProfile("mpeg4")
 	require.NoError(t, err)
-	w, err := writer.Create(path, profile.OutputWithName("matroska"))
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"))
 	require.NoError(t, err)
 	g := graph.New()
 	defer g.Close()
@@ -129,7 +129,7 @@ func bright(t *testing.T, path string) (int, int) {
 // codec of each stream
 func check(t *testing.T, path string, duration time.Duration, codecs ...string) *reader.Reader {
 	t.Helper()
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { r.Close() })
 	assert.InDelta(t, duration.Seconds(), r.Duration().Seconds(), 0.2)
@@ -308,7 +308,7 @@ func writeAudio(t *testing.T, path string, samples []float32, meta ...gomedia.Me
 	require.NoError(t, err)
 	defer f.Close()
 	require.NoError(t, f.FromFloat32(samples, 16000, 1))
-	w, err := writer.Create(path, profile.OutputWithName("matroska"), writer.WithProfile(0, p), writer.WithMetadata(meta...))
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"), writer.WithProfile(0, p), writer.WithMetadata(meta...))
 	require.NoError(t, err)
 	require.NoError(t, w.Encode(f))
 	require.NoError(t, w.Close())
@@ -374,7 +374,7 @@ func Test_Tag(t *testing.T) {
 // which is open
 func open(t *testing.T, path string) *reader.Reader {
 	t.Helper()
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	require.NoError(t, err)
 	return r
 }

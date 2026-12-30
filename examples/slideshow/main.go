@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -65,7 +66,8 @@ func run() (result error) {
 	if err := output.Set("movflags", "faststart"); err != nil {
 		return err
 	}
-	w, err := writer.Create(flag.Arg(0), output, writer.WithProfile(0, p))
+	ctx := context.Background()
+	w, err := writer.Create(ctx, flag.Arg(0), output, writer.WithProfile(0, p))
 	if err != nil {
 		return err
 	}

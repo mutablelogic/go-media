@@ -38,7 +38,11 @@ func run() error {
 	}
 	g := graph.New()
 	defer g.Close()
-	if err := target(g, "out", flag.Arg(0), *codec); err != nil {
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+
+	if err := target(ctx, g, "out", flag.Arg(0), *codec); err != nil {
 		return err
 	}
 
@@ -48,14 +52,12 @@ func run() error {
 		return err
 	}
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	return g.Run(ctx)
 }
 
 // target adds a file to write to the graph, which closes it. Its video has a
 // codec, and everything else is what the graph produces.
-func target(g *graph.Graph, name, path, codec string) error {
+func target(ctx context.Context, g *graph.Graph, name, path, codec string) error {
 	output, err := profile.OutputForFile(path)
 	if err != nil {
 		return err
@@ -64,7 +66,7 @@ func target(g *graph.Graph, name, path, codec string) error {
 	if err != nil {
 		return err
 	}
-	w, err := writer.Create(path, output)
+	w, err := writer.Create(ctx, path, output)
 	if err != nil {
 		return err
 	}

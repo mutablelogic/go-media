@@ -30,8 +30,10 @@ func run() error {
 		return errors.New("usage: classify <recording>")
 	}
 
+	ctx := context.Background()
+
 	// Segments are short, so a change is found soon after it
-	seg, err := segmenter.Open(os.Args[1], 16000,
+	seg, err := segmenter.Open(ctx, os.Args[1], 16000,
 		segmenter.WithSegments(2*time.Second),
 		segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0),
 	)
@@ -48,7 +50,7 @@ func run() error {
 			fmt.Printf("%8.2fs to %8.2fs  %s\n", start.Seconds(), end.Seconds(), name(class))
 		}
 	}
-	if err := seg.Decode(context.Background(), func(s *segmenter.Segment) error {
+	if err := seg.Decode(ctx, func(s *segmenter.Segment) error {
 		if s.Class != class {
 			show()
 			start, class = s.Start, s.Class

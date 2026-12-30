@@ -79,6 +79,10 @@ func run() error {
 	// first, then its filters and links
 	g := graph.New()
 	defer g.Close()
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+
 	for _, node := range stored.Nodes {
 		if node.Type == schema.NodeFilter {
 			continue
@@ -87,7 +91,7 @@ func run() error {
 		if !exists {
 			return fmt.Errorf("the %s %q needs a file", node.Type, node.Name)
 		}
-		if err := add(g, node, path); err != nil {
+		if err := add(ctx, g, node, path); err != nil {
 			return err
 		}
 	}
@@ -104,15 +108,13 @@ func run() error {
 		return errors.Join(encoder.Encode(validation), err)
 	}
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	return g.Run(ctx)
 }
 
 // add adds a file to the graph, which closes it, to read or to write
-func add(g *graph.Graph, node *schema.Node, path string) error {
+func add(ctx context.Context, g *graph.Graph, node *schema.Node, path string) error {
 	if node.Type == schema.NodeSource {
-		r, err := reader.Open(path)
+		r, err := reader.Open(ctx, path)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
@@ -125,7 +127,7 @@ func add(g *graph.Graph, node *schema.Node, path string) error {
 	if err != nil {
 		return err
 	}
-	w, err := writer.Create(path, output)
+	w, err := writer.Create(ctx, path, output)
 	if err != nil {
 		return err
 	}

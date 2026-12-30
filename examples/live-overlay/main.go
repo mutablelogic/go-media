@@ -38,11 +38,16 @@ func run() error {
 	if flag.NArg() != 5 {
 		return errors.New("usage: live-overlay [-length 10s] [-codec libx264] <output.mp4> <format> <screen or stream> <format> <camera>")
 	}
-	back, err := open(flag.Arg(1), flag.Arg(2))
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
+
+	back, err := open(ctx, flag.Arg(1), flag.Arg(2))
 	if err != nil {
 		return err
 	}
-	camera, err := open(flag.Arg(3), flag.Arg(4))
+	camera, err := open(ctx, flag.Arg(3), flag.Arg(4))
 	if err != nil {
 		return errors.Join(err, back.Close())
 	}
@@ -73,7 +78,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	w, err := writer.Create(flag.Arg(0), profile.OutputWithName("mp4"))
+	w, err := writer.Create(ctx, flag.Arg(0), profile.OutputWithName("mp4"))
 	if err != nil {
 		return err
 	}
@@ -94,9 +99,6 @@ func run() error {
 		return err
 	}
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
-	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
 	if *length > 0 {
 		ctx, cancel = context.WithTimeout(ctx, *length)
 		defer cancel()
@@ -109,11 +111,11 @@ func run() error {
 }
 
 // open opens a device, or a URL when the format is "-"
-func open(format, address string) (*reader.Reader, error) {
+func open(ctx context.Context, format, address string) (*reader.Reader, error) {
 	if format == "-" {
 		format = ""
 	}
-	r, err := reader.Open(address, reader.WithInput(format), reader.WithContinuous())
+	r, err := reader.Open(ctx, address, reader.WithInput(format), reader.WithContinuous())
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", address, err)
 	}

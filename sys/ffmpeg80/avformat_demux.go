@@ -49,6 +49,12 @@ func AVFormat_open_reader(reader *AVIOContextEx, format *AVInputFormat, options 
 
 // Open an input stream from a URL and read the header.
 func AVFormat_open_url(url string, format *AVInputFormat, options *AVDictionary) (*AVFormatContext, error) {
+	return AVFormat_open_url_interrupt(url, format, options, nil)
+}
+
+// Open an input stream from a URL and read the header, unless it's interrupted.
+// Reading the stream can then be interrupted too.
+func AVFormat_open_url_interrupt(url string, format *AVInputFormat, options *AVDictionary, interrupt *AVInterrupt) (*AVFormatContext, error) {
 	var opts **C.struct_AVDictionary
 	if options != nil {
 		opts = &options.ctx
@@ -63,6 +69,7 @@ func AVFormat_open_url(url string, format *AVInputFormat, options *AVDictionary)
 	if ctx == nil {
 		return nil, AVError(syscall.ENOMEM)
 	}
+	ctx.SetInterrupt(interrupt)
 
 	// Open the URL
 	if err := AVError(C.avformat_open_input((**C.struct_AVFormatContext)(unsafe.Pointer(&ctx)), cUrl, (*C.struct_AVInputFormat)(format), opts)); err != 0 {

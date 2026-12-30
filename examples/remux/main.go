@@ -39,7 +39,11 @@ func run() error {
 	if err := file.Same(os.Args[2], os.Args[1]); err != nil {
 		return err
 	}
-	r, err := reader.Open(os.Args[1])
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+
+	r, err := reader.Open(ctx, os.Args[1])
 	if err != nil {
 		return err
 	}
@@ -73,13 +77,11 @@ func run() error {
 	if copied == 0 {
 		return fmt.Errorf("%s can't have any of the streams", output.Format)
 	}
-	w, err := writer.Create(os.Args[2], output, opts...)
+	w, err := writer.Create(ctx, os.Args[2], output, opts...)
 	if err != nil {
 		return err
 	}
 
 	// Each packet which is read is written, until the end, or Ctrl-C
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	return errors.Join(r.Decode(ctx, w.WritePacket, nil), w.Close())
 }

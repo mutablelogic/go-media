@@ -33,7 +33,7 @@ func Test_Run_Codecs(t *testing.T) {
 				opts = append(opts, graph.WithProfile(videoProfile(t, test.codec, nil)))
 			}
 			path := filepath.Join(t.TempDir(), "out")
-			w, err := writer.Create(path, profile.OutputWithName(test.format))
+			w, err := writer.Create(t.Context(), path, profile.OutputWithName(test.format))
 			require.NoError(t, err)
 			g := graph.New()
 			defer g.Close()
@@ -42,7 +42,7 @@ func Test_Run_Codecs(t *testing.T) {
 			require.NoError(t, g.Parse("testsrc2=size=64x48:rate=25:duration=0.4[file:0]"))
 			require.NoError(t, g.Run(t.Context()))
 
-			r, err := reader.Open(path)
+			r, err := reader.Open(t.Context(), path)
 			require.NoError(t, err)
 			defer r.Close()
 			stream := r.Streams()[0]

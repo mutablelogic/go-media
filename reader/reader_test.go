@@ -87,7 +87,7 @@ func writeSampleFile(t *testing.T, path string) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(path, output, writer.WithProfile(0, audioProfile(t)))
+	w, err := writer.Create(t.Context(), path, output, writer.WithProfile(0, audioProfile(t)))
 	if err != nil {
 		t.Fatalf("writer.Create: %v", err)
 	}
@@ -148,7 +148,7 @@ func writeSampleFileWithArtwork(t *testing.T, path string, artwork []byte) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(path, output,
+	w, err := writer.Create(t.Context(), path, output,
 		writer.WithProfile(0, audioProfile(t)),
 		writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaArtwork, artwork)),
 	)
@@ -196,7 +196,7 @@ func writeSampleFileWithChapters(t *testing.T, path string, chapters []gomedia.C
 		opts = append(opts, writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaChapter, chapter)))
 	}
 
-	w, err := writer.Create(path, output, opts...)
+	w, err := writer.Create(t.Context(), path, output, opts...)
 	if err != nil {
 		t.Fatalf("writer.Create: %v", err)
 	}
@@ -229,7 +229,7 @@ func writeSampleFileWithChapters(t *testing.T, path string, chapters []gomedia.C
 // TESTS
 
 func TestOpen(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestOpen(t *testing.T) {
 }
 
 func TestOpen_NotFound(t *testing.T) {
-	if _, err := reader.Open(filepath.Join(t.TempDir(), "does-not-exist.mp4")); err == nil {
+	if _, err := reader.Open(t.Context(), filepath.Join(t.TempDir(), "does-not-exist.mp4")); err == nil {
 		t.Fatal("Open: expected error for nonexistent file")
 	}
 }
@@ -279,7 +279,7 @@ func TestNewReader_EmptyData(t *testing.T) {
 }
 
 func TestReader_Close_Idempotent(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -294,7 +294,7 @@ func TestReader_Close_Idempotent(t *testing.T) {
 // Regression test: Duration() used to dereference r.input directly, which
 // would panic (nil pointer) once Close() had nilled it out.
 func TestReader_Duration_AfterClose(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -310,7 +310,7 @@ func TestReader_Duration_AfterClose(t *testing.T) {
 // Regression test: Seek() used to dereference r.input directly, which would
 // panic (nil pointer) once Close() had nilled it out.
 func TestReader_Seek_AfterClose(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -324,7 +324,7 @@ func TestReader_Seek_AfterClose(t *testing.T) {
 }
 
 func TestReader_Seek(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -336,7 +336,7 @@ func TestReader_Seek(t *testing.T) {
 }
 
 func TestReader_Seek_InvalidStream(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -355,7 +355,7 @@ func TestReader_Metadata_ExcludesArtworkByDefault(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sample_with_artwork.mp4")
 	writeSampleFileWithArtwork(t, path, artwork)
 
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestReader_Metadata_FilterByKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sample_with_artwork.mp4")
 	writeSampleFileWithArtwork(t, path, artwork)
 
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -397,7 +397,7 @@ func TestReader_Metadata_ExcludesChapterByDefault(t *testing.T) {
 		{Start: 0, End: 500 * time.Millisecond, Metadata: map[string]string{"title": "Intro"}},
 	})
 
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -421,7 +421,7 @@ func TestReader_Metadata_Chapters(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sample_with_chapters.mp4")
 	writeSampleFileWithChapters(t, path, want)
 
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -463,7 +463,7 @@ func TestReader_Metadata_Chapters(t *testing.T) {
 // Regression test: Metadata() used to dereference r.input directly, which
 // would panic (nil pointer) once Close() had nilled it out.
 func TestReader_Metadata_AfterClose(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -477,7 +477,7 @@ func TestReader_Metadata_AfterClose(t *testing.T) {
 }
 
 func TestReader_Streams(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -505,7 +505,7 @@ func TestReader_Streams_ExcludesArtwork(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sample_with_artwork.mp4")
 	writeSampleFileWithArtwork(t, path, testJPEG(t))
 
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -521,7 +521,7 @@ func TestReader_Streams_ExcludesArtwork(t *testing.T) {
 }
 
 func TestReader_Streams_AfterClose(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -537,7 +537,7 @@ func TestReader_Streams_AfterClose(t *testing.T) {
 // Demonstrates the intended usage pattern documented on Streams(): feeding
 // its output straight into writer.WithProfile to remux into a new file.
 func TestReader_Streams_Remux(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -556,7 +556,7 @@ func TestReader_Streams_Remux(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(filepath.Join(t.TempDir(), "remux.mp4"), output, opts...)
+	w, err := writer.Create(t.Context(), filepath.Join(t.TempDir(), "remux.mp4"), output, opts...)
 	if err != nil {
 		t.Fatalf("writer.Create with Streams() profiles: %v", err)
 	}
@@ -566,7 +566,7 @@ func TestReader_Streams_Remux(t *testing.T) {
 }
 
 func TestReader_Decode_PacketFn(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -588,7 +588,7 @@ func TestReader_Decode_PacketFn(t *testing.T) {
 // Regression test: packetfn returning io.EOF should end Decode early without
 // an error, matching the documented "stop early, no error" contract.
 func TestReader_Decode_PacketFn_EOF(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -608,7 +608,7 @@ func TestReader_Decode_PacketFn_EOF(t *testing.T) {
 }
 
 func TestReader_Decode_NilCallbacks(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -623,7 +623,7 @@ func TestReader_Decode_NilCallbacks(t *testing.T) {
 // locked section Close() uses, so a race between the two can't slip a nil
 // r.input past the check.
 func TestReader_Decode_AfterClose(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -638,7 +638,7 @@ func TestReader_Decode_AfterClose(t *testing.T) {
 }
 
 func TestReader_Decode_ContextCancelled(t *testing.T) {
-	r, err := reader.Open(sampleFilePath(t))
+	r, err := reader.Open(t.Context(), sampleFilePath(t))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -667,7 +667,7 @@ func TestReader_Rotation(t *testing.T) {
 		filepath.Join("..", "etc", "test", "rotated.mp4"): 270,
 		filepath.Join("..", "etc", "test", "sample.mp4"):  0,
 	} {
-		r, err := reader.Open(path)
+		r, err := reader.Open(t.Context(), path)
 		if err != nil {
 			t.Fatalf("Open: %v", err)
 		}
@@ -679,7 +679,7 @@ func TestReader_Rotation(t *testing.T) {
 }
 
 func TestReader_FrameRate(t *testing.T) {
-	r, err := reader.Open(filepath.Join("..", "etc", "test", "sample.mp4"))
+	r, err := reader.Open(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
 	if err != nil {
 		t.Fatal(err)
 	}

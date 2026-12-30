@@ -9,9 +9,9 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	types "github.com/mutablelogic/go-media/internal/types"
 	reader "github.com/mutablelogic/go-media/reader"
 	writer "github.com/mutablelogic/go-media/writer"
-	types "github.com/mutablelogic/go-media/internal/types"
 )
 
 ////////////////////////////////////////////////////////////////////////////////

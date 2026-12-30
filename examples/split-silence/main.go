@@ -40,7 +40,8 @@ func run() error {
 	if flag.NArg() != 2 {
 		return errors.New("usage: split-silence [-silence 500ms] [-threshold 0.01] <recording> <folder>")
 	}
-	seg, err := segmenter.Open(flag.Arg(0), sampleRate,
+	ctx := context.Background()
+	seg, err := segmenter.Open(ctx, flag.Arg(0), sampleRate,
 		segmenter.WithMode(segmenter.ModeSilence, *silence, *threshold),
 	)
 	if err != nil {
@@ -53,7 +54,7 @@ func run() error {
 
 	// The silences are segments too
 	n := 0
-	return seg.Decode(context.Background(), func(s *segmenter.Segment) error {
+	return seg.Decode(ctx, func(s *segmenter.Segment) error {
 		if s.Class == segmenter.ClassSilence && !loud(s.Samples, *threshold) {
 			return nil
 		}
@@ -63,7 +64,7 @@ func run() error {
 			return err
 		}
 		fmt.Printf("%s: %.2fs to %.2fs\n", path, s.Start.Seconds(), (s.Start + s.Duration).Seconds())
-		return writeWAV(path, s.Samples, sampleRate)
+		return writeWAV(ctx, path, s.Samples, sampleRate)
 	})
 }
 
@@ -86,7 +87,7 @@ func loud(samples []float32, threshold float64) bool {
 }
 
 // writeWAV writes mono samples as a 16-bit WAV file
-func writeWAV(path string, samples []float32, rate int) error {
+func writeWAV(ctx context.Context, path string, samples []float32, rate int) error {
 	p, err := profile.NewAudioProfile("pcm_s16le")
 	if err != nil {
 		return err
@@ -106,7 +107,7 @@ func writeWAV(path string, samples []float32, rate int) error {
 	if err := audio.FromFloat32(samples, rate, 1); err != nil {
 		return err
 	}
-	w, err := writer.Create(path, profile.OutputWithName("wav"), writer.WithProfile(0, p))
+	w, err := writer.Create(ctx, path, profile.OutputWithName("wav"), writer.WithProfile(0, p))
 	if err != nil {
 		return err
 	}

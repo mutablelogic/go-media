@@ -19,7 +19,7 @@ import (
 // stream returns the sample as MPEG-TS, whose timestamps start at a time
 func stream(t *testing.T, start time.Duration) []byte {
 	t.Helper()
-	r, err := reader.Open("../etc/test/sample.mp4")
+	r, err := reader.Open(t.Context(), "../etc/test/sample.mp4")
 	require.NoError(t, err)
 	defer r.Close()
 	output := profile.OutputWithName("mpegts")
@@ -29,7 +29,7 @@ func stream(t *testing.T, start time.Duration) []byte {
 		opts = append(opts, writer.WithProfile(index, p))
 	}
 	path := filepath.Join(t.TempDir(), "a.ts")
-	w, err := writer.Create(path, output, opts...)
+	w, err := writer.Create(t.Context(), path, output, opts...)
 	require.NoError(t, err)
 	require.NoError(t, r.Decode(t.Context(), w.WritePacket, nil))
 	require.NoError(t, w.Close())

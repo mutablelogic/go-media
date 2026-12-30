@@ -66,7 +66,7 @@ func (t tracks) add(f frame.Frame) error {
 // decode returns the frames in a file
 func decode(t *testing.T, path string) tracks {
 	t.Helper()
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer r.Close()
 	result := make(tracks)
@@ -101,7 +101,7 @@ func addPath(t *testing.T, g *graph.Graph, format string) string {
 		}
 	}
 	path := filepath.Join(t.TempDir(), "out."+format)
-	w, err := writer.Create(path, profile.OutputWithName(format))
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName(format))
 	require.NoError(t, err)
 	_, err = g.AddTarget("file", w, graph.WithProfile(videoProfile(t, "mpeg4", nil)), graph.WithProfile(audioProfile(t, "aac", nil)))
 	require.NoError(t, err)
@@ -167,7 +167,7 @@ func Test_Run_profiles(t *testing.T) {
 	g := newGraph(t)
 	require.NoError(t, g.Remove("out"))
 	path := filepath.Join(t.TempDir(), "out.mka")
-	w, err := writer.Create(path, profile.OutputWithName("matroska"), writer.WithProfile(3, audioProfile(t, "aac", map[string]any{
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"), writer.WithProfile(3, audioProfile(t, "aac", map[string]any{
 		profile.OptionSampleRate: uint64(16000), profile.OptionSampleFormat: "fltp", profile.OptionChannelLayout: "mono",
 	})))
 	require.NoError(t, err)
@@ -206,7 +206,7 @@ func Test_Run_start(t *testing.T) {
 
 	g = graph.New()
 	defer g.Close()
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	require.NoError(t, err)
 	_, err = g.AddSource("late", r)
 	require.NoError(t, err)
@@ -273,7 +273,7 @@ func makeFile(t *testing.T, text string) string {
 
 func addSource(t *testing.T, g *graph.Graph, name, path string, opts ...graph.SourceOpt) {
 	t.Helper()
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	require.NoError(t, err)
 	_, err = g.AddSource(name, r, opts...)
 	require.NoError(t, err)
@@ -377,7 +377,7 @@ func Test_Run_live(t *testing.T) {
 	}{{"live", []graph.SourceOpt{graph.WithLive()}, true}, {"waits", nil, false}} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			r, err := reader.Open("testsrc2=size=64x48:rate=50,realtime", reader.WithInput("lavfi"))
+			r, err := reader.Open(t.Context(), "testsrc2=size=64x48:rate=50,realtime", reader.WithInput("lavfi"))
 			if err != nil {
 				t.Skip("lavfi isn't built in: ", err)
 			}
@@ -643,7 +643,7 @@ func Test_Run_running(t *testing.T) {
 func Test_Run_again_ended(t *testing.T) {
 	// A few large frames, which are more than the reader's buffer
 	path := filepath.Join(t.TempDir(), "large.avi")
-	w, err := writer.Create(path, profile.OutputWithName("avi"))
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("avi"))
 	require.NoError(t, err)
 	from := graph.New()
 	defer from.Close()
@@ -675,7 +675,7 @@ func Test_Run_custom_layout(t *testing.T) {
 	g := newGraph(t)
 	require.NoError(t, g.Remove("out"))
 	path := filepath.Join(t.TempDir(), "out.wav")
-	w, err := writer.Create(path, profile.OutputWithName("wav"))
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("wav"))
 	require.NoError(t, err)
 	_, err = g.AddTarget("file", w, graph.WithProfile(audioProfile(t, "pcm_s16le", nil)))
 	require.NoError(t, err)

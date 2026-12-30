@@ -41,14 +41,18 @@ func run() error {
 	}
 	g := graph.New()
 	defer g.Close()
-	r, err := source(g, "main", flag.Arg(0))
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+
+	r, err := source(ctx, g, "main", flag.Arg(0))
 	if err != nil {
 		return err
 	}
-	if _, err := source(g, "small", flag.Arg(1)); err != nil {
+	if _, err := source(ctx, g, "small", flag.Arg(1)); err != nil {
 		return err
 	}
-	if err := target(g, "out", flag.Arg(2), *codec); err != nil {
+	if err := target(ctx, g, "out", flag.Arg(2), *codec); err != nil {
 		return err
 	}
 
@@ -65,14 +69,12 @@ func run() error {
 		return err
 	}
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
 	return g.Run(ctx)
 }
 
 // source adds a file to the graph, which closes it
-func source(g *graph.Graph, name, path string) (*reader.Reader, error) {
-	r, err := reader.Open(path)
+func source(ctx context.Context, g *graph.Graph, name, path string) (*reader.Reader, error) {
+	r, err := reader.Open(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -84,7 +86,7 @@ func source(g *graph.Graph, name, path string) (*reader.Reader, error) {
 
 // target adds a file to write to the graph, which closes it. Its video has a
 // codec, and everything else is what the graph produces.
-func target(g *graph.Graph, name, path, codec string) error {
+func target(ctx context.Context, g *graph.Graph, name, path, codec string) error {
 	output, err := profile.OutputForFile(path)
 	if err != nil {
 		return err
@@ -93,7 +95,7 @@ func target(g *graph.Graph, name, path, codec string) error {
 	if err != nil {
 		return err
 	}
-	w, err := writer.Create(path, output)
+	w, err := writer.Create(ctx, path, output)
 	if err != nil {
 		return err
 	}

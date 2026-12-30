@@ -23,7 +23,7 @@ func openDevice(t *testing.T, g *graph.Graph, name, env string) {
 	if len(args) < 2 {
 		t.Skip(env, " isn't set")
 	}
-	r, err := reader.Open(args[1], reader.WithInput(args[0], args[2:]...))
+	r, err := reader.Open(t.Context(), args[1], reader.WithInput(args[0], args[2:]...))
 	require.NoError(t, err)
 	require.True(t, r.IsDevice())
 	_, err = g.AddSource(name, r, graph.WithSharedClock())

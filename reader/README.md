@@ -11,7 +11,7 @@ import (
 )
 
 func decode(ctx context.Context, path string) error {
-	r, err := reader.Open(path)
+	r, err := reader.Open(ctx, path)
 	if err != nil {
 		return err
 	}
@@ -46,7 +46,7 @@ devices.
 
 | Function | Opens |
 | --- | --- |
-| `Open(url)` | A path, a URL whose scheme is one of `Protocols()`, or a [device](../docs/devices.md) |
+| `Open(ctx, url)` | A path, a URL whose scheme is one of `Protocols()`, or a [device](../docs/devices.md) |
 | `NewReader(r)` | An `io.Reader`. When it's also an `io.Seeker`, the reader can seek |
 
 | Option | Description |
@@ -94,8 +94,8 @@ frame, or both. Either function can return `io.EOF` to stop early, which isn't a
 - Only streams given to a decoder's `Add` are decoded. Each can have codec options, such as
   `skip_frame=nokey` for keyframes alone
 - A packet or [frame](../frame/README.md) is only valid until the function returns
-- Cancelling the context stops it before the next packet. A read which is waiting, such as for a
-  network stream, isn't cancelled until it returns
+- Cancelling the context stops it, also while it waits for a network stream, after which it can only be
+  read again from a `Seek`. An `io.Reader` which is waiting isn't stopped, and nor may a device be
 - `WithInput("", "rw_timeout=10000000")` returns an error when a network stream sends nothing for ten
   seconds, while it's being opened as well. It's in microseconds, and is `timeout` for RTSP and UDP
 

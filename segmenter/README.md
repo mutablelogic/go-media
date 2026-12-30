@@ -10,7 +10,7 @@ transcriber, and skipping the music and silence between them.
 ```go
 import "github.com/mutablelogic/go-media/segmenter"
 
-seg, err := segmenter.Open("podcast.mp3", 16000,
+seg, err := segmenter.Open(ctx, "podcast.mp3", 16000,
  segmenter.WithSegments(30*time.Second),
  segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0),
 )
@@ -25,7 +25,7 @@ err = seg.Decode(ctx, func(s *segmenter.Segment) error {
 })
 ```
 
-`Open` takes a file path or URL, and `NewReader` takes an `io.Reader`. The
+`Open` takes a context, for opening it, and a file path or URL, and `NewReader` takes an `io.Reader`. The
 callback is called for each segment, in order, with segments which follow
 on from each other with no gaps. A segment's samples are only valid during
 the callback, so copy them to keep them. Return `io.EOF` from the callback to
@@ -185,7 +185,7 @@ with AVFoundation, `:0` is the first audio device with no video, and
 `ffmpeg -f avfoundation -list_devices true -i ""` lists them:
 
 ```go
-seg, err := segmenter.Open(":0", 16000,
+seg, err := segmenter.Open(ctx, ":0", 16000,
 	segmenter.WithReaderOpt(reader.WithInput("avfoundation")),
 	segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0.01),
 )

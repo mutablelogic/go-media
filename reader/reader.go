@@ -18,6 +18,7 @@ import (
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	fileurl "github.com/mutablelogic/go-media/internal/fileurl"
+	interrupt "github.com/mutablelogic/go-media/internal/interrupt"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
@@ -30,9 +31,11 @@ import (
 type Reader struct {
 	sync.Mutex
 	opts
-	input *ff.AVFormatContext
-	avio  *ff.AVIOContextEx
-	io    *io_callback // Reads the io.Reader, when it's NewReader's, or nil
+	input       *ff.AVFormatContext
+	avio        *ff.AVIOContextEx
+	io          *io_callback         // Reads the io.Reader, when it's NewReader's, or nil
+	interrupted bool                 // A read was stopped while it waited, so the next needs a seek
+	wait        *interrupt.Interrupt // Stops a read which is waiting, or nil when it's NewReader's
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -46,13 +49,22 @@ const retryDelay = 5 * time.Millisecond
 // when it's also what the stream's timebase counts
 const maxFrameRate = 1000
 
+// interruptDelay is how long a read has to return once it's cancelled, before
+// it's stopped, so that a file's isn't, and can be read again
+const interruptDelay = 100 * time.Millisecond
+
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
 // Open media from a URL, file path or device, as FFmpeg takes it, except that a
 // "file://" URL is decoded, so "file:///a%20b.mp4" is "/a b.mp4", and can't have
-// a query or fragment
-func Open(url string, opt ...Opt) (*Reader, error) {
+// a query or fragment. The context's error is returned when it's cancelled first,
+// such as while a server doesn't answer. It's only for opening the media: Decode
+// has its own.
+func Open(ctx context.Context, url string, opt ...Opt) (*Reader, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	self := new(Reader)
 
 	// Set reader options
@@ -74,14 +86,31 @@ func Open(url string, opt ...Opt) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	if input, err := ff.AVFormat_open_url(filename, self.opts.input, dict); err != nil {
-		return nil, err
+	if self.wait = interrupt.New(); self.wait == nil {
+		return nil, gomedia.ErrInternalError.With("failed to allocate an interrupt")
+	}
+	defer self.wait.Watch(ctx, 0)()
+	if input, err := ff.AVFormat_open_url_interrupt(filename, self.opts.input, dict, self.wait.Context()); err != nil {
+		self.wait.Close()
+		return nil, cmp.Or(ctx.Err(), err)
 	} else {
 		self.input = input
 	}
 
-	// Find stream information and do rest of the initialization
-	return self.open()
+	// Find stream information and do rest of the initialization. It may not be
+	// an error when it's cancelled, with only some of it.
+	r, err := self.open()
+	if cerr := ctx.Err(); cerr != nil {
+		if err == nil {
+			r.Close()
+		}
+		err = cerr
+	}
+	if err != nil {
+		self.wait.Close()
+		return nil, err
+	}
+	return r, nil
 }
 
 // seekable returns whether a reader can seek. A file which is a pipe, such
@@ -236,6 +265,9 @@ func (r *Reader) Close() error {
 	if r.avio != nil {
 		ff.AVFormat_avio_context_free(r.avio)
 		r.avio = nil
+	}
+	if r.wait != nil {
+		r.wait.Close()
 	}
 
 	// Return any errors
@@ -464,9 +496,13 @@ func (r *Reader) Seek(stream int, d time.Duration) error {
 	// division which would lose precision for large durations.
 	tb := ff.AVUtil_rational_rescale_q(int64(d), ff.AVUtil_rational(1, int(time.Second)), ctx.TimeBase())
 	// At the moment, it seeks to the previous keyframe
+	if r.interrupted {
+		r.input.ClearError()
+	}
 	if err := ff.AVFormat_seek_frame(r.input, ctx.Index(), tb, ff.AVSEEK_FLAG_BACKWARD); err != nil {
 		return r.io.readErr(err)
 	}
+	r.interrupted = false
 	return nil
 }
 
@@ -606,6 +642,12 @@ func (r *Reader) CheckDecoder(stream int) error {
 // The reading can be interrupted by cancelling the context, or by either
 // callback returning an error or io.EOF. The latter will end the reading
 // process early but will not return an error.
+//
+// Cancelling stops a read which is waiting, such as for a network, except for
+// one from NewReader, which waits for its io.Reader, or from a device which
+// doesn't check. What had arrived of a packet is lost, and some formats can't go on
+// from there, so it's then an error to read again before a Seek. When no read was
+// waiting, such as for a file, it goes on from the next packet.
 func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder) error {
 	if packetfn == nil && decoder == nil {
 		return gomedia.ErrBadParameter.With("packetfn and decoder cannot both be nil")
@@ -617,6 +659,8 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 
 	if r.input == nil {
 		return gomedia.ErrInternalError.With("reader is closed")
+	} else if r.interrupted {
+		return gomedia.ErrBadParameter.With("a read was cancelled while it waited, so the reader can't go on without a Seek")
 	}
 
 	// Open the decoder's registered streams for the duration of this call
@@ -634,6 +678,12 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 	}
 	defer ff.AVCodec_packet_free(packet)
 
+	// Stop a read which is waiting when it's cancelled
+	if r.wait != nil {
+		stop := r.wait.Watch(ctx, interruptDelay)
+		defer stop()
+	}
+
 	// Read packets until EOF, context cancellation or error
 	var continuity continuity
 	for {
@@ -648,7 +698,12 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 		ff.AVCodec_packet_unref(packet)
 
 		// Read next packet from any stream
-		if err := ff.AVFormat_read_frame(r.input, packet); err != nil {
+		err := ff.AVFormat_read_frame(r.input, packet)
+		if r.wait != nil && r.wait.IsSet() {
+			// It may be taken as the end, or the packet may only be a part
+			r.interrupted = true
+			return ctx.Err()
+		} else if err != nil {
 			// A reader's error ends the stream, but isn't its end
 			if rerr := r.io.Err(); rerr != nil {
 				return rerr

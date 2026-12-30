@@ -43,7 +43,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	r, err := reader.Open(os.Args[1])
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
+
+	r, err := reader.Open(ctx, os.Args[1])
 	if err != nil {
 		return err
 	}
@@ -63,15 +68,12 @@ func run() error {
 	if len(opts) == 0 {
 		return errors.New("there's nothing to send")
 	}
-	w, err := writer.Create(os.Args[2], output, opts...)
+	w, err := writer.Create(ctx, os.Args[2], output, opts...)
 	if err != nil {
 		return err
 	}
 
 	// Wait until each packet is due, from when the first one was sent
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
-	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
 	var start time.Time
 	var first time.Duration
 	err = r.Decode(ctx, func(p *reader.Packet) error {

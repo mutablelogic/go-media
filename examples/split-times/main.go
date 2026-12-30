@@ -49,13 +49,14 @@ func run() error {
 		}
 		times = append(times, t)
 	}
+	ctx := context.Background()
 	if len(times) == 0 {
 		var err error
-		if times, err = chapters(os.Args[1]); err != nil {
+		if times, err = chapters(ctx, os.Args[1]); err != nil {
 			return err
 		}
 	}
-	seg, err := segmenter.Open(os.Args[1], sampleRate,
+	seg, err := segmenter.Open(ctx, os.Args[1], sampleRate,
 		segmenter.WithBoundaries(times...),
 		segmenter.WithMode(segmenter.ModeSilence, segmenter.MinSegmentDuration, 0),
 	)
@@ -68,21 +69,21 @@ func run() error {
 	}
 
 	n := 0
-	return seg.Decode(context.Background(), func(s *segmenter.Segment) error {
+	return seg.Decode(ctx, func(s *segmenter.Segment) error {
 		n++
 		path := filepath.Join(os.Args[2], fmt.Sprintf("part-%03d.wav", n))
 		if err := file.Same(path, os.Args[1]); err != nil {
 			return err
 		}
 		fmt.Printf("%s: %.2fs to %.2fs\n", path, s.Start.Seconds(), (s.Start + s.Duration).Seconds())
-		return writeWAV(path, s.Samples, sampleRate)
+		return writeWAV(ctx, path, s.Samples, sampleRate)
 	})
 }
 
 // chapters returns the times which a file's chapters start at, after the first,
 // without those which are too close to the one before to cut at
-func chapters(path string) ([]time.Duration, error) {
-	r, err := reader.Open(path)
+func chapters(ctx context.Context, path string) ([]time.Duration, error) {
+	r, err := reader.Open(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +108,7 @@ func chapters(path string) ([]time.Duration, error) {
 }
 
 // writeWAV writes mono samples as a 16-bit WAV file
-func writeWAV(path string, samples []float32, rate int) error {
+func writeWAV(ctx context.Context, path string, samples []float32, rate int) error {
 	p, err := profile.NewAudioProfile("pcm_s16le")
 	if err != nil {
 		return err
@@ -127,7 +128,7 @@ func writeWAV(path string, samples []float32, rate int) error {
 	if err := audio.FromFloat32(samples, rate, 1); err != nil {
 		return err
 	}
-	w, err := writer.Create(path, profile.OutputWithName("wav"), writer.WithProfile(0, p))
+	w, err := writer.Create(ctx, path, profile.OutputWithName("wav"), writer.WithProfile(0, p))
 	if err != nil {
 		return err
 	}

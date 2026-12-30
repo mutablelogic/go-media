@@ -64,7 +64,7 @@ func TestCreate(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t)))
+	w, err := writer.Create(t.Context(), tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -83,13 +83,13 @@ func TestCreate_NilURL(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	if _, err := writer.Create("", output, writer.WithProfile(0, audioStream(t))); err == nil {
+	if _, err := writer.Create(t.Context(), "", output, writer.WithProfile(0, audioStream(t))); err == nil {
 		t.Fatal("Create: expected error for nil URL")
 	}
 }
 
 func TestCreate_NilOutput(t *testing.T) {
-	if _, err := writer.Create(tempPath(t, "out.mp4"), nil, writer.WithProfile(0, audioStream(t))); err == nil {
+	if _, err := writer.Create(t.Context(), tempPath(t, "out.mp4"), nil, writer.WithProfile(0, audioStream(t))); err == nil {
 		t.Fatal("Create: expected error for nil output")
 	}
 }
@@ -100,7 +100,7 @@ func TestCreate_NilContext(t *testing.T) {
 	// than dereferencing a nil context.
 	output := new(profile.Output)
 
-	if _, err := writer.Create(tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t))); err == nil {
+	if _, err := writer.Create(t.Context(), tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t))); err == nil {
 		t.Fatal("Create: expected error for output with nil context")
 	}
 }
@@ -110,7 +110,7 @@ func TestCreate_NilContext(t *testing.T) {
 func TestCreate_NoStreams(t *testing.T) {
 	output := profile.OutputWithName("mp4")
 	path := tempPath(t, "out.mp4")
-	w, err := writer.Create(path, output)
+	w, err := writer.Create(t.Context(), path, output)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -123,16 +123,16 @@ func TestCreate_NoStreams(t *testing.T) {
 		t.Fatal("Encode: expected error before Open")
 	}
 	for _, streams := range []map[int]profile.Profile{nil, {-1: audioStream(t)}, {0: nil}, {0: new(profile.VideoProfile)}, {0: new(profile.AudioProfile)}} {
-		if err := w.Open(streams); err == nil {
+		if err := w.Open(t.Context(), streams); err == nil {
 			t.Fatalf("Open: expected error for %v", streams)
 		}
 	}
 
 	// The stream's id isn't its index in the output
-	if err := w.Open(map[int]profile.Profile{3: audioStream(t)}); err != nil {
+	if err := w.Open(t.Context(), map[int]profile.Profile{3: audioStream(t)}); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if err := w.Open(map[int]profile.Profile{4: audioStream(t)}); err == nil {
+	if err := w.Open(t.Context(), map[int]profile.Profile{4: audioStream(t)}); err == nil {
 		t.Fatal("Open: expected error for a writer with streams")
 	}
 	if err := w.Encode(f); err != nil {
@@ -141,7 +141,7 @@ func TestCreate_NoStreams(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -151,14 +151,14 @@ func TestCreate_NoStreams(t *testing.T) {
 	}
 
 	// Closed without being opened
-	w, err = writer.Create(tempPath(t, "none.mp4"), output)
+	w, err = writer.Create(t.Context(), tempPath(t, "none.mp4"), output)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	if err := w.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if err := w.Open(map[int]profile.Profile{0: audioStream(t)}); err == nil {
+	if err := w.Open(t.Context(), map[int]profile.Profile{0: audioStream(t)}); err == nil {
 		t.Fatal("Open: expected error for a closed writer")
 	}
 }
@@ -171,7 +171,7 @@ func TestCreate_OutputOpts(t *testing.T) {
 	output.Opts = json.RawMessage(`{"movflags":"faststart"}`)
 
 	path := tempPath(t, "out.mp4")
-	w, err := writer.Create(path, output, writer.WithProfile(0, audioStream(t)))
+	w, err := writer.Create(t.Context(), path, output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestCreate_OutputOpts_Invalid(t *testing.T) {
 	}
 	output.Opts = json.RawMessage(`{"not_a_real_mp4_option":"x"}`)
 
-	if _, err := writer.Create(tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t))); err == nil {
+	if _, err := writer.Create(t.Context(), tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t))); err == nil {
 		t.Fatal("Create: expected error for unrecognized output option")
 	}
 }
@@ -284,7 +284,7 @@ func TestNewWriter_NoStreams(t *testing.T) {
 	if buf.Len() != 0 {
 		t.Fatalf("NewWriter: wrote %d bytes before Open", buf.Len())
 	}
-	if err := w.Open(map[int]profile.Profile{0: audioStream(t)}); err != nil {
+	if err := w.Open(t.Context(), map[int]profile.Profile{0: audioStream(t)}); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	if err := w.Close(); err != nil {
@@ -314,7 +314,7 @@ func TestWriter_SampleAspectRatio(t *testing.T) {
 	}
 	for _, format := range []string{"mp4", "matroska"} {
 		path := tempPath(t, "out."+format)
-		w, err := writer.Create(path, profile.OutputWithName(format), writer.WithProfile(0, p))
+		w, err := writer.Create(t.Context(), path, profile.OutputWithName(format), writer.WithProfile(0, p))
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
@@ -328,7 +328,7 @@ func TestWriter_SampleAspectRatio(t *testing.T) {
 		if err := errors.Join(w.Encode(f), w.Close(), f.Close()); err != nil {
 			t.Fatal(err)
 		}
-		r, err := reader.Open(path)
+		r, err := reader.Open(t.Context(), path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -389,7 +389,7 @@ func TestWriter_EncodeFrame(t *testing.T) {
 	// header+trailer, so compare against that baseline to confirm frames
 	// actually contributed real packet data, not just a bigger header.
 	baselinePath := tempPath(t, "baseline.mp4")
-	baseline, err := writer.Create(baselinePath, output, writer.WithProfile(0, audioStream(t)))
+	baseline, err := writer.Create(t.Context(), baselinePath, output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("Create (baseline): %v", err)
 	}
@@ -402,7 +402,7 @@ func TestWriter_EncodeFrame(t *testing.T) {
 	}
 
 	path := tempPath(t, "out.mp4")
-	w, err := writer.Create(path, output, writer.WithProfile(0, audioStream(t)))
+	w, err := writer.Create(t.Context(), path, output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -484,7 +484,7 @@ func TestClose_Idempotent(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t)))
+	w, err := writer.Create(t.Context(), tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -559,7 +559,7 @@ func TestWriter_VideoTimestamps(t *testing.T) {
 
 	// Write two seconds of 25fps video
 	path := tempPath(t, "out.mp4")
-	w, err := writer.Create(path, profile.OutputWithName("mp4"), writer.WithProfile(0, p))
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("mp4"), writer.WithProfile(0, p))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -585,7 +585,7 @@ func TestWriter_VideoTimestamps(t *testing.T) {
 	}
 
 	// It's about two seconds long, with a frame every 40ms from the start
-	r, err := reader.Open(path)
+	r, err := reader.Open(t.Context(), path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -637,7 +637,7 @@ func TestCreate_ExistingFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, open := range []bool{false, true} {
-		w, err := writer.Create(path, profile.OutputWithName("mp4"))
+		w, err := writer.Create(t.Context(), path, profile.OutputWithName("mp4"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -645,7 +645,7 @@ func TestCreate_ExistingFile(t *testing.T) {
 			t.Errorf("the file changed: %v", err)
 		}
 		if open {
-			if err := w.Open(map[int]profile.Profile{0: audioStream(t)}); err != nil {
+			if err := w.Open(t.Context(), map[int]profile.Profile{0: audioStream(t)}); err != nil {
 				t.Error(err)
 			}
 		}
@@ -673,7 +673,7 @@ func TestCreate_Names(t *testing.T) {
 		"no slashes":  {"file:" + dir + "/a%20b#1.mp4", "a%20b#1.mp4"},
 		"with a host": {"file://localhost" + root + "/host.mp4", "host.mp4"},
 	} {
-		w, err := writer.Create(test.from, profile.OutputWithName("mp4"), writer.WithProfile(0, audioStream(t)))
+		w, err := writer.Create(t.Context(), test.from, profile.OutputWithName("mp4"), writer.WithProfile(0, audioStream(t)))
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -686,7 +686,7 @@ func TestCreate_Names(t *testing.T) {
 		}
 
 		// A reader opens the same name
-		r, err := reader.Open(test.from)
+		r, err := reader.Open(t.Context(), test.from)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -694,10 +694,10 @@ func TestCreate_Names(t *testing.T) {
 		r.Close()
 	}
 	for _, name := range []string{"file:///%zz.mp4", "file://" + root + "/take#2.mp4", "file://" + root + "/take?.mp4"} {
-		if _, err := writer.Create(name, profile.OutputWithName("mp4")); !errors.Is(err, gomedia.ErrBadParameter) {
+		if _, err := writer.Create(t.Context(), name, profile.OutputWithName("mp4")); !errors.Is(err, gomedia.ErrBadParameter) {
 			t.Errorf("%s: expected a bad parameter, got %v", name, err)
 		}
-		if _, err := reader.Open(name); !errors.Is(err, gomedia.ErrBadParameter) {
+		if _, err := reader.Open(t.Context(), name); !errors.Is(err, gomedia.ErrBadParameter) {
 			t.Errorf("%s: expected a bad parameter, got %v", name, err)
 		}
 	}
@@ -708,7 +708,7 @@ func TestCreate_Names(t *testing.T) {
 
 func TestOpen_Errors(t *testing.T) {
 	output := profile.OutputWithName("mp4")
-	w, err := writer.Create(tempPath(t, "out.mp4"), output)
+	w, err := writer.Create(t.Context(), tempPath(t, "out.mp4"), output)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -719,7 +719,7 @@ func TestOpen_Errors(t *testing.T) {
 		"nil video":      (*profile.VideoProfile)(nil),
 		"without codecs": new(profile.VideoProfile),
 	} {
-		if err := w.Open(map[int]profile.Profile{0: p}); !errors.Is(err, gomedia.ErrBadParameter) {
+		if err := w.Open(t.Context(), map[int]profile.Profile{0: p}); !errors.Is(err, gomedia.ErrBadParameter) {
 			t.Errorf("%s: expected a bad parameter, got %v", name, err)
 		}
 	}
@@ -729,11 +729,11 @@ func TestOpen_Errors(t *testing.T) {
 
 	// A file which can't be opened
 	for _, path := range []string{filepath.Join(t.TempDir(), "missing", "out.mp4"), t.TempDir()} {
-		other, err := writer.Create(path, output)
+		other, err := writer.Create(t.Context(), path, output)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := other.Open(map[int]profile.Profile{0: audioStream(t)}); err == nil {
+		if err := other.Open(t.Context(), map[int]profile.Profile{0: audioStream(t)}); err == nil {
 			t.Errorf("%q: expected an error", path)
 		}
 		if !other.Closed() {
@@ -822,8 +822,8 @@ func TestOpen_Concurrent(t *testing.T) {
 		streams := map[int]profile.Profile{0: audioStream(t)}
 		var wg sync.WaitGroup
 		for _, fn := range []func(){
-			func() { _ = w.Open(streams) },
-			func() { _ = w.Open(streams) },
+			func() { _ = w.Open(t.Context(), streams) },
+			func() { _ = w.Open(t.Context(), streams) },
 			func() { _ = w.Streams() },
 			func() { _ = w.Close() },
 		} {

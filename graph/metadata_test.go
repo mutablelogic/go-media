@@ -41,7 +41,7 @@ func Test_Run_vflip(t *testing.T) {
 	var images []image.Image
 	for _, text := range []string{"[in:v]vflip[out:0]", "[in:v]vflip,copy[out:0]"} {
 		g := graph.New()
-		r, err := reader.Open("../etc/test/sample.mp4")
+		r, err := reader.Open(t.Context(), "../etc/test/sample.mp4")
 		require.NoError(t, err)
 		_, err = g.AddSource("in", r)
 		require.NoError(t, err)

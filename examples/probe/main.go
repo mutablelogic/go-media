@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -29,7 +30,8 @@ func run() error {
 	if len(os.Args) != 2 {
 		return fmt.Errorf("usage: probe <file or URL>")
 	}
-	r, err := reader.Open(os.Args[1])
+	ctx := context.Background()
+	r, err := reader.Open(ctx, os.Args[1])
 	if err != nil {
 		return err
 	}

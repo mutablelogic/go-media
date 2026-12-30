@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -28,7 +29,8 @@ func run() error {
 	if len(os.Args) != 3 {
 		return fmt.Errorf("usage: artwork <file> <folder>")
 	}
-	r, err := reader.Open(os.Args[1])
+	ctx := context.Background()
+	r, err := reader.Open(ctx, os.Args[1])
 	if err != nil {
 		return err
 	}

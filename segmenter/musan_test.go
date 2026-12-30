@@ -145,7 +145,7 @@ func classify(t *testing.T, dir string, limit int, fn func(string, segmenter.Seg
 	for range runtime.NumCPU() {
 		wg.Go(func() {
 			for path := range ch {
-				seg, err := segmenter.Open(path, 16000,
+				seg, err := segmenter.Open(t.Context(), path, 16000,
 					segmenter.WithSegments(2*time.Second),
 					segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0),
 				)

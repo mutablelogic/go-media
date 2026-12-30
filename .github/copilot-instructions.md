@@ -54,8 +54,8 @@ Never run `go build`/`go test` directly without these vars (see Makefile's `CGO_
 Per-format demuxer tuning, and devices, are set with `reader.WithInput`:
 
 ```go
-r, err := reader.Open(url, reader.WithInput("s16le", "sample_rate=16000", "channels=1"))
-r, err := reader.Open(":0", reader.WithInput("avfoundation"))  // the first audio device on macOS
+r, err := reader.Open(ctx, url, reader.WithInput("s16le", "sample_rate=16000", "channels=1"))
+r, err := reader.Open(ctx, ":0", reader.WithInput("avfoundation"))  // the first audio device on macOS
 ```
 
 There is currently no automatic per-extension heuristic (e.g. auto-tuning MPEG-TS probing) - callers must pass the input format and options explicitly if a demuxer needs help.

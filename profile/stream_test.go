@@ -68,7 +68,7 @@ func writeSampleFile(t *testing.T, path string, artwork []byte) {
 		opts = append(opts, writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaArtwork, artwork)))
 	}
 
-	w, err := writer.Create(path, output, opts...)
+	w, err := writer.Create(t.Context(), path, output, opts...)
 	if err != nil {
 		t.Fatalf("writer.Create: %v", err)
 	}

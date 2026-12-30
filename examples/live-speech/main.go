@@ -36,8 +36,12 @@ func run() error {
 		return errors.New("usage: live-speech [-format avfoundation] <URL or device>")
 	}
 
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
+
 	// 16 kHz samples are what speech recognition needs
-	seg, err := segmenter.Open(flag.Arg(0), 16000,
+	seg, err := segmenter.Open(ctx, flag.Arg(0), 16000,
 		segmenter.WithReaderOpt(reader.WithInput(*format)),
 		segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0),
 	)
@@ -47,9 +51,6 @@ func run() error {
 	defer seg.Close()
 
 	// What was said until Ctrl-C is a segment too
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
-	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
 	fmt.Fprintln(os.Stderr, "Listening: Ctrl-C to stop")
 	if err := seg.Decode(ctx, func(s *segmenter.Segment) error {
 		if s.Class == segmenter.ClassSpeech {

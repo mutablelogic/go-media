@@ -25,7 +25,7 @@ func TestEncode_KeyframeInterval(t *testing.T) {
 	require.NoError(t, p.Set(profile.OptionFrameRate, 25))
 
 	path := filepath.Join(t.TempDir(), "a.mp4")
-	w, err := writer.Create(path, profile.OutputWithName("mp4"), writer.WithProfile(0, p))
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("mp4"), writer.WithProfile(0, p))
 	require.NoError(t, err)
 	for i := range 20 {
 		f, err := frame.NewVideoFrame(0)
