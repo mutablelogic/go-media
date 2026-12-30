@@ -267,7 +267,7 @@ func (w *Writer) Open(streams map[int]profile.Profile) error {
 			return gomedia.ErrBadParameter.Withf("stream %d: the id must be non-negative", id)
 		} else if isNil(p) {
 			return gomedia.ErrBadParameter.Withf("stream %d: the profile is nil", id)
-		} else if codec := p.Codec(); codec == nil || codec.Context() == nil {
+		} else if codec := p.Codec(); copied(p) == nil && (codec == nil || codec.Context() == nil) {
 			return gomedia.ErrBadParameter.Withf("stream %d: the profile has no codec", id)
 		}
 	}
@@ -309,6 +309,8 @@ func (w *Writer) Streams() map[int]profile.Profile {
 func (w *Writer) Encode(f frame.Frame) error {
 	if f == nil {
 		return gomedia.ErrBadParameter.With("nil frame")
+	} else if copied(w.streams[f.Stream()]) != nil {
+		return gomedia.ErrBadParameter.Withf("stream %d is copied, so it takes packets", f.Stream())
 	}
 	r, ok := w.resamplers[f.Stream()]
 	if !ok {
@@ -317,12 +319,50 @@ func (w *Writer) Encode(f frame.Frame) error {
 	return r.Process(f, w.Encoder.Encode)
 }
 
+// WritePacket writes a packet of a stream which is copied, without decoding it:
+// one whose profile is a reader's, from its Streams method, with the same id. A
+// packet of any other stream is left out, so it can be given to Reader.Decode, to
+// copy the streams which the writer has:
+//
+//	err := r.Decode(ctx, w.WritePacket, nil)
+//
+// The packet isn't changed. Its timestamps are in its reader's time base, and are
+// converted to the writer's.
+func (w *Writer) WritePacket(packet *ff.AVPacket) error {
+	if packet == nil {
+		return gomedia.ErrBadParameter.With("nil packet")
+	}
+	w.Lock()
+	source, open := copied(w.streams[packet.StreamIndex()]), w.header && w.output != nil
+	w.Unlock()
+	if !open {
+		return gomedia.ErrBadParameter.With("the writer isn't open")
+	} else if source == nil {
+		return nil
+	}
+
+	// Writing takes the packet's data, which a decoder may also need
+	clone := ff.AVCodec_packet_clone(packet)
+	if clone == nil {
+		return gomedia.ErrInternalError.With("failed to allocate packet")
+	}
+	defer ff.AVCodec_packet_free(clone)
+	if timebase := source.TimeBase(); timebase != nil {
+		clone.SetTimeBase(*timebase)
+	}
+	clone.SetPos(-1)
+	return w.writePacket(clone)
+}
+
 // Flush drains stream's resampler (if any) of any samples not yet forming a
 // full frame, then flushes the encoder. Resampler.Process(nil, ...) is
 // documented as a no-op for video/passthrough, so this only does real work
 // for audio. Safe to call more than once for the same stream - the encoder
 // returns io.EOF for a stream already flushed, rather than an error.
 func (w *Writer) Flush(stream int) error {
+	if copied(w.streams[stream]) != nil {
+		return nil
+	}
 	if r, ok := w.resamplers[stream]; ok {
 		if err := r.Process(nil, w.Encoder.Encode); err != nil {
 			return err
@@ -361,6 +401,12 @@ func (writer *Writer) open() (*Writer, error) {
 
 	for _, id := range ids {
 		profile := writer.streams[id]
+
+		// A reader's stream has its packets copied, without an encoder
+		if source := copied(profile); source != nil {
+			result = errors.Join(result, writer.copyStream(id, source))
+			continue
+		}
 
 		// Create stream
 		stream := ff.AVFormat_new_stream(writer.output, profile.Codec().Context())
@@ -622,6 +668,63 @@ func (w *Writer) writePacket(packet *ff.AVPacket) error {
 		}
 	}
 	return ff.AVFormat_interleaved_write_frame(w.output, packet)
+}
+
+// copied returns the reader's stream which a profile is, whose packets are
+// copied, or nil for one which is encoded
+func copied(p profile.Profile) *profile.StreamProfile {
+	source, _ := p.(*profile.StreamProfile)
+	return source
+}
+
+// copyStream adds a stream for the packets of a reader's stream, with its codec
+// parameters, tags and disposition
+func (w *Writer) copyStream(id int, source *profile.StreamProfile) error {
+	format, par := w.output.Output(), source.Par()
+	if ff.AVFormat_query_codec(format, par.CodecID(), ff.FF_COMPLIANCE_EXPERIMENTAL) == 0 {
+		return gomedia.ErrBadParameter.Withf("stream %d: %s can't have %v", id, w.format.Format, par.CodecID())
+	}
+	stream := ff.AVFormat_new_stream(w.output, nil)
+	if stream == nil {
+		return gomedia.ErrInternalError.Withf("failed to allocate stream %d", id)
+	}
+	stream.SetId(id)
+	w.index[id] = stream.Index()
+	if err := ff.AVCodec_parameters_copy(stream.CodecPar(), par); err != nil {
+		return err
+	}
+	if !keepTag(format, par) {
+		stream.CodecPar().SetCodecTag(0)
+	}
+	stream.SetSampleAspectRatio(par.SampleAspectRatio())
+	stream.SetAvgFrameRate(source.FrameRate())
+	stream.SetDisposition(source.Disposition())
+	if timebase := source.TimeBase(); timebase != nil {
+		stream.SetTimeBase(*timebase)
+	}
+
+	// The stream owns its tags
+	tags := ff.AVUtil_dict_alloc()
+	for _, tag := range source.Metadata() {
+		if err := ff.AVUtil_dict_set(tags, tag.Key(), tag.Value(), ff.AV_DICT_NONE); err != nil {
+			ff.AVUtil_dict_free(tags)
+			return err
+		}
+	}
+	stream.SetMetadata(tags)
+	return nil
+}
+
+// keepTag returns whether a stream's codec tag, such as MP4's "hvc1", is one
+// which the format has for its codec. Otherwise the format chooses its own.
+func keepTag(format *ff.AVOutputFormat, par *ff.AVCodecParameters) bool {
+	tables := format.CodecTags()
+	for _, table := range tables {
+		if table.ID(par.CodecTag()) == par.CodecID() {
+			return true
+		}
+	}
+	return len(tables) == 0
 }
 
 // dictFromOpts unmarshals a JSON object of output options into an AVDictionary

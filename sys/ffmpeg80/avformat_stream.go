@@ -115,6 +115,17 @@ func (ctx *AVStream) SetSampleAspectRatio(aspect AVRational) {
 	ctx.sample_aspect_ratio = C.struct_AVRational(aspect)
 }
 
+// AvgFrameRate returns the average frame rate, or 0:1 when it isn't known
+func (ctx *AVStream) AvgFrameRate() AVRational {
+	return AVRational(ctx.avg_frame_rate)
+}
+
+// SetAvgFrameRate sets the average frame rate, which a muxer such as
+// Matroska's writes
+func (ctx *AVStream) SetAvgFrameRate(rate AVRational) {
+	ctx.avg_frame_rate = C.struct_AVRational(rate)
+}
+
 func (ctx *AVStream) Duration() int64 {
 	return int64(ctx.duration)
 }
