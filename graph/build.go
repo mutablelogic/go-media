@@ -164,7 +164,11 @@ func (b *build) try(v *schema.Validation, node string, fn func() error) {
 
 // alloc allocates a filter for a node in a graph, without initializing it
 func (b *build) alloc(graph *ff.AVFilterGraph, node, filter, name string) (*ff.AVFilterContext, error) {
-	ctx := ff.AVFilterGraph_alloc_filter(graph, ff.AVFilter_get_by_name(filter), name)
+	f, err := getFilter(filter)
+	if err != nil {
+		return nil, err
+	}
+	ctx := ff.AVFilterGraph_alloc_filter(graph, f, name)
 	if ctx == nil {
 		return nil, fmt.Errorf("unable to allocate filter %q", filter)
 	}

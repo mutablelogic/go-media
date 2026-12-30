@@ -26,6 +26,8 @@ func Filters() []schema.Filter {
 		filter := ff.AVFilter_iterate(&opaque)
 		if filter == nil {
 			break
+		} else if crashes(filter.Name()) {
+			continue
 		}
 		result = append(result, newFilter(filter))
 	}
@@ -161,4 +163,22 @@ func newPads(pads []ff.AVFilterPad) []schema.FilterPad {
 		result = append(result, schema.FilterPad{Name: pad.Name, Type: media})
 	}
 	return result
+}
+
+// getFilter returns FFmpeg's filter with a name
+func getFilter(name string) (*ff.AVFilter, error) {
+	if filter := ff.AVFilter_get_by_name(name); filter == nil {
+		return nil, gomedia.ErrNotFound.Withf("filter %q isn't built in", name)
+	} else if crashes(name) {
+		return nil, gomedia.ErrNotFound.Withf("filter %q needs FFmpeg 9", name)
+	} else {
+		return filter, nil
+	}
+}
+
+// crashes returns true for a filter which crashes when it's freed before
+// it's linked, as FFmpeg 8's blackdetect_vulkan does: it reads its input
+// without checking there is one. FFmpeg 9 has libavfilter 12.
+func crashes(name string) bool {
+	return name == "blackdetect_vulkan" && ff.AVFilter_version()>>16 < 12
 }

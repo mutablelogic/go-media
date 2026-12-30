@@ -85,6 +85,19 @@ func Test_Filter_missing(t *testing.T) {
 }
 
 // Every default and every named value of every filter is one which can be set
+// FFmpeg 8's crashes when it's freed before it's linked
+func Test_Filter_blackdetectVulkan(t *testing.T) {
+	listed := slices.ContainsFunc(graph.Filters(), func(f schema.Filter) bool {
+		return f.Name == "blackdetect_vulkan"
+	})
+	_, err := graph.Filter("blackdetect_vulkan")
+	if listed {
+		assert.NoError(t, err)
+	} else {
+		assert.ErrorIs(t, err, gomedia.ErrNotFound)
+	}
+}
+
 func Test_Filter_values(t *testing.T) {
 	for _, f := range graph.Filters() {
 		filter, err := graph.Filter(f.Name)
