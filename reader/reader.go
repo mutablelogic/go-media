@@ -39,8 +39,8 @@ type Reader struct {
 // available yet, such as from a capture device
 const retryDelay = 5 * time.Millisecond
 
-// maxFrameRate is the least frame rate which isn't taken as one, when it's
-// also what the stream's timebase counts
+// maxFrameRate is the least frame rate of a device which isn't taken as one,
+// when it's also what the stream's timebase counts
 const maxFrameRate = 1000
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -251,23 +251,33 @@ func (r *Reader) FrameRate(stream int) ff.AVRational {
 	if ctx == nil {
 		return ff.AVUtil_rational(0, 1)
 	}
-	asked := ff.AVUtil_rational(0, 1)
+	guess := ff.AVFormat_guess_frame_rate(r.input, ctx)
 	if r.IsDevice() {
+		asked := ff.AVUtil_rational(0, 1)
 		if value, err := ff.AVUtil_opt_get(unsafe.Pointer(r.input), "framerate", ff.AV_OPT_SEARCH_CHILDREN); err == nil && value != "" {
 			if rate, err := ff.AVUtil_parse_video_rate(value); err == nil {
 				asked = rate
 			}
 		}
+		guess = deviceFrameRate(guess, ctx.TimeBase(), asked)
 	}
-	return frameRate(ff.AVFormat_guess_frame_rate(r.input, ctx), ctx.TimeBase(), asked)
+	if known(guess) {
+		return guess
+	}
+	return ff.AVUtil_rational(0, 1)
 }
 
-// frameRate returns the rate which FFmpeg guessed for a stream, or the one
-// which was asked for, when it's close to it, as the guess is from a few
-// frames, or there's no guess. FFmpeg's is the stream's timebase when it hasn't
-// read enough frames, as a camera's are large. It's 0:1 when there's neither.
-func frameRate(guess, timebase, asked ff.AVRational) ff.AVRational {
-	known := func(r ff.AVRational) bool { return r.Num() > 0 && r.Den() > 0 }
+// known returns true if a frame rate or timebase is set
+func known(r ff.AVRational) bool {
+	return r.Num() > 0 && r.Den() > 0
+}
+
+// deviceFrameRate returns the rate which FFmpeg guessed for a device's stream,
+// or the one which was asked for, when it's close to it, as the guess is from a
+// few frames, or there's no guess. FFmpeg's is the stream's timebase when it
+// hasn't read enough frames, as a camera's are large. It's 0:1 when there's
+// neither.
+func deviceFrameRate(guess, timebase, asked ff.AVRational) ff.AVRational {
 	rate := 0.0
 	if known(guess) {
 		rate = ff.AVUtil_rational_q2d(guess)
