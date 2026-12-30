@@ -783,3 +783,18 @@ func Test_avcodec_parameters_sample_aspect_ratio(t *testing.T) {
 		t.Logf("SAR %d/%d: %s", tc.num, tc.den, retrieved.String())
 	}
 }
+
+func Test_avcodec_parameters_SetExtraData(t *testing.T) {
+	par := AVCodec_parameters_alloc()
+	if par == nil {
+		t.Fatal("no parameters")
+	}
+	defer AVCodec_parameters_free(par)
+	for _, data := range []string{"first", "the second", ""} {
+		if err := par.SetExtraData([]byte(data)); err != nil {
+			t.Fatal(err)
+		} else if size := int(par.extradata_size); size != len(data) {
+			t.Errorf("%q: size is %d", data, size)
+		}
+	}
+}

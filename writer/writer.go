@@ -528,10 +528,21 @@ func (writer *Writer) open() (*Writer, error) {
 	// needs its own attached-pic stream, and chapters their own array on
 	// the container, so neither belongs in the metadata dict)
 	var chapters []gomedia.Chapter
+	var attached int
 	for _, entry := range writer.metadata {
 		// Ogg has artwork as a tag
 		if entry.Key() == gomedia.MetaArtwork && isOgg(writer.output.Output()) {
 			if err := writer.addOggPicture(entry.Bytes()); err != nil {
+				ff.AVUtil_dict_free(metadata)
+				return nil, errors.Join(err, writer.close())
+			}
+			continue
+		}
+
+		// Matroska has artwork as an attached file
+		if entry.Key() == gomedia.MetaArtwork && writer.format.Format == "matroska" {
+			attached++
+			if err := writer.attachPicture(entry.Bytes(), attached); err != nil {
 				ff.AVUtil_dict_free(metadata)
 				return nil, errors.Join(err, writer.close())
 			}
@@ -896,6 +907,46 @@ func flacPicture(data []byte) (string, error) {
 		block = binary.BigEndian.AppendUint32(block, uint32(v))
 	}
 	return base64.StdEncoding.EncodeToString(append(block, data...)), nil
+}
+
+// attachPicture adds artwork to a Matroska file, as an attached file. The first is
+// "cover", which is the name players look for, and FFmpeg only reads these types of
+// image as artwork.
+func (w *Writer) attachPicture(data []byte, n int) error {
+	if _, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil {
+		return gomedia.ErrBadParameter.Withf("failed to decode artwork image: %w", err)
+	}
+	mimetype := http.DetectContentType(data)
+	ext, exists := map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif"}[mimetype]
+	if !exists {
+		return gomedia.ErrBadParameter.Withf("matroska can't have %s artwork: it can be JPEG, PNG or GIF", mimetype)
+	}
+	name := "cover"
+	if n > 1 {
+		name = fmt.Sprintf("cover-%d", n)
+	}
+
+	stream := ff.AVFormat_new_stream(w.output, nil)
+	if stream == nil {
+		return gomedia.ErrInternalError.With("failed to allocate stream for artwork")
+	}
+	stream.CodecPar().SetCodecType(ff.AVMEDIA_TYPE_ATTACHMENT)
+	stream.CodecPar().SetCodecID(codecFromImageData(data))
+	if err := stream.CodecPar().SetExtraData(data); err != nil {
+		return err
+	}
+
+	// The stream owns its tags
+	tags := ff.AVUtil_dict_alloc()
+	if err := errors.Join(
+		ff.AVUtil_dict_set(tags, "filename", name+ext, ff.AV_DICT_NONE),
+		ff.AVUtil_dict_set(tags, "mimetype", mimetype, ff.AV_DICT_NONE),
+	); err != nil {
+		ff.AVUtil_dict_free(tags)
+		return err
+	}
+	stream.SetMetadata(tags)
+	return nil
 }
 
 // Detect codec ID from image data using content type detection

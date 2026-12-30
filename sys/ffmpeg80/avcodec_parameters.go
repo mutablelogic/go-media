@@ -13,7 +13,9 @@ import (
 /*
 #cgo pkg-config: libavcodec libavutil
 #include <libavcodec/avcodec.h>
+#include <errno.h>
 #include <libavutil/display.h>
+#include <libavutil/mem.h>
 #include <libavutil/opt.h>
 #include <string.h>
 
@@ -35,6 +37,22 @@ static int display_matrix(const AVCodecParameters *par, int32_t *matrix) {
 	}
 	memcpy(matrix, sd->data, 9 * sizeof(int32_t));
 	return 1;
+}
+
+// set_extradata replaces the extra data of codec parameters with a copy, which
+// has the padding FFmpeg needs
+static int set_extradata(AVCodecParameters *par, const void *data, int size) {
+	uint8_t *copy = NULL;
+	if (size > 0) {
+		if ((copy = av_mallocz((size_t)size + AV_INPUT_BUFFER_PADDING_SIZE)) == NULL) {
+			return AVERROR(ENOMEM);
+		}
+		memcpy(copy, data, size);
+	}
+	av_freep(&par->extradata);
+	par->extradata = copy;
+	par->extradata_size = size;
+	return 0;
 }
 */
 import "C"
@@ -385,4 +403,20 @@ func (ctx *AVCodecParameters) SetColorPrimaries(primaries AVColorPrimaries) {
 // Video only
 func (ctx *AVCodecParameters) SetColorTransfer(transfer AVColorTransferCharacteristic) {
 	ctx.color_trc = C.enum_AVColorTransferCharacteristic(transfer)
+}
+
+// SetExtraData replaces the extra data, such as a codec's headers or the contents
+// of an attachment, with a copy
+func (ctx *AVCodecParameters) SetExtraData(data []byte) error {
+	if len(data) > math.MaxInt32-int(C.AV_INPUT_BUFFER_PADDING_SIZE) {
+		return errors.New("the extra data is too large")
+	}
+	var ptr unsafe.Pointer
+	if len(data) > 0 {
+		ptr = unsafe.Pointer(&data[0])
+	}
+	if ret := C.set_extradata((*C.AVCodecParameters)(ctx), ptr, C.int(len(data))); ret < 0 {
+		return AVError(ret)
+	}
+	return nil
 }

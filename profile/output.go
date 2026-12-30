@@ -179,7 +179,7 @@ func (o *Output) SupportsArtwork() bool {
 		return false
 	}
 	switch o.ctx.Name() {
-	case "mp3", "mp4", "ipod", "f4v", "flac", "ogg", "oga", "ogv", "opus", "spx", "wtv":
+	case "mp3", "mp4", "ipod", "f4v", "flac", "matroska", "ogg", "oga", "ogv", "opus", "spx", "wtv":
 		return true
 	case "aiff":
 		var opts map[string]any

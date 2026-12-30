@@ -90,7 +90,9 @@ func TestOutput_Supports(t *testing.T) {
 	assert.False(t, profile.OutputWithName("nothing").Supports(aac))
 	assert.Equal(t, profile.Audio, aac.Type())
 	assert.True(t, profile.OutputWithName("mp3").SupportsArtwork())
-	assert.False(t, profile.OutputWithName("matroska").SupportsArtwork())
+	assert.True(t, profile.OutputWithName("matroska").SupportsArtwork())
+	assert.False(t, profile.OutputWithName("webm").SupportsArtwork())
+	assert.False(t, profile.OutputWithName("asf").SupportsArtwork())
 	aiff := profile.OutputWithName("aiff")
 	assert.False(t, aiff.SupportsArtwork())
 	for _, on := range []any{true, 1, "1"} {
