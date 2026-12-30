@@ -305,9 +305,18 @@ func (c *AVCodec) Capabilities() AVCodecCap {
 	return AVCodecCap(c.capabilities)
 }
 
+// supported returns the list of what a codec supports, or nil if it isn't limited
+func (c *AVCodec) supported(config C.enum_AVCodecConfig) unsafe.Pointer {
+	var list unsafe.Pointer
+	if C.avcodec_get_supported_config(nil, (*C.struct_AVCodec)(c), config, 0, &list, nil) < 0 {
+		return nil
+	}
+	return list
+}
+
 func (c *AVCodec) SupportedFramerates() []AVRational {
 	var result []AVRational
-	ptr := unsafe.Pointer(c.supported_framerates)
+	ptr := c.supported(C.AV_CODEC_CONFIG_FRAME_RATE)
 	if ptr == nil {
 		return nil
 	}
@@ -324,7 +333,7 @@ func (c *AVCodec) SupportedFramerates() []AVRational {
 
 func (c *AVCodec) SampleFormats() []AVSampleFormat {
 	var result []AVSampleFormat
-	ptr := unsafe.Pointer(c.sample_fmts)
+	ptr := c.supported(C.AV_CODEC_CONFIG_SAMPLE_FORMAT)
 	if ptr == nil {
 		return nil
 	}
@@ -341,7 +350,7 @@ func (c *AVCodec) SampleFormats() []AVSampleFormat {
 
 func (c *AVCodec) PixelFormats() []AVPixelFormat {
 	var result []AVPixelFormat
-	ptr := unsafe.Pointer(c.pix_fmts)
+	ptr := c.supported(C.AV_CODEC_CONFIG_PIX_FORMAT)
 	if ptr == nil {
 		return nil
 	}
@@ -358,7 +367,7 @@ func (c *AVCodec) PixelFormats() []AVPixelFormat {
 
 func (c *AVCodec) SupportedSamplerates() []int {
 	var result []int
-	ptr := unsafe.Pointer(c.supported_samplerates)
+	ptr := c.supported(C.AV_CODEC_CONFIG_SAMPLE_RATE)
 	if ptr == nil {
 		return nil
 	}
@@ -392,7 +401,7 @@ func (c *AVCodec) Profiles() []AVProfile {
 
 func (c *AVCodec) ChannelLayouts() []AVChannelLayout {
 	var result []AVChannelLayout
-	ptr := unsafe.Pointer(c.ch_layouts)
+	ptr := c.supported(C.AV_CODEC_CONFIG_CHANNEL_LAYOUT)
 	if ptr == nil {
 		return nil
 	}

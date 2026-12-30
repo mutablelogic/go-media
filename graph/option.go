@@ -259,6 +259,11 @@ func (o *option) defaultText(values []schema.FilterValue) string {
 			return floatText(min(max(float64(v), o.Min()), o.Max()), 64)
 		}
 		return text
+	case ff.AVRational:
+		// Such as 0/0, which FFmpeg 9 has for "not set"
+		if v.Den() == 0 {
+			return ""
+		}
 	case int64:
 		for _, value := range values {
 			if value.Value == v {

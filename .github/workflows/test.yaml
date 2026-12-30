@@ -132,3 +132,42 @@ jobs:
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: make test
+
+  # With the FFmpeg which Linux distributions have, linked dynamically, and
+  # installed as the README says: version 8 on Ubuntu and Fedora, and 9 on Arch.
+  # The segmenter isn't tested, as they don't have libfvad. Fedora's FFmpeg is
+  # without some of the codecs the tests use, so they're only built and linked
+  packages:
+    name: Packages (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:26.04
+            install: >-
+              apt-get update && apt-get install -y ca-certificates build-essential pkg-config
+              libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev
+              libswresample-dev libswscale-dev
+          - image: fedora:44
+            install: dnf install -y tar gzip gcc pkg-config ffmpeg-free-devel
+            args: -run ^$
+          - image: archlinux:latest
+            install: pacman -Syu --noconfirm gcc pkgconf ffmpeg
+    steps:
+      - name: Install FFmpeg
+        run: ${{ matrix.install }}
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.x"
+
+      - name: Run tests
+        run: |
+          pkg-config --modversion libavcodec
+          go test ${{ matrix.args }} . ./log ./sys/ffmpeg80 ./profile ./reader ./writer ./frame ./thumbnailer ./graph/...
