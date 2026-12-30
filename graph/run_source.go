@@ -44,6 +44,7 @@ type sourcePad struct {
 	rate     ff.AVRational // Of video's frames, or 0/1 when it isn't known
 	clock    *clock        // The source's
 	next     int64         // When the last frame ends, in the timebase
+	upright  bool          // The graph turns its frames, so their display matrix isn't theirs
 	closed   bool
 }
 
@@ -69,7 +70,7 @@ var nanoseconds = ff.AVUtil_rational(1, int(time.Second))
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *clock) *source {
+func newSource(b *build, n *Node, shared *clock) *source {
 	s := &source{node: n, pads: make(map[int]*sourcePad), frames: make(chan frame.Frame, maxFrames), stop: func() {}}
 	s.start = math.MaxInt64
 	s.clock = new(clock)
@@ -81,12 +82,12 @@ func newSource(n *Node, sources map[schema.Pad]*ff.AVFilterContext, shared *cloc
 	}
 	unknown := false // Whether a stream doesn't say when it starts
 	for _, pad := range n.outputs {
-		ctx := sources[pad.Pad]
+		ctx := b.sources[pad.Pad]
 		if ctx == nil {
 			continue
 		}
 		index, _ := pad.Pad.Index()
-		s.pads[index] = &sourcePad{pad: pad.Pad, ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index), clock: s.clock}
+		s.pads[index] = &sourcePad{pad: pad.Pad, ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index), clock: s.clock, upright: b.upright[pad.Pad] != nil}
 		if !n.reader.HasStartTime(index) {
 			unknown = true
 		} else if start := n.reader.StartTime(index); start < s.start {
@@ -275,6 +276,10 @@ func (p *sourcePad) prepare(f *ff.AVFrame) error {
 		return changed("size", fmt.Sprintf("%dx%d", f.Width(), f.Height()), fmt.Sprintf("%dx%d", link.Width(), link.Height()))
 	} else if got, want := f.PixFmt(), link.PixelFormat(); got != want {
 		return changed("pixel format", ff.AVUtil_get_pix_fmt_name(got), ff.AVUtil_get_pix_fmt_name(want))
+	}
+
+	if p.upright {
+		ff.AVUtil_frame_remove_side_data(f, ff.AV_FRAME_DATA_DISPLAYMATRIX)
 	}
 
 	// The decoder's estimate, or when it has none, the end of the last frame

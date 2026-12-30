@@ -22,13 +22,15 @@ import (
 // build is an FFmpeg graph of a graph's nodes: a buffer source for each
 // source pad which is linked, a filter for each filter node, and a buffer
 // sink for each target pad which is linked. A source pad with more than one
-// link has a "split" or "asplit" after it. When it's to run, a filter with no
+// link has a "split" or "asplit" after it, and one whose video is stored turned
+// or mirrored has filters which undo that before it. When it's to run, a filter with no
 // inputs has a graph of its own, and buffer sources in this one.
 type build struct {
 	graph      *ff.AVFilterGraph
 	generators map[string]*generator              // Each filter node's which has no inputs
 	filters    map[string]*ff.AVFilterContext     // Each filter node's
 	sources    map[schema.Pad]*ff.AVFilterContext // Each source pad's
+	upright    map[schema.Pad]*ff.AVFilterContext // After those whose video is turned
 	sinks      map[schema.Pad]*ff.AVFilterContext // Each target pad's
 	targets    map[schema.Pad]*encoding           // Each target pad's, for a writer
 	links      []buildLink                        // For each of the graph's
@@ -38,7 +40,7 @@ type build struct {
 // buildLink is where a link is in the FFmpeg graph
 type buildLink struct {
 	link    schema.Link
-	source  *ff.AVFilterContext // The buffer source, when a split comes after it
+	source  *ff.AVFilterContext // What a split comes after, when there is one
 	from    *ff.AVFilterContext
 	fromPad uint
 	to      *ff.AVFilterContext
@@ -81,6 +83,7 @@ func newBuild(s *state, threads int, check bool, v *schema.Validation) *build {
 		generators: make(map[string]*generator),
 		filters:    make(map[string]*ff.AVFilterContext),
 		sources:    make(map[schema.Pad]*ff.AVFilterContext),
+		upright:    make(map[schema.Pad]*ff.AVFilterContext),
 		sinks:      make(map[schema.Pad]*ff.AVFilterContext),
 		targets:    make(map[schema.Pad]*encoding),
 		nodes:      make(map[unsafe.Pointer]string),
@@ -229,7 +232,10 @@ func (b *build) addNodes(s *state, check bool, v *schema.Validation) {
 			b.try(v, link.From.Node, func() error {
 				ctx, err := b.source(from, pad)
 				b.sources[link.From] = ctx
-				return err
+				if err != nil {
+					return err
+				}
+				return b.addUpright(from, pad, ctx)
 			})
 		}
 		if to := s.nodes[link.To.Node]; to.node.Type == schema.NodeTarget {
@@ -335,7 +341,11 @@ func (b *build) addLinks(s *state, v *schema.Validation) {
 		l := buildLink{link: link}
 		b.try(v, link.From.Node, func() error {
 			// From a filter, a buffer source, or its split
-			if ctx := b.sources[link.From]; ctx == nil {
+			ctx := b.sources[link.From]
+			if upright := b.upright[link.From]; upright != nil {
+				ctx = upright
+			}
+			if ctx == nil {
 				index, _ := link.From.Index()
 				l.from, l.fromPad = b.filters[link.From.Node], uint(index)
 			} else if count[link.From] == 1 {
@@ -365,8 +375,7 @@ func (b *build) addLinks(s *state, v *schema.Validation) {
 	}
 }
 
-// split returns a filter which copies a buffer source's frames to a number
-// of outputs
+// split returns a filter which copies a source's frames to a number of outputs
 func (b *build) split(s *state, pad schema.Pad, source *ff.AVFilterContext, outputs uint) (*ff.AVFilterContext, error) {
 	p, err := s.nodes[pad.Node].output(pad)
 	if err != nil {

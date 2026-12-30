@@ -21,7 +21,15 @@ import "C"
 // TYPES
 
 type (
-	AVFrame C.struct_AVFrame
+	AVFrame             C.struct_AVFrame
+	AVFrameSideDataType C.enum_AVFrameSideDataType
+)
+
+////////////////////////////////////////////////////////////////////////////////
+// CONSTANTS
+
+const (
+	AV_FRAME_DATA_DISPLAYMATRIX AVFrameSideDataType = C.AV_FRAME_DATA_DISPLAYMATRIX
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -188,6 +196,17 @@ func AVUtil_frame_copy_props(dst, src *AVFrame) error {
 		return ret
 	}
 	return nil
+}
+
+// AVUtil_frame_has_side_data returns whether a frame has side data of a type
+func AVUtil_frame_has_side_data(frame *AVFrame, t AVFrameSideDataType) bool {
+	return C.av_frame_get_side_data((*C.AVFrame)(frame), C.enum_AVFrameSideDataType(t)) != nil
+}
+
+// AVUtil_frame_remove_side_data removes the side data of a type from a frame,
+// if it has any
+func AVUtil_frame_remove_side_data(frame *AVFrame, t AVFrameSideDataType) {
+	C.av_frame_remove_side_data((*C.AVFrame)(frame), C.enum_AVFrameSideDataType(t))
 }
 
 ////////////////////////////////////////////////////////////////////////////////

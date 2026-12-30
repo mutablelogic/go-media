@@ -110,6 +110,9 @@ func (g *Graph) Nodes() []*Node {
 // streams, by index, or those chosen with WithStreams. A pad may also be "v"
 // or "a", for the first of its video or audio streams. The reader is closed
 // with the graph, unless there's an error.
+//
+// Video which is stored turned or mirrored, such as by a phone, is turned to be
+// as it's displayed, before any filter, unless WithoutRotation is given.
 func (g *Graph) AddSource(name string, r *reader.Reader, opts ...SourceOpt) (*Node, error) {
 	if r == nil {
 		return nil, gomedia.ErrBadParameter.Withf("%s: the reader is nil", name)
@@ -122,7 +125,7 @@ func (g *Graph) AddSource(name string, r *reader.Reader, opts ...SourceOpt) (*No
 	}
 	n := &Node{reader: r}
 	return g.add(schema.NewSource(name), n, func() (err error) {
-		n.live, n.shared = o.live || r.IsDevice(), o.shared
+		n.live, n.shared, n.stored = o.live || r.IsDevice(), o.shared, o.stored
 		n.outputs, err = sourcePads(name, r, o)
 		return err
 	})

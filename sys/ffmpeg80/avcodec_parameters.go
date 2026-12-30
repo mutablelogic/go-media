@@ -15,6 +15,7 @@ import (
 #include <libavcodec/avcodec.h>
 #include <libavutil/display.h>
 #include <libavutil/opt.h>
+#include <string.h>
 
 // display_rotation returns the rotation of the display matrix in the side
 // data of codec parameters, in degrees counterclockwise, and sets ok when
@@ -23,6 +24,17 @@ static double display_rotation(const AVCodecParameters *par, int *ok) {
 	const AVPacketSideData *sd = av_packet_side_data_get(par->coded_side_data, par->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
 	*ok = sd != NULL && sd->size >= 9 * sizeof(int32_t);
 	return *ok ? av_display_rotation_get((const int32_t *)sd->data) : 0;
+}
+
+// display_matrix copies the display matrix in the side data of codec
+// parameters, and returns zero when there's none
+static int display_matrix(const AVCodecParameters *par, int32_t *matrix) {
+	const AVPacketSideData *sd = av_packet_side_data_get(par->coded_side_data, par->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+	if (sd == NULL || sd->size < 9 * sizeof(int32_t)) {
+		return 0;
+	}
+	memcpy(matrix, sd->data, 9 * sizeof(int32_t));
+	return 1;
 }
 */
 import "C"
@@ -300,6 +312,15 @@ func (ctx *AVCodecParameters) DisplayRotation() (float64, bool) {
 	var ok C.int
 	rotation := float64(C.display_rotation((*C.AVCodecParameters)(ctx), &ok))
 	return rotation, ok != 0 && !math.IsNaN(rotation)
+}
+
+// DisplayMatrix returns the display matrix of the parameters, which is 3x3, by
+// row, and transforms a decoded picture to be displayed, or false when they
+// have none
+func (ctx *AVCodecParameters) DisplayMatrix() ([9]int32, bool) {
+	var matrix [9]int32
+	ok := C.display_matrix((*C.AVCodecParameters)(ctx), (*C.int32_t)(unsafe.Pointer(&matrix[0])))
+	return matrix, ok != 0
 }
 
 func (ctx *AVCodecParameters) SampleAspectRatio() AVRational {
