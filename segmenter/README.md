@@ -38,7 +38,7 @@ for speech recognition, and classify sound.
 
 The segmenter uses cgo, and links FFmpeg and [libfvad](https://github.com/dpirch/libfvad)
 as static libraries, which the Makefile downloads and builds into
-`build/install`, with their pkg-config files. See the [requirements](../README.md#requirements)
+`build/install`, with their pkg-config files. See the [requirements](../docs/building.md#requirements)
 for the tools you need to build them. Then:
 
 ```bash

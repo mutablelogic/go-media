@@ -1,0 +1,174 @@
+# Building the Libraries
+
+`make` builds FFmpeg, Chromaprint, libexif, LibRaw, libheif and libfvad from source, for when they
+can't be installed: see the [README](../README.md#using-it). Each release also has them built already, as
+[images](#library-images) and [archives](#library-archives).
+
+## Requirements
+
+You'll need a C/C++ toolchain, `pkg-config`, `cmake` and `nasm`, plus the codec libraries you want support for -
+FFmpeg's own configure step and libheif's CMake step both auto-detect optional codecs via
+`pkg-config`, so anything not installed is simply compiled out rather than causing a build
+failure. The exception is libplacebo, FFmpeg's GPU video rendering filter, which is only
+enabled with `make FFMPEG_LIBPLACEBO=1`, as the libplacebo which Debian trixie and Ubuntu 25.10
+have doesn't build with FFmpeg 8. dav1d, the AV1 decoder, is only enabled from version 1.0.0,
+which FFmpeg 8 needs, so an older one, such as Ubuntu 22.04's, is compiled out.
+
+**macOS (Homebrew):**
+
+```bash
+# Basic dependencies (required)
+brew install pkg-config cmake nasm curl freetype lame opus libvorbis libvpx x264 x265 zvbi
+
+# Recommended, for HEIF/AVIF decoding (libde265, aom, dav1d)
+brew install libde265 aom dav1d jpeg
+
+# Optional: homebrew-ffmpeg tap for more FFmpeg codecs
+brew tap homebrew-ffmpeg/ffmpeg
+brew install homebrew-ffmpeg/ffmpeg/ffmpeg \
+  --with-fdk-aac --with-libbluray --with-libsoxr --with-libvidstab \
+  --with-libvmaf --with-openh264 --with-openjpeg --with-rav1e \
+  --with-srt --with-svt-av1 --with-webp --with-xvid --with-zimg
+```
+
+**Debian/Ubuntu:**
+
+```bash
+apt install pkg-config cmake nasm curl build-essential \
+  libfreetype-dev libmp3lame-dev libopus-dev libvorbis-dev libvpx-dev \
+  libx264-dev libx265-dev libnuma-dev libzvbi-dev \
+  libde265-dev libaom-dev aom-tools libdav1d-dev
+```
+
+On Ubuntu 26.04, `libaom-dev` needs `aom-tools` too, or libheif's configure stops at `AOM::aomdec`.
+
+**Fedora:**
+
+```bash
+dnf install pkg-config cmake nasm curl freetype-devel lame-devel opus-devel \
+  libvorbis-devel libvpx-devel x264-devel x265-devel numactl-devel zvbi-devel \
+  libde265-devel libaom-devel dav1d-devel
+```
+
+**Vulkan Hardware Support (Linux):**
+
+```bash
+# Debian/Ubuntu
+apt install libvulkan-dev
+
+# Fedora
+dnf install vulkan-loader-devel
+```
+
+FFmpeg 8.1 needs Vulkan 1.3.277 or later. An older one, such as Ubuntu 24.04's 1.3.275, is compiled out.
+
+## Building
+
+```bash
+git clone https://github.com/mutablelogic/go-media
+cd go-media
+make
+```
+
+The static libraries and their pkg-config files are installed in `build/install`. `make ffmpeg` builds only
+FFmpeg, and there's a target for each of the others: `chromaprint`, `libexif`, `libraw`, `libheif` and
+`libfvad`. To build with them, in this module or your own:
+
+```bash
+export PKG_CONFIG_PATH="<go-media>/build/install/lib/pkgconfig"
+export CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
+go build ./...
+```
+
+Go's build cache doesn't notice when the libraries change, such as from Homebrew's FFmpeg to this one, so run
+`go clean -cache` after changing them.
+
+FFmpeg is built under the GPL by default. `make FFMPEG_LICENSE=lgpl` builds it under the LGPL, without x264
+and x265: see [Licenses](licenses.md).
+
+## Testing
+
+```bash
+make test             # Build all C deps and run the full Go test suite
+make test-ffmpeg      # sys/<ffmpeg version>, reader, writer, frame, thumbnailer, graph
+make test-chromaprint # sys/chromaprint
+make test-exif        # sys/libexif
+make test-raw         # sys/libraw
+make test-heif        # sys/libheif
+make test-libfvad     # sys/libfvad, segmenter
+make test-musan       # Classify the MUSAN corpus with the segmenter (downloads 11GB)
+make test-profile     # the go-media package, profile/...
+make test-examples    # Build the examples, and run those which need no hardware
+make test-linkcheck   # Run a program which is linked with every library
+```
+
+## Library Images
+
+Each release publishes images of the libraries go-media links with, for amd64 and arm64,
+so a project which uses go-media can build on them rather than building FFmpeg and the other
+libraries itself. There are two images for each FFmpeg license: `gpl` (with x264, x265 and the
+other encoders, as the Makefile builds by default) and `lgpl` (decoders, without the libraries
+FFmpeg only allows in a GPL build):
+
+| Image | Contents |
+| --- | --- |
+| `ghcr.io/mutablelogic/go-media:<version>-<license>-dev` | Debian with the libraries in `/opt/go-media`, their headers and pkg-config files, and the tools to build with them, but no Go |
+| `ghcr.io/mutablelogic/go-media:<version>-<license>-runtime` | Debian slim, with only the packages a program linked with the libraries needs to run |
+
+The runtime images are built again each week, for Debian's security updates. A project builds
+with its own version of Go on the dev image, and runs on the runtime image:
+
+```dockerfile
+ARG GO_MEDIA_VERSION=v1.11.6
+
+FROM golang:1.27-trixie AS go
+FROM ghcr.io/mutablelogic/go-media:${GO_MEDIA_VERSION}-lgpl-dev AS builder
+COPY --from=go /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:${PATH}
+WORKDIR /usr/src/app
+COPY . .
+RUN go build -o /usr/local/bin/app ./cmd/app
+
+FROM ghcr.io/mutablelogic/go-media:${GO_MEDIA_VERSION}-lgpl-runtime
+COPY --from=builder /usr/local/bin/app /usr/local/bin/app
+ENTRYPOINT [ "/usr/local/bin/app" ]
+```
+
+The dev image sets `PKG_CONFIG_PATH` to `/opt/go-media/lib/pkgconfig`, and the cgo flags
+the libraries need. The Debian packages each image installs are listed by
+[etc/docker/packages.sh](../etc/docker/packages.sh). To build the images locally, for this
+machine's architecture:
+
+```bash
+make docker-dev FFMPEG_LICENSE=lgpl       # tags ghcr.io/mutablelogic/go-media:<version>-lgpl-dev
+make docker-runtime FFMPEG_LICENSE=lgpl   # tags ghcr.io/mutablelogic/go-media:<version>-lgpl-runtime
+```
+
+## Library Archives
+
+To build outside a container, such as in CI, each release also has the libraries as archives,
+with their headers, pkg-config files and stamps:
+
+| Archive | Built on | What they link with |
+| --- | --- | --- |
+| `go-media-<version>-<license>-linux-amd64.tar.gz`, `...-linux-arm64.tar.gz` | Debian trixie, from the dev image | The Debian packages in `debian-packages.txt` |
+| `go-media-<version>-<license>-darwin-arm64.tar.gz` | macOS with Homebrew | The Homebrew formulae in `Brewfile` |
+| `go-media-<version>-<license>-windows-amd64.zip` | MSYS2's UCRT64 | UCRT64's toolchain, `libde265`, `aom` and `dav1d` |
+
+Unpack one into `build/install`, so `make` doesn't build the libraries again, or anywhere else,
+as the pkg-config files are relative to where they are. Then install what they link with, and
+build with them:
+
+```bash
+mkdir -p build/install
+tar -xzf go-media-1.11.6-lgpl-darwin-arm64.tar.gz -C build/install
+brew bundle --file build/install/Brewfile    # or on Debian: apt install $(cat build/install/debian-packages.txt)
+
+export PKG_CONFIG_PATH="$PWD/build/install/lib/pkgconfig"
+export CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
+go build ./...
+```
+
+On Linux, the libraries need a glibc as new as Debian trixie's; on another distribution, the
+dev image is the better choice. `make libraries-archive` packages the libraries the same way, on
+any platform.
