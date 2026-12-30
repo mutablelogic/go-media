@@ -20,16 +20,6 @@ import (
 //////////////////////////////////////////////////////////////////////////////
 // HELPERS
 
-type artworkMeta struct {
-	data []byte
-}
-
-func (a artworkMeta) Key() string        { return gomedia.MetaArtwork }
-func (a artworkMeta) Value() string      { return "" }
-func (a artworkMeta) Bytes() []byte      { return a.data }
-func (a artworkMeta) Image() image.Image { return nil }
-func (a artworkMeta) Any() any           { return a.data }
-
 func testJPEG(t *testing.T) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
@@ -75,7 +65,7 @@ func writeSampleFile(t *testing.T, path string, artwork []byte) {
 
 	opts := []writer.Opt{writer.WithProfile(0, audioTestProfile(t))}
 	if artwork != nil {
-		opts = append(opts, writer.WithMetadata(artworkMeta{data: artwork}))
+		opts = append(opts, writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaArtwork, artwork)))
 	}
 
 	w, err := writer.Create(path, output, opts...)

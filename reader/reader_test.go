@@ -123,18 +123,6 @@ func sampleFilePath(t *testing.T) string {
 	return path
 }
 
-// artworkMeta is a minimal gomedia.Metadata implementation carrying artwork
-// (image) data under the gomedia.MetaArtwork key.
-type artworkMeta struct {
-	data []byte
-}
-
-func (a artworkMeta) Key() string        { return gomedia.MetaArtwork }
-func (a artworkMeta) Value() string      { return "" }
-func (a artworkMeta) Bytes() []byte      { return a.data }
-func (a artworkMeta) Image() image.Image { return nil }
-func (a artworkMeta) Any() any           { return a.data }
-
 func testJPEG(t *testing.T) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
@@ -162,7 +150,7 @@ func writeSampleFileWithArtwork(t *testing.T, path string, artwork []byte) {
 
 	w, err := writer.Create(path, output,
 		writer.WithProfile(0, audioProfile(t)),
-		writer.WithMetadata(artworkMeta{data: artwork}),
+		writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaArtwork, artwork)),
 	)
 	if err != nil {
 		t.Fatalf("writer.Create: %v", err)
@@ -192,18 +180,6 @@ func writeSampleFileWithArtwork(t *testing.T, path string, artwork []byte) {
 	}
 }
 
-// chapterMeta is a minimal gomedia.Metadata implementation carrying a
-// gomedia.Chapter under the gomedia.MetaChapter key.
-type chapterMeta struct {
-	chapter gomedia.Chapter
-}
-
-func (c chapterMeta) Key() string        { return gomedia.MetaChapter }
-func (c chapterMeta) Value() string      { return c.chapter.Metadata["title"] }
-func (c chapterMeta) Bytes() []byte      { return nil }
-func (c chapterMeta) Image() image.Image { return nil }
-func (c chapterMeta) Any() any           { return c.chapter }
-
 // writeSampleFileWithChapters is like writeSampleFile, but also embeds
 // chapter markers as container metadata, for round-tripping through
 // Metadata().
@@ -217,7 +193,7 @@ func writeSampleFileWithChapters(t *testing.T, path string, chapters []gomedia.C
 
 	opts := []writer.Opt{writer.WithProfile(0, audioProfile(t))}
 	for _, chapter := range chapters {
-		opts = append(opts, writer.WithMetadata(chapterMeta{chapter: chapter}))
+		opts = append(opts, writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaChapter, chapter)))
 	}
 
 	w, err := writer.Create(path, output, opts...)
