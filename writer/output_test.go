@@ -1,6 +1,7 @@
 package writer_test
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -55,6 +56,13 @@ func TestCreate_OutputOptions(t *testing.T) {
 	err = write(t, filepath.Join(dir, "a.mp4"), output)
 	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
 	assert.ErrorContains(t, err, "hls_time")
+
+	// Something after the options
+	for _, opts := range []string{`{"movflags":"faststart"} junk`, `{"movflags":"faststart"}{}`} {
+		output = profile.OutputWithName("mp4")
+		output.Opts = json.RawMessage(opts)
+		assert.ErrorIs(t, write(t, filepath.Join(dir, "a.mp4"), output), gomedia.ErrBadParameter)
+	}
 }
 
 // The last tag with a key is the one which is written

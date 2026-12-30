@@ -640,6 +640,9 @@ func dictFromOpts(raw json.RawMessage) (*ff.AVDictionary, error) {
 	if err := decoder.Decode(&opts); err != nil {
 		ff.AVUtil_dict_free(dict)
 		return nil, gomedia.ErrBadParameter.Withf("invalid output options: %w", err)
+	} else if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		ff.AVUtil_dict_free(dict)
+		return nil, gomedia.ErrBadParameter.With("invalid output options: there's more after them")
 	}
 
 	for key, value := range opts {

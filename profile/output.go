@@ -116,6 +116,9 @@ func (o *Output) Set(name string, value any) error {
 		if err := json.Unmarshal(o.Opts, &opts); err != nil {
 			return gomedia.ErrBadParameter.Withf("invalid output options: %w", err)
 		}
+		if opts == nil { // They're "null"
+			opts = make(map[string]json.RawMessage)
+		}
 	}
 	if value == nil {
 		delete(opts, name)

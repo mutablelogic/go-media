@@ -57,6 +57,12 @@ func TestOutput_Set(t *testing.T) {
 	require.NoError(t, output.Set("hls_list_size", nil))
 	assert.Empty(t, output.Opts)
 
+	// Options which are null in JSON
+	require.NoError(t, json.Unmarshal([]byte(`{"format":"hls","options":null}`), output))
+	output.Opts = json.RawMessage("null")
+	require.NoError(t, output.Set("hls_time", 2))
+	assert.JSONEq(t, `{"hls_time":2}`, string(output.Opts))
+
 	// A format which isn't there
 	assert.Error(t, profile.OutputWithName("nothing").Set("a", 1))
 }
