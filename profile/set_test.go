@@ -94,6 +94,21 @@ func TestProfile_SetTypes(t *testing.T) {
 		assert.Error(t, audio.Set(profile.OptionAudioBitrate, value), "%v", value)
 		assert.Error(t, audio.Set(profile.OptionSampleRate, value), "%v", value)
 	}
+
+	// A number which is too large isn't another number
+	for _, value := range []any{uint64(1<<32 + 64), int64(1 << 31), uint64(math.MaxUint64)} {
+		assert.Error(t, video.Set(profile.OptionWidth, value), "%v", value)
+		assert.Error(t, video.Set(profile.OptionHeight, value), "%v", value)
+		assert.Error(t, audio.Set(profile.OptionSampleRate, value), "%v", value)
+	}
+	for _, value := range []any{int64(math.MaxInt64), uint64(1 << 63), uint64(math.MaxUint64)} {
+		assert.Error(t, video.Set(profile.OptionVideoBitrate, value), "%v", value)
+		assert.Error(t, audio.Set(profile.OptionAudioBitrate, value), "%v", value)
+	}
+	for _, value := range []any{-25, 0, -0.5, math.NaN(), math.Inf(1), "25", true} {
+		assert.Error(t, video.Set(profile.OptionFrameRate, value), "%v", value)
+	}
+	assert.Equal(t, ff.AVUtil_rational(1, 64), *video.TimeBase())
 	for _, name := range []string{
 		profile.OptionPixelFormat, profile.OptionSampleAspectRatio, profile.OptionColorSpace, profile.OptionVideoProfile,
 	} {

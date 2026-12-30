@@ -3,6 +3,7 @@ package profile
 import (
 	"encoding/json"
 	"errors"
+	"math"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -203,7 +204,7 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 		// Set the option value
 		switch name {
 		case OptionVideoBitrate:
-			r.Bitrate, err = optionUint(name, value)
+			r.Bitrate, err = optionUint(name, value, math.MaxInt64)
 		case OptionVideoProfile:
 			// Some encoders (e.g. libx264, libx265) expose "profile" only as
 			// their own private string option rather than the generic
@@ -216,9 +217,9 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 				opts[name] = value
 			}
 		case OptionWidth:
-			r.Width, err = optionUint(name, value)
+			r.Width, err = optionUint(name, value, math.MaxInt32)
 		case OptionHeight:
-			r.Height, err = optionUint(name, value)
+			r.Height, err = optionUint(name, value, math.MaxInt32)
 		case OptionPixelFormat:
 			r.PixelFormat, err = optionString(name, value)
 		case OptionFrameRate:
