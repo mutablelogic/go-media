@@ -135,7 +135,7 @@ func (r *StreamProfile) UnmarshalJSON(data []byte) error {
 		r.metadata = metadataFromList(meta.Metadata)
 	}
 
-	var par ff.AVCodecParameters
+	par := newPar()
 	par.SetCodecType(ff.AVMediaType(meta.Type))
 
 	if meta.Codec != nil {
@@ -198,6 +198,7 @@ func (r *StreamProfile) UnmarshalJSON(data []byte) error {
 				par.SetSampleAspectRatio(sar)
 			}
 		}
+		_ = v.Color.set(&par)
 		if v.Profile != nil && r.codec != nil {
 			if id, err := resolveProfileID(r.codec, *v.Profile); err == nil {
 				par.SetProfile(id)

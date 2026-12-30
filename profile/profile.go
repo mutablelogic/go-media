@@ -48,6 +48,8 @@ type ProfileMetaVideo struct {
 
 	// Width of a pixel over its height; "1/1", "4/3"
 	SampleAspectRatio *string `json:"sample_aspect_ratio,omitempty"`
+
+	Color
 }
 
 // ProfileMetaStream holds the fields specific to a stream already discovered
@@ -109,6 +111,22 @@ func NewProfileMeta(p Profile) *ProfileMeta {
 
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// newPar returns codec parameters with FFmpeg's defaults. Those of some fields
+// aren't zero: a level of zero is one which was asked for, and a color space of
+// zero is RGB. The pixel or sample format is zero, which is yuv420p or u8, until
+// it's set.
+func newPar() ff.AVCodecParameters {
+	par := ff.AVCodec_parameters_alloc()
+	if par == nil {
+		panic("unable to allocate codec parameters")
+	}
+	defer ff.AVCodec_parameters_free(par)
+	par.SetPixelFormat(0)
+
+	// It has no memory of its own
+	return *par
+}
 
 // populateProfileMetaStream fills in meta's Stream block, plus its
 // Audio/Video block derived from the stream's demuxed codec parameters (a
@@ -222,6 +240,8 @@ func profileMetaVideoFromPar(par *ff.AVCodecParameters, codec *ff.AVCodec) *Prof
 	if v := par.SampleAspectRatio(); v.Num() > 0 && v.Den() > 0 {
 		meta.SampleAspectRatio = types.Ptr(fmt.Sprintf("%d/%d", v.Num(), v.Den()))
 	}
+	meta.Color = colorFromPar(par)
+
 	// FrameRate is deliberately left nil: AVCodecParameters has no frame
 	// rate field of its own (it's a stream-level property), and a demuxed
 	// stream's timebase is just the container's native clock granularity,
@@ -250,4 +270,9 @@ const (
 	OptionFrameRate    = "frame_rate"
 
 	OptionSampleAspectRatio = "sample_aspect_ratio"
+
+	OptionColorSpace     = "color_space"
+	OptionColorRange     = "color_range"
+	OptionColorPrimaries = "color_primaries"
+	OptionColorTransfer  = "color_transfer"
 )

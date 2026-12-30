@@ -47,6 +47,7 @@ func NewVideoProfile(codec string) (*VideoProfile, error) {
 			Name:  encoder.Name(),
 			codec: encoder,
 			opts:  optionsForCodec(encoder),
+			par:   newPar(),
 		},
 	}
 
@@ -83,6 +84,7 @@ func (r *VideoProfile) UnmarshalJSON(data []byte) error {
 	}
 	r.codec = encoder
 	r.opts = optionsForCodec(encoder)
+	r.par = newPar()
 
 	return r.setPar()
 }
@@ -130,7 +132,7 @@ func (r VideoProfile) Options() json.RawMessage {
 // that setting an option of either doesn't change the other
 func (r *VideoProfile) Clone() (*VideoProfile, error) {
 	clone := *r
-	clone.par = ff.AVCodecParameters{}
+	clone.par = newPar()
 	if err := clone.setPar(); err != nil {
 		return nil, err
 	}
@@ -178,6 +180,8 @@ func (r *VideoProfileMeta) Set(name string, value any) error {
 			r.FrameRate = nil
 		case OptionSampleAspectRatio:
 			r.SampleAspectRatio = nil
+		case OptionColorSpace, OptionColorRange, OptionColorPrimaries, OptionColorTransfer:
+			*r.Color.option(name) = nil
 		default:
 			delete(opts, name)
 		}
@@ -215,6 +219,13 @@ func (r *VideoProfileMeta) Set(name string, value any) error {
 				}
 			}
 			r.SampleAspectRatio = types.Ptr(ratio)
+		case OptionColorSpace, OptionColorRange, OptionColorPrimaries, OptionColorTransfer:
+			color := r.Color
+			*color.option(name) = types.Ptr(value.(string))
+			if err := color.set(&r.par); err != nil {
+				return err
+			}
+			r.Color = color
 		default:
 			opts[name] = value
 		}
@@ -286,6 +297,11 @@ func (r *VideoProfileMeta) setPar() error {
 		}
 	}
 	r.par.SetSampleAspectRatio(sar)
+
+	// Color
+	if err := r.Color.set(&r.par); err != nil {
+		return err
+	}
 
 	// Frame rate: the timebase is the reciprocal of the frame rate, in the
 	// same way an audio profile's timebase is the reciprocal of its sample

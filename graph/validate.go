@@ -25,7 +25,8 @@ import (
 // opens it, and may read some of it, as adding the filter does. A source whose
 // reader is being read is a problem.
 //
-// Frames are converted to the pixel or sample format of a target's profile.
+// Frames are converted to the pixel or sample format of a target's profile, and
+// to the color space and range which it sets.
 // Its size, frame rate, sample rate and channel layout are those which the
 // graph produces, or it's a problem.
 func (g *Graph) Validate() (*schema.Validation, error) {
