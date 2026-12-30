@@ -51,6 +51,44 @@ tone -hz 440 -length 5s tone.flac
 `slideshow` and `record` use `libx264`, which needs FFmpeg built with it. Otherwise, choose
 another codec, such as `-codec mpeg4`.
 
+## Segmenting Audio
+
+These use the [segmenter](../segmenter/README.md):
+
+| Example | What it does |
+| --- | --- |
+| [split-silence](split-silence/main.go) | Splits a recording at its silences, as WAV files |
+| [split-times](split-times/main.go) | Cuts near given times, or at chapters, at the closest silence |
+| [speech-chunks](speech-chunks/main.go) | Cuts speech at its pauses into 16 kHz chunks of up to 30 seconds, for speech recognition |
+| [classify](classify/main.go) | Prints when there's speech, music, silence or other sound |
+| [segment-raw](segment-raw/main.go) | Segments raw samples from standard input, as they arrive |
+
+```bash
+split-silence etc/test/jfk.wav parts
+split-times etc/test/jfk.wav parts 5s
+speech-chunks etc/test/jfk.wav chunks
+classify etc/test/jfk.wav
+pcm etc/test/jfk.wav | segment-raw
+```
+
+## Scenes and Thumbnails
+
+These use the thumbnailer:
+
+| Example | What it does |
+| --- | --- |
+| [poster](poster/main.go) | Saves the picture which best represents a video |
+| [contact-sheet](contact-sheet/main.go) | Makes one picture with thumbnails of a video, and their times |
+| [scenes](scenes/main.go) | Prints the scenes, and their best frames' measurements, as JSON |
+| [frame-at](frame-at/main.go) | Saves the picture at a time |
+
+```bash
+poster etc/test/sample.mp4 poster.jpg
+contact-sheet -columns 3 etc/test/sample.mp4 sheet.jpg
+scenes etc/test/sample.mp4
+frame-at -width 640 etc/test/sample.mp4 2.5s picture.jpg
+```
+
 ## Discovery and Devices
 
 | Example | What it does |

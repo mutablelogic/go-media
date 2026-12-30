@@ -1,0 +1,94 @@
+// speech-chunks cuts a recording at its pauses, into chunks of up to 30 seconds
+// of 16 kHz samples, as speech recognition needs. Silence and music are left out.
+//
+//	speech-chunks <recording> <folder>
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"time"
+
+	// Packages
+	frame "github.com/mutablelogic/go-media/frame"
+	log "github.com/mutablelogic/go-media/log"
+	profile "github.com/mutablelogic/go-media/profile"
+	segmenter "github.com/mutablelogic/go-media/segmenter"
+	writer "github.com/mutablelogic/go-media/writer"
+)
+
+func main() {
+	log.SetLevel(slog.LevelError)
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+const (
+	sampleRate = 16000
+	maxLength  = 30 * time.Second
+)
+
+func run() error {
+	if len(os.Args) != 3 {
+		return errors.New("usage: speech-chunks <recording> <folder>")
+	}
+
+	// The mode detects voices, so a pause is found when there's noise in it
+	seg, err := segmenter.Open(os.Args[1], sampleRate,
+		segmenter.WithSegments(maxLength),
+		segmenter.WithMode(segmenter.ModeVADAggressive, 0, 0),
+	)
+	if err != nil {
+		return err
+	}
+	defer seg.Close()
+	if err := os.MkdirAll(os.Args[2], 0o755); err != nil {
+		return err
+	}
+
+	// A chunk's start is what to add to the times which speech recognition gives
+	n := 0
+	return seg.Decode(context.Background(), func(s *segmenter.Segment) error {
+		if s.Class != segmenter.ClassSpeech {
+			return nil
+		}
+		n++
+		path := filepath.Join(os.Args[2], fmt.Sprintf("chunk-%03d.wav", n))
+		fmt.Printf("%s: %.2fs to %.2fs\n", path, s.Start.Seconds(), (s.Start + s.Duration).Seconds())
+		return writeWAV(path, s.Samples, sampleRate)
+	})
+}
+
+// writeWAV writes mono samples as a 16-bit WAV file
+func writeWAV(path string, samples []float32, rate int) error {
+	p, err := profile.NewAudioProfile("pcm_s16le")
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(
+		p.Set(profile.OptionSampleRate, rate),
+		p.Set(profile.OptionSampleFormat, "s16"),
+		p.Set(profile.OptionChannelLayout, "mono"),
+	); err != nil {
+		return err
+	}
+	audio, err := frame.NewAudioFrame(0)
+	if err != nil {
+		return err
+	}
+	defer audio.Close()
+	if err := audio.FromFloat32(samples, rate, 1); err != nil {
+		return err
+	}
+	w, err := writer.Create(path, profile.OutputWithName("wav"), writer.WithProfile(0, p))
+	if err != nil {
+		return err
+	}
+	return errors.Join(w.Encode(audio), w.Close())
+}

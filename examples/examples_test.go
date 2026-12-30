@@ -304,3 +304,77 @@ func Test_Record(t *testing.T) {
 	r := check(t, path, 2*time.Second, "mpeg4", "aac")
 	assert.Greater(t, r.Duration(), time.Second)
 }
+
+func Test_SplitSilence(t *testing.T) {
+	dir := t.TempDir()
+	assert.Contains(t, run(t, "split-silence", media+"jfk.wav", dir), "0.00s to 2.30s")
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, files, 3)
+	check(t, filepath.Join(dir, "part-001.wav"), 2300*time.Millisecond, "pcm_s16le")
+}
+
+func Test_SpeechChunks(t *testing.T) {
+	dir := t.TempDir()
+	assert.Contains(t, run(t, "speech-chunks", media+"jfk.wav", dir), "chunk-003.wav")
+	check(t, filepath.Join(dir, "chunk-001.wav"), 5*time.Second, "pcm_s16le")
+}
+
+func Test_SplitTimes(t *testing.T) {
+	dir := t.TempDir()
+	run(t, "split-times", media+"jfk.wav", dir, "5s")
+	first := open(t, filepath.Join(dir, "part-001.wav"))
+	defer first.Close()
+	second := open(t, filepath.Join(dir, "part-002.wav"))
+	defer second.Close()
+	assert.InDelta(t, 5, first.Duration().Seconds(), 1)
+	assert.InDelta(t, 11, (first.Duration() + second.Duration()).Seconds(), 0.05)
+
+	// It has no chapters
+	assert.Error(t, command(t, "split-times", media+"jfk.wav", dir).Run())
+}
+
+func Test_Classify(t *testing.T) {
+	assert.Regexp(t, `0\.00s to +\d\.\d\ds  speech\n.*  silence\n`, run(t, "classify", media+"jfk.wav"))
+}
+
+func Test_SegmentRaw(t *testing.T) {
+	cmd := command(t, "segment-raw")
+	cmd.Stdin = bytes.NewReader([]byte(run(t, "pcm", media+"jfk.wav")))
+	out, err := cmd.Output()
+	require.NoError(t, err)
+	assert.Regexp(t, `^ +0\.00s +\d\.\d\ds  speech +peak 0\.\d\d\n`, string(out))
+}
+
+func Test_Poster(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "poster.jpg")
+	run(t, "poster", "-width", "320", media+"sample.mp4", path)
+	size(t, path, 320, 180)
+}
+
+func Test_FrameAt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "frame.jpg")
+	run(t, "frame-at", media+"sample.mp4", "2.5s", path)
+	size(t, path, 1280, 720)
+	assert.Error(t, command(t, "frame-at", media+"sample.mp4", "1h", path).Run())
+}
+
+func Test_Scenes(t *testing.T) {
+	var scenes []struct {
+		Duration   float64 `json:"duration"`
+		Transition string  `json:"transition"`
+		Best       struct {
+			Score float64 `json:"score"`
+		} `json:"best"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(run(t, "scenes", media+"sample.mp4")), &scenes))
+	require.Len(t, scenes, 1)
+	assert.Equal(t, "start", scenes[0].Transition)
+	assert.Greater(t, scenes[0].Best.Score, 0.0)
+}
+
+func Test_ContactSheet(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sheet.jpg")
+	run(t, "contact-sheet", "-n", "4", "-columns", "2", "-width", "160", media+"sample.mp4", path)
+	size(t, path, 8+2*(160+8), 8+2*(90+20+8))
+}

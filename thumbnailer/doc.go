@@ -8,4 +8,7 @@
 // to find where scenes change. A thumbnail is then the best frame of a
 // scene, and thumbnails are chosen from different scenes which don't look
 // alike.
+//
+// The examples folder has programs which save a poster, a contact sheet, a list
+// of scenes, and the frame at a time.
 package thumbnailer
