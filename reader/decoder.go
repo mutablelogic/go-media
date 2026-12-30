@@ -43,6 +43,7 @@ type Decoder struct {
 	include map[int]bool
 	options map[int][]string // codec options for each stream, as key=value
 	codecs  map[int]*ff.AVCodecContext
+	window  *window     // The part of the file to pass on, or nil for all of it
 	invalid map[int]int // packets in a row which each stream's codec rejected as invalid data
 }
 
@@ -96,6 +97,13 @@ func (d *Decoder) Remove(stream int) {
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS - used by Reader.Decode
+
+// has returns whether a stream is decoded
+func (d *Decoder) has(stream int) bool {
+	d.RLock()
+	defer d.RUnlock()
+	return d.include[stream]
+}
 
 // open allocates and opens a codec context for each stream registered with
 // Add, using that stream's own codec parameters and timebase.
@@ -263,6 +271,15 @@ func (d *Decoder) decodeFrame(ctx *ff.AVCodecContext, stream int, packet *ff.AVP
 		}
 		raw.SetTimeBase(ctx.TimeBase())
 
+		if d.window != nil {
+			part, err := d.window.frame(f, raw)
+			if err != nil {
+				return err
+			} else if part == nil {
+				continue
+			}
+			f = part
+		}
 		err := d.fn(f)
 		f.Close()
 		if err != nil {

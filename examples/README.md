@@ -32,6 +32,7 @@ cat etc/test/sample.mp3 | stdin
 | --- | --- |
 | [transcode](transcode/main.go) | Converts a file, with a choice of codecs, bitrate and size |
 | [remux](remux/main.go) | Changes a file's container, such as MP4 to MKV, without encoding it again |
+| [trim](trim/main.go) | Copies part of a file, without encoding it again |
 | [tag](tag/main.go) | Sets a file's tags and artwork, copying the rest, and replaces the file |
 | [extract-audio](extract-audio/main.go) | Writes a video's sound as M4A, with its tags and artwork |
 | [slideshow](slideshow/main.go) | Makes a video from pictures, which are Go images |
@@ -40,11 +41,14 @@ cat etc/test/sample.mp3 | stdin
 ```bash
 transcode -width 640 etc/test/sample.mp4 small.mkv
 remux etc/test/sample.mp4 sample.mkv
+trim film.mp4 clip.mp4 1m30s 2m
 tag -artwork cover.jpg song.mp3 title="A Song" artist="Someone" comment=
 extract-audio etc/test/sample_with_artwork.mp4 sound.m4a
 slideshow -each 2s slides.mp4 etc/test/sample.jpg etc/test/sample.png
 tone -hz 440 -length 5s tone.flac
 ```
+
+`trim` starts video at the keyframe at or before the time, and prints when that is.
 
 `tag` leaves a file as it was when its format can't have a tag.
 
@@ -113,7 +117,6 @@ live-overlay out.mp4 avfoundation 1: avfoundation 0:0         # macOS
 - `receive` ends when nothing arrives for `-timeout`, as UDP has no end. It carries on when a sender
   restarts
 - The first Ctrl-C completes the output, and may wait for the input. A second ends the program
-- `send` can't be stopped with Ctrl-C while it connects to a server which doesn't answer
 - `hls` and `live-overlay` use `libx264` too
 
 ## Graphs

@@ -99,6 +99,26 @@ frame, or both. Either function can return `io.EOF` to stop early, which isn't a
 - `WithInput("", "rw_timeout=10000000")` returns an error when a network stream sends nothing for ten
   seconds, while it's being opened as well. It's in microseconds, and is `timeout` for RTSP and UDP
 
+### Part of a File
+
+`WithRange` reads between two times from the start of the file. Zero is the start of the file for the
+first, and its end for the second:
+
+```go
+func clip(ctx context.Context, r *reader.Reader, decoder *reader.Decoder) error {
+	return r.Decode(ctx, nil, decoder, reader.WithRange(90*time.Second, 2*time.Minute))
+}
+```
+
+- Timestamps start at zero. For the times in the file, add the start of the range
+- With only a decoder, it starts with the first frame at or after the time, and audio is cut to the
+  sample
+- With a function for packets, it all starts at the video keyframe at or before the time, as video can't
+  be decoded without it. That can be several seconds earlier. `KeyframeBefore` returns when it is, which
+  is then what to add
+- Packets end in the order they're decoded, so a few pictures may be shown just after the end
+- The input needs to be one which can seek, unless it's read from its start for the first time
+
 ## Packets
 
 A packet is a piece of one stream as it's stored, still encoded: usually one picture, or a few

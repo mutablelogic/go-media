@@ -245,6 +245,55 @@ func Test_Remux(t *testing.T) {
 	assert.Contains(t, run(t, "remux", media+"sample_with_artwork.mp4", filepath.Join(dir, "artwork.mov")), "Artwork is left out")
 }
 
+func Test_Trim(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "source.mkv")
+	video, err := profile.NewVideoProfile("mpeg4")
+	require.NoError(t, err)
+	require.NoError(t, video.Set(profile.OptionKeyframeInterval, 50))
+	audio, err := profile.NewAudioProfile("aac")
+	require.NoError(t, err)
+	chapter := func(title string, start, end time.Duration) gomedia.Metadata {
+		return gomedia.NewMetadata(gomedia.MetaChapter, gomedia.Chapter{
+			Start: start * time.Second, End: end * time.Second, Metadata: map[string]string{"title": title},
+		})
+	}
+	w, err := writer.Create(t.Context(), source, profile.OutputWithName("matroska"), writer.WithMetadata(
+		gomedia.NewMetadata("title", "A Title"), chapter("one", 0, 3), chapter("two", 3, 6), chapter("three", 6, 8), chapter("four", 8, 10),
+	))
+	require.NoError(t, err)
+	g := graph.New()
+	defer g.Close()
+	_, err = g.AddTarget("out", w, graph.WithProfile(video), graph.WithProfile(audio))
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("testsrc2=size=128x96:rate=25:duration=10[out:0];sine=duration=10[out:1]"))
+	require.NoError(t, g.Run(t.Context()))
+
+	// It starts at the keyframe, which the chapters are moved by
+	path := filepath.Join(dir, "clip.mkv")
+	assert.Equal(t, "Starts at 4s\n", run(t, "trim", source, path, "5s", "7s"))
+	r := check(t, path, 3*time.Second, "mpeg4", "aac")
+	assert.Equal(t, "A Title", r.Metadata("title")[0].Value())
+	var chapters []gomedia.Chapter
+	for _, meta := range r.Metadata(gomedia.MetaChapter) {
+		chapters = append(chapters, meta.Any().(gomedia.Chapter))
+	}
+	require.Len(t, chapters, 2)
+	assert.Equal(t, []any{"two", time.Duration(0), 2 * time.Second}, []any{chapters[0].Metadata["title"], chapters[0].Start, chapters[0].End})
+	assert.Equal(t, []any{"three", 2 * time.Second, 3 * time.Second}, []any{chapters[1].Metadata["title"], chapters[1].Start, chapters[1].End})
+
+	// To the end
+	assert.Equal(t, "Starts at 8s\n", run(t, "trim", source, path, "9s"))
+	assert.Len(t, check(t, path, 2*time.Second, "mpeg4", "aac").Metadata(gomedia.MetaChapter), 1)
+
+	// Nothing is written when the times are wrong
+	path = filepath.Join(dir, "nothing.mp4")
+	for _, times := range [][]string{{"2s", "1s"}, {"1m"}, {"nine"}} {
+		assert.Error(t, command(t, "trim", append([]string{source, path}, times...)...).Run(), times)
+	}
+	assert.NoFileExists(t, path)
+}
+
 // A file isn't written over itself
 func Test_SameFile(t *testing.T) {
 	data, err := os.ReadFile(media + "sample.mp4")
@@ -267,7 +316,7 @@ func Test_SameFile(t *testing.T) {
 	stored := filepath.Join(t.TempDir(), "graph.json")
 	require.NoError(t, os.WriteFile(stored, []byte(`{"nodes":[{"type":"source","name":"in"},{"type":"target","name":"out"}],"links":[{"from":"in:v","to":"out:0"}]}`), 0o600))
 	for _, args := range [][]string{
-		{"remux", url, path}, {"transcode", path, url}, {"scale", "-codec", "mpeg4", url, path}, {"scale", "-codec", "mpeg4", path, url},
+		{"remux", url, path}, {"trim", path, path, "0s"}, {"trim", url, path, "0s"}, {"transcode", path, url}, {"scale", "-codec", "mpeg4", url, path}, {"scale", "-codec", "mpeg4", path, url},
 		{"concat", "-codec", "mpeg4", path, media + "rotated.mp4", url}, {"watermark", "-codec", "mpeg4", "-logo", media + "sample.png", url, path},
 		{"picture-in-picture", "-codec", "mpeg4", media + "rotated.mp4", url, path}, {"mix", url, path, path}, {"waveform", "-codec", "mpeg4", url, path},
 		{"graph-json", stored, "in=" + path, "out=" + path}, {"graph-json", stored, "in=" + url, "out=" + path},

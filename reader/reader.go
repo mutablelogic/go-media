@@ -34,6 +34,7 @@ type Reader struct {
 	input       *ff.AVFormatContext
 	avio        *ff.AVIOContextEx
 	io          *io_callback         // Reads the io.Reader, when it's NewReader's, or nil
+	begun       bool                 // Whether anything has been read
 	interrupted bool                 // A read was stopped while it waited, so the next needs a seek
 	wait        *interrupt.Interrupt // Stops a read which is waiting, or nil when it's NewReader's
 }
@@ -487,23 +488,10 @@ func (r *Reader) Seek(stream int, d time.Duration) error {
 	if r.input == nil {
 		return gomedia.ErrInternalError.With("reader is closed")
 	}
-	ctx := r.input.Stream(stream)
-	if ctx == nil {
+	if r.input.Stream(stream) == nil {
 		return gomedia.ErrBadParameter.With("stream not found")
 	}
-	// Rescale from nanoseconds (time.Duration's unit) to the stream's own
-	// timebase using exact integer arithmetic, rather than a float64
-	// division which would lose precision for large durations.
-	tb := ff.AVUtil_rational_rescale_q(int64(d), ff.AVUtil_rational(1, int(time.Second)), ctx.TimeBase())
-	// At the moment, it seeks to the previous keyframe
-	if r.interrupted {
-		r.input.ClearError()
-	}
-	if err := ff.AVFormat_seek_frame(r.input, ctx.Index(), tb, ff.AVSEEK_FLAG_BACKWARD); err != nil {
-		return r.io.readErr(err)
-	}
-	r.interrupted = false
-	return nil
+	return r.seek(stream, d)
 }
 
 // Return the metadata for the media stream, filtering by the specified keys
@@ -648,9 +636,17 @@ func (r *Reader) CheckDecoder(stream int) error {
 // doesn't check. What had arrived of a packet is lost, and some formats can't go on
 // from there, so it's then an error to read again before a Seek. When no read was
 // waiting, such as for a file, it goes on from the next packet.
-func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder) error {
+//
+// It reads from where the reader is, or part of a file with WithRange.
+func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder, opts ...DecodeOpt) error {
 	if packetfn == nil && decoder == nil {
 		return gomedia.ErrBadParameter.With("packetfn and decoder cannot both be nil")
+	}
+	var o decodeOpts
+	for _, opt := range opts {
+		if err := opt(&o); err != nil {
+			return err
+		}
 	}
 
 	// Lock decoding
@@ -659,7 +655,7 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 
 	if r.input == nil {
 		return gomedia.ErrInternalError.With("reader is closed")
-	} else if r.interrupted {
+	} else if r.interrupted && !o.ranged {
 		return gomedia.ErrBadParameter.With("a read was cancelled while it waited, so the reader can't go on without a Seek")
 	}
 
@@ -679,57 +675,46 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 	defer ff.AVCodec_packet_free(packet)
 
 	// Stop a read which is waiting when it's cancelled
-	if r.wait != nil {
-		stop := r.wait.Watch(ctx, interruptDelay)
-		defer stop()
+	defer r.watch(ctx)()
+
+	// Seek to the range, after the decoders are open, so none has had a packet
+	var window *window
+	if o.ranged {
+		var err error
+		if window, err = r.newWindow(ctx, o, packetfn != nil, decoder); err != nil {
+			return err
+		}
+		if decoder != nil {
+			decoder.window = window
+			defer func() { decoder.window = nil }()
+		}
 	}
 
 	// Read packets until EOF, context cancellation or error
 	var continuity continuity
 	for {
-		// Check context cancellation
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-
 		// Unref any previous packet data before reading
 		ff.AVCodec_packet_unref(packet)
 
 		// Read next packet from any stream
-		err := ff.AVFormat_read_frame(r.input, packet)
-		if r.wait != nil && r.wait.IsSet() {
-			// It may be taken as the end, or the packet may only be a part
-			r.interrupted = true
-			return ctx.Err()
+		if err := r.read(ctx, packet); errors.Is(err, io.EOF) {
+			// End of stream - fall through to flush the decoder, if any
+			break
 		} else if err != nil {
-			// A reader's error ends the stream, but isn't its end
-			if rerr := r.io.Err(); rerr != nil {
-				return rerr
-			}
-			if errors.Is(err, io.EOF) {
-				// End of stream - fall through to flush the decoder, if any
-				break
-			}
-			if errors.Is(err, syscall.EAGAIN) {
-				// No data available right now, such as from a device which
-				// is still capturing - wait a little before retrying, rather
-				// than spinning
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(retryDelay):
-				}
-				continue
-			}
 			return err
 		}
 
 		if r.continuous {
 			continuity.move(r, packet)
 		}
-		if packetfn != nil {
+		pass, decode := true, true
+		if window != nil {
+			var end bool
+			if pass, decode, end = window.packet(packet); end {
+				break
+			}
+		}
+		if packetfn != nil && pass {
 			if err := packetfn(packet); err != nil {
 				if errors.Is(err, io.EOF) {
 					return nil
@@ -738,7 +723,7 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 			}
 		}
 
-		if decoder != nil {
+		if decoder != nil && decode {
 			if err := decoder.decode(packet.StreamIndex(), packet); err != nil {
 				if errors.Is(err, io.EOF) {
 					return nil
@@ -756,4 +741,67 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 		}
 	}
 	return nil
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+// watch stops a read which is waiting when a context is cancelled, until the
+// function it returns is called
+func (r *Reader) watch(ctx context.Context) func() {
+	if r.wait == nil {
+		return func() {}
+	}
+	return r.wait.Watch(ctx, interruptDelay)
+}
+
+// seek seeks to the keyframe at or before a time, in a stream's own timestamps
+func (r *Reader) seek(stream int, d time.Duration) error {
+	r.begun = true
+	if r.interrupted {
+		r.input.ClearError()
+	}
+	ts, flags := r.timestamp(stream, d), ff.AVSEEK_FLAG_BACKWARD
+	if name := r.input.Input().Name(); d <= r.start() && (name == "mpegts" || name == "mpeg") {
+		// They have no index, and seeking by time may miss the first keyframe
+		ts, flags = 0, ff.AVSEEK_FLAG_BYTE
+	}
+	if err := ff.AVFormat_seek_frame(r.input, stream, ts, flags); err != nil {
+		return r.io.readErr(err)
+	}
+	r.interrupted = false
+	return nil
+}
+
+// read reads the next packet of any stream, and returns io.EOF at the end, or the
+// context's error when it's cancelled
+func (r *Reader) read(ctx context.Context, packet *ff.AVPacket) error {
+	r.begun = true
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := ff.AVFormat_read_frame(r.input, packet)
+		if r.wait != nil && r.wait.IsSet() {
+			// It may be taken as the end, or the packet may only be a part
+			r.interrupted = true
+			return ctx.Err()
+		} else if err == nil {
+			return nil
+		}
+		// A reader's error ends the stream, but isn't its end
+		if rerr := r.io.Err(); rerr != nil {
+			return rerr
+		}
+		if !errors.Is(err, syscall.EAGAIN) {
+			return err
+		}
+		// No data available right now, such as from a device which is still
+		// capturing - wait a little before retrying, rather than spinning
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retryDelay):
+		}
+	}
 }

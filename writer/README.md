@@ -180,6 +180,8 @@ func remux(ctx context.Context, from, to string) error {
 }
 ```
 
+- To copy part of a file, give `Decode` a [`reader.WithRange`](../reader/README.md#part-of-a-file). The
+  [trim](../examples/trim/main.go) example moves the chapters to match
 - The output can't be the file which is being read
 - One writer can have streams which are copied and others which are encoded. The copied ones are from
   one reader, which stays open until the writer is closed
