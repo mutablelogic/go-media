@@ -673,7 +673,7 @@ func TestCreate_Names(t *testing.T) {
 		"path":        {filepath.Join(dir, "a b%20#.mp4"), "a b%20#.mp4"},
 		"url":         {escaped, "a b%#.mp4"},
 		"upper case":  {"FILE://" + root + "/upper.mp4", "upper.mp4"},
-		"no slashes":  {"file:" + dir + "/opaque.mp4", "opaque.mp4"},
+		"no slashes":  {"file:" + dir + "/a%20b#1.mp4", "a%20b#1.mp4"},
 		"with a host": {"file://localhost" + root + "/host.mp4", "host.mp4"},
 	} {
 		w, err := writer.Create(test.from, profile.OutputWithName("mp4"), writer.WithProfile(0, audioStream(t)))
@@ -687,9 +687,25 @@ func TestCreate_Names(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, test.want)); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+
+		// A reader opens the same name
+		r, err := reader.Open(test.from)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		r.Close()
 	}
-	if _, err := writer.Create("file:///%zz.mp4", profile.OutputWithName("mp4")); !errors.Is(err, gomedia.ErrBadParameter) {
-		t.Errorf("expected a bad parameter, got %v", err)
+	for _, name := range []string{"file:///%zz.mp4", "file://" + root + "/take#2.mp4", "file://" + root + "/take?.mp4"} {
+		if _, err := writer.Create(name, profile.OutputWithName("mp4")); !errors.Is(err, gomedia.ErrBadParameter) {
+			t.Errorf("%s: expected a bad parameter, got %v", name, err)
+		}
+		if _, err := reader.Open(name); !errors.Is(err, gomedia.ErrBadParameter) {
+			t.Errorf("%s: expected a bad parameter, got %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "take")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected no file for a name with a fragment, got %v", err)
 	}
 }
 

@@ -5,6 +5,34 @@ import (
 	"strings"
 )
 
+// FFmpegURL returns what FFmpeg opens for a path or URL. FFmpeg takes all of what
+// follows "file:" as a path, so a "file://" URL, which is decoded, is returned as
+// the path it's for: "file:///C:/a%20b.mp4" is "file:C:/a b.mp4". It can't have a
+// query or fragment: "?" and "#" in a name are "%3F" and "%23".
+//
+// Anything else is returned as it is, such as a path, "file:a#1.mp4", or a
+// network URL.
+func FFmpegURL(name string) (string, error) {
+	const scheme = "file:"
+	if len(name) < len(scheme) || !strings.EqualFold(name[:len(scheme)], scheme) {
+		return name, nil
+	}
+
+	// FFmpeg only knows it in lower case
+	path := name[len(scheme):]
+	if !strings.HasPrefix(path, "//") {
+		return scheme + path, nil
+	}
+	if strings.ContainsAny(path, "?#") {
+		return "", ErrBadParameter.Withf(`%q has a query or fragment: "?" is "%%3F" and "#" is "%%23" in a file's name`, name)
+	}
+	u, err := url.Parse(name)
+	if err != nil {
+		return "", ErrBadParameter.Withf("%v", err)
+	}
+	return scheme + FileProtocolPath(u), nil
+}
+
 // FileProtocolPath returns the raw filesystem path to hand to FFmpeg's file
 // protocol, from a parsed "file" scheme URL. FFmpeg's file protocol only
 // strips the literal "file:" prefix (libavformat/file.c: av_strstart(url,

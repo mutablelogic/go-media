@@ -1,6 +1,7 @@
 package media
 
 import (
+	"errors"
 	"net/url"
 	"testing"
 )
@@ -31,5 +32,30 @@ func TestFileProtocolPath(t *testing.T) {
 				t.Fatalf("FileProtocolPath(%q) = %q, want %q", tc.url, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestFFmpegURL(t *testing.T) {
+	for name, want := range map[string]string{
+		"a b%20#1.mp4":             "a b%20#1.mp4",
+		"file:/tmp/take#2.mp4":     "file:/tmp/take#2.mp4",
+		"file:/tmp/100%.mp4":       "file:/tmp/100%.mp4",
+		"file:out%20a.mp4":         "file:out%20a.mp4",
+		"FILE:C:/a%20b.mp4":        "file:C:/a%20b.mp4",
+		"file:///tmp/a%20b%23.mp4": "file:/tmp/a b#.mp4",
+		"file:///C:/a%20b.mp4":     "file:C:/a b.mp4",
+		"file://server/a%20b.mp4":  "file://server/a b.mp4",
+		"rtmp://host/live?a=1#b":   "rtmp://host/live?a=1#b",
+		"file:":                    "file:",
+		"":                         "",
+	} {
+		if got, err := FFmpegURL(name); err != nil || got != want {
+			t.Errorf("FFmpegURL(%q) = %q, %v, want %q", name, got, err, want)
+		}
+	}
+	for _, name := range []string{"file:///a#b", "file:///a?b", "file:///a#", "file:///a?", "file:///%zz"} {
+		if got, err := FFmpegURL(name); !errors.Is(err, ErrBadParameter) {
+			t.Errorf("FFmpegURL(%q) = %q, %v, want a bad parameter", name, got, err)
+		}
 	}
 }

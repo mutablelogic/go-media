@@ -46,7 +46,8 @@ const maxFrameRate = 1000
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-// Open media from a url, file path or device
+// Open media from a URL, file path or device, as FFmpeg takes it, except that a
+// "file://" URL is decoded: see gomedia.FFmpegURL
 func Open(url string, opt ...Opt) (*Reader, error) {
 	self := new(Reader)
 
@@ -65,7 +66,11 @@ func Open(url string, opt ...Opt) (*Reader, error) {
 	}
 
 	// Open the device or stream
-	if input, err := ff.AVFormat_open_url(url, self.opts.input, dict); err != nil {
+	filename, err := gomedia.FFmpegURL(url)
+	if err != nil {
+		return nil, err
+	}
+	if input, err := ff.AVFormat_open_url(filename, self.opts.input, dict); err != nil {
 		return nil, err
 	} else {
 		self.input = input
