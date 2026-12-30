@@ -364,7 +364,7 @@ func (r *Reader) Metadata(keys ...string) []gomedia.Metadata {
 			continue
 		}
 		if len(keys) == 0 || slices.Contains(keys, entry.Key()) {
-			result = append(result, &meta{key: entry.Key(), value: entry.Value()})
+			result = append(result, gomedia.NewMetadata(entry.Key(), entry.Value()))
 		}
 	}
 
@@ -372,7 +372,7 @@ func (r *Reader) Metadata(keys ...string) []gomedia.Metadata {
 	if slices.Contains(keys, gomedia.MetaArtwork) {
 		for _, stream := range r.input.Streams() {
 			if packet := stream.AttachedPic(); packet != nil {
-				result = append(result, &meta{key: gomedia.MetaArtwork, value: packet.Bytes()})
+				result = append(result, gomedia.NewMetadata(gomedia.MetaArtwork, packet.Bytes()))
 			}
 		}
 	}
@@ -390,11 +390,11 @@ func (r *Reader) Metadata(keys ...string) []gomedia.Metadata {
 				tags[entry.Key()] = entry.Value()
 			}
 
-			result = append(result, &meta{key: gomedia.MetaChapter, value: gomedia.Chapter{
+			result = append(result, gomedia.NewMetadata(gomedia.MetaChapter, gomedia.Chapter{
 				Start:    time.Duration(ff.AVUtil_rational_rescale_q(chapter.Start(), tb, ff.AVUtil_rational(1, int(time.Second)))),
 				End:      time.Duration(ff.AVUtil_rational_rescale_q(chapter.End(), tb, ff.AVUtil_rational(1, int(time.Second)))),
 				Metadata: tags,
-			}})
+			}))
 		}
 	}
 

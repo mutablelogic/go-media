@@ -25,9 +25,9 @@ import (
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	fileurl "github.com/mutablelogic/go-media/internal/fileurl"
+	types "github.com/mutablelogic/go-media/internal/types"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	types "github.com/mutablelogic/go-media/internal/types"
 )
 
 //////////////////////////////////////////////////////////////////////////////
@@ -502,8 +502,8 @@ func (writer *Writer) open() (*Writer, error) {
 			continue
 		}
 
-		// Set dictionary entry
-		if err := ff.AVUtil_dict_set(metadata, entry.Key(), entry.Value(), ff.AV_DICT_APPEND); err != nil {
+		// Set dictionary entry, replacing one with the same key
+		if err := ff.AVUtil_dict_set(metadata, entry.Key(), entry.Value(), ff.AV_DICT_NONE); err != nil {
 			ff.AVUtil_dict_free(metadata)
 			return nil, errors.Join(err, writer.close())
 		}
@@ -633,10 +633,16 @@ func dictFromOpts(raw json.RawMessage) (*ff.AVDictionary, error) {
 		return dict, nil
 	}
 
+	// Numbers are kept as they're written, rather than as "1e+06"
 	var opts map[string]any
-	if err := json.Unmarshal(raw, &opts); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&opts); err != nil {
 		ff.AVUtil_dict_free(dict)
 		return nil, gomedia.ErrBadParameter.Withf("invalid output options: %w", err)
+	} else if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		ff.AVUtil_dict_free(dict)
+		return nil, gomedia.ErrBadParameter.With("invalid output options: there's more after them")
 	}
 
 	for key, value := range opts {

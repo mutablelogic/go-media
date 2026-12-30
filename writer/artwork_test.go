@@ -18,29 +18,6 @@ import (
 //////////////////////////////////////////////////////////////////////////////
 // HELPERS
 
-// artworkMeta is a minimal gomedia.Metadata implementation carrying artwork
-// (image) data under the gomedia.MetaArtwork key.
-type artworkMeta struct {
-	data []byte
-}
-
-func (a artworkMeta) Key() string        { return gomedia.MetaArtwork }
-func (a artworkMeta) Value() string      { return "" }
-func (a artworkMeta) Bytes() []byte      { return a.data }
-func (a artworkMeta) Image() image.Image { return nil }
-func (a artworkMeta) Any() any           { return a.data }
-
-// textMeta is a minimal gomedia.Metadata implementation for a plain text tag.
-type textMeta struct {
-	key, value string
-}
-
-func (m textMeta) Key() string        { return m.key }
-func (m textMeta) Value() string      { return m.value }
-func (m textMeta) Bytes() []byte      { return []byte(m.value) }
-func (m textMeta) Image() image.Image { return nil }
-func (m textMeta) Any() any           { return m.value }
-
 func testJPEG(t *testing.T) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 4, 4))
@@ -82,7 +59,7 @@ func TestCreate_WithArtwork(t *testing.T) {
 
 	w, err := writer.Create(tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
-		writer.WithMetadata(artworkMeta{data: testJPEG(t)}),
+		writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaArtwork, testJPEG(t))),
 	)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -101,8 +78,8 @@ func TestCreate_WithArtwork_Multiple(t *testing.T) {
 	w, err := writer.Create(tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
 		writer.WithMetadata(
-			artworkMeta{data: testJPEG(t)},
-			artworkMeta{data: testPNG(t)},
+			gomedia.NewMetadata(gomedia.MetaArtwork, testJPEG(t)),
+			gomedia.NewMetadata(gomedia.MetaArtwork, testPNG(t)),
 		),
 	)
 	if err != nil {
@@ -121,7 +98,7 @@ func TestCreate_WithArtwork_InvalidImage(t *testing.T) {
 
 	_, err := writer.Create(tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
-		writer.WithMetadata(artworkMeta{data: []byte("not an image")}),
+		writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaArtwork, []byte("not an image"))),
 	)
 	if err == nil {
 		t.Fatal("Create: expected error for invalid artwork image data")
@@ -136,7 +113,7 @@ func TestCreate_WithMetadata_TextEntry(t *testing.T) {
 
 	w, err := writer.Create(tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
-		writer.WithMetadata(textMeta{key: "title", value: "Test Title"}),
+		writer.WithMetadata(gomedia.NewMetadata("title", "Test Title")),
 	)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -196,7 +173,7 @@ func TestCreate_WithArtwork_EncodeFrame(t *testing.T) {
 	artworkPath := tempPath(t, "artwork.mp4")
 	artworkSize := encodeOne(artworkPath,
 		writer.WithProfile(0, audioStream(t)),
-		writer.WithMetadata(artworkMeta{data: testJPEG(t)}),
+		writer.WithMetadata(gomedia.NewMetadata(gomedia.MetaArtwork, testJPEG(t))),
 	)
 
 	if artworkSize <= baselineSize {

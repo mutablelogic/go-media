@@ -34,7 +34,9 @@ func (o *opts) apply(opts ...Opt) error {
 //////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
-// Append metadata to the output file, including artwork
+// Append metadata to the output file, such as a reader's, or that which
+// gomedia.NewMetadata returns: tags, artwork and chapters. The last tag with a
+// key is the one which is written.
 func WithMetadata(meta ...gomedia.Metadata) Opt {
 	return func(o *opts) error {
 		o.metadata = append(o.metadata, meta...)

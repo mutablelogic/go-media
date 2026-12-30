@@ -1,0 +1,68 @@
+package profile_test
+
+import (
+	"encoding/json"
+	"math"
+	"testing"
+
+	// Packages
+	profile "github.com/mutablelogic/go-media/profile"
+	assert "github.com/stretchr/testify/assert"
+	require "github.com/stretchr/testify/require"
+)
+
+func TestOutputForFile(t *testing.T) {
+	for name, format := range map[string]string{
+		"a.mp4": "mp4", "/b/a.MKV": "matroska", "file:///b/a%20b.wav": "wav", "a.m4a": "ipod",
+		"a.ts": "mpegts", "a.m3u8": "hls", "http://host/a.b.mp3": "mp3", "a.webm": "webm",
+	} {
+		output, err := profile.OutputForFile(name)
+		require.NoError(t, err, name)
+		assert.Equal(t, format, output.Format, name)
+		assert.NotNil(t, output.Context(), name)
+
+		// Its format is one which JSON reads
+		data, err := json.Marshal(output)
+		require.NoError(t, err)
+		var got profile.Output
+		require.NoError(t, json.Unmarshal(data, &got))
+		assert.Equal(t, output.Context(), got.Context(), name)
+	}
+	for _, name := range []string{"", "a", "mp4", "a.nothing", "rtmp://host/live"} {
+		_, err := profile.OutputForFile(name)
+		assert.Error(t, err, name)
+	}
+}
+
+func TestOutput_Set(t *testing.T) {
+	output := profile.OutputWithName("hls")
+	require.NotNil(t, output)
+	for name, value := range map[string]any{
+		"hls_time": 1.5, "hls_list_size": 1000000, "hls_flags": "delete_segments", "strftime": true,
+	} {
+		require.NoError(t, output.Set(name, value), name)
+	}
+	assert.JSONEq(t, `{"hls_time":1.5,"hls_list_size":1000000,"hls_flags":"delete_segments","strftime":true}`, string(output.Opts))
+
+	// Replaced, removed, or unchanged by one which isn't valid
+	require.NoError(t, output.Set("hls_time", 2))
+	require.NoError(t, output.Set("strftime", nil))
+	require.NoError(t, output.Set("hls_flags", nil))
+	for _, value := range []any{math.NaN(), math.Inf(1), []int{1}, struct{}{}} {
+		assert.Error(t, output.Set("hls_time", value))
+	}
+	assert.Error(t, output.Set("", 1))
+	assert.JSONEq(t, `{"hls_time":2,"hls_list_size":1000000}`, string(output.Opts))
+	require.NoError(t, output.Set("hls_time", nil))
+	require.NoError(t, output.Set("hls_list_size", nil))
+	assert.Empty(t, output.Opts)
+
+	// Options which are null in JSON
+	require.NoError(t, json.Unmarshal([]byte(`{"format":"hls","options":null}`), output))
+	output.Opts = json.RawMessage("null")
+	require.NoError(t, output.Set("hls_time", 2))
+	assert.JSONEq(t, `{"hls_time":2}`, string(output.Opts))
+
+	// A format which isn't there
+	assert.Error(t, profile.OutputWithName("nothing").Set("a", 1))
+}

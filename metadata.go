@@ -1,9 +1,20 @@
 package media
 
 import (
+	"bytes"
+	"fmt"
 	"image"
 	"io"
+	"net/http"
 	"time"
+
+	// Image imports for decoding artwork
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/webp"
 )
 
 const (
@@ -61,4 +72,85 @@ type NamedReader interface {
 type NamedWriter interface {
 	io.Writer
 	Name() string
+}
+
+// meta is a key, and its value
+type meta struct {
+	key   string
+	value any
+}
+
+var _ Metadata = (*meta)(nil)
+
+////////////////////////////////////////////////////////////////////////////////
+// LIFECYCLE
+
+// NewMetadata returns metadata with a key and value: text for a tag, such as
+// "title", the data of an image for MetaArtwork, or a Chapter for MetaChapter
+func NewMetadata(key string, value any) Metadata {
+	return &meta{key: key, value: value}
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PUBLIC METHODS
+
+func (m *meta) Key() string {
+	if m == nil {
+		return ""
+	}
+	return m.key
+}
+
+// Value returns the value as a string. If the value is a byte slice, it will
+// return the mimetype of the byte slice.
+func (m *meta) Value() string {
+	if m == nil || m.value == nil {
+		return ""
+	}
+	switch v := m.value.(type) {
+	case string:
+		return v
+	case []byte:
+		return http.DetectContentType(v)
+	case Chapter:
+		return v.Metadata["title"]
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+// Returns the value as a byte slice
+func (m *meta) Bytes() []byte {
+	if m == nil || m.value == nil {
+		return nil
+	}
+	switch v := m.value.(type) {
+	case []byte:
+		return v
+	case string:
+		return []byte(v)
+	}
+	return nil
+}
+
+// Returns the value as an image
+func (m *meta) Image() image.Image {
+	if m == nil || m.value == nil {
+		return nil
+	}
+	switch v := m.value.(type) {
+	case []byte:
+		if img, _, err := image.Decode(bytes.NewReader(v)); err == nil {
+			return img
+		}
+	}
+	return nil
+}
+
+// Returns the value as an interface
+func (m *meta) Any() any {
+	if m == nil {
+		return nil
+	}
+	return m.value
 }
