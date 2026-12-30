@@ -59,7 +59,8 @@ type audioResampler struct {
 	srcLayout ff.AVChannelLayout
 }
 
-// videoRescaler wraps libswscale to convert pixel format and/or dimensions.
+// videoRescaler wraps libswscale to convert pixel format, dimensions and/or
+// color space and range.
 // It also owns the output pts, counting frames at a constant timebase
 // rather than trusting src's own pts/timebase
 type videoRescaler struct {
@@ -67,12 +68,13 @@ type videoRescaler struct {
 	flags    ff.SWSFlag
 	timebase ff.AVRational
 
-	ctx    *ff.SWSContext
-	dest   *frame.VideoFrame
-	srcFmt ff.AVPixelFormat
-	srcW   int
-	srcH   int
-	pts    int64
+	ctx      *ff.SWSContext
+	dest     *frame.VideoFrame
+	srcFmt   ff.AVPixelFormat
+	srcW     int
+	srcH     int
+	srcColor videoColor
+	pts      int64
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -530,7 +532,65 @@ func newAudioFrameBuffer(stream int, format ff.AVSampleFormat, rate int, layout 
 
 func (r *videoRescaler) matches(src *frame.VideoFrame) bool {
 	return src.PixFmt() == r.par.PixelFormat() &&
-		src.Width() == r.par.Width() && src.Height() == r.par.Height()
+		src.Width() == r.par.Width() && src.Height() == r.par.Height() &&
+		colorOf(src) == r.targetColor(colorOf(src))
+}
+
+// videoColor is how a frame's samples are colors. It's zero for RGB.
+type videoColor struct {
+	space  ff.AVColorSpace
+	levels ff.AVColorRange
+}
+
+// colorOf returns the color of a frame
+func colorOf(f *frame.VideoFrame) videoColor {
+	return newVideoColor(f.PixFmt(), f.Colorspace(), f.ColorRange())
+}
+
+// newVideoColor returns the color of a pixel format. When the range isn't known,
+// it's limited for YUV, and full for gray, as FFmpeg takes them to be. The two
+// names of BT.601's color space are the same.
+func newVideoColor(pixfmt ff.AVPixelFormat, space ff.AVColorSpace, levels ff.AVColorRange) videoColor {
+	if ff.AVUtil_pix_fmt_is_rgb(pixfmt) {
+		return videoColor{}
+	}
+	switch pixfmt {
+	case ff.AV_PIX_FMT_PAL8, ff.AV_PIX_FMT_MONOWHITE, ff.AV_PIX_FMT_MONOBLACK:
+		return videoColor{}
+	case ff.AV_PIX_FMT_YUVJ420P, ff.AV_PIX_FMT_YUVJ422P, ff.AV_PIX_FMT_YUVJ444P, ff.AV_PIX_FMT_YUVJ440P, ff.AV_PIX_FMT_YUVJ411P:
+		levels = ff.AVCOL_RANGE_JPEG
+	}
+	if levels == ff.AVCOL_RANGE_UNSPECIFIED {
+		levels = ff.AVCOL_RANGE_MPEG
+		if ff.AVUtil_pix_fmt_num_components(pixfmt) < 3 {
+			levels = ff.AVCOL_RANGE_JPEG
+		}
+	}
+	switch space {
+	case ff.AVCOL_SPC_BT470BG:
+		space = ff.AVCOL_SPC_SMPTE170M
+	case ff.AVCOL_SPC_RGB:
+		space = ff.AVCOL_SPC_UNSPECIFIED
+	}
+	return videoColor{space, levels}
+}
+
+// targetColor returns the color which a frame is converted to: the target's, or
+// the frame's own color space when either isn't known. RGB is converted to BT.601
+// when the target's isn't known.
+func (r *videoRescaler) targetColor(src videoColor) videoColor {
+	dst := newVideoColor(r.par.PixelFormat(), r.par.ColorSpace(), r.par.ColorRange())
+	if dst == (videoColor{}) {
+		return dst
+	}
+	if src != (videoColor{}) {
+		if src.space == ff.AVCOL_SPC_UNSPECIFIED || dst.space == ff.AVCOL_SPC_UNSPECIFIED {
+			dst.space = src.space
+		}
+	} else if dst.space == ff.AVCOL_SPC_UNSPECIFIED {
+		dst.space = ff.AVCOL_SPC_SMPTE170M
+	}
+	return dst
 }
 
 func (r *videoRescaler) process(src *frame.VideoFrame, fn func(*frame.VideoFrame) error) error {
@@ -548,7 +608,8 @@ func (r *videoRescaler) process(src *frame.VideoFrame, fn func(*frame.VideoFrame
 		return fn(src)
 	}
 
-	if r.ctx == nil || r.srcFmt != src.PixFmt() || r.srcW != src.Width() || r.srcH != src.Height() {
+	color := colorOf(src)
+	if r.ctx == nil || r.srcFmt != src.PixFmt() || r.srcW != src.Width() || r.srcH != src.Height() || r.srcColor != color {
 		if r.ctx != nil {
 			ff.SWScale_free_context(r.ctx)
 			r.ctx = nil
@@ -567,19 +628,29 @@ func (r *videoRescaler) process(src *frame.VideoFrame, fn func(*frame.VideoFrame
 			}
 			r.dest = dest
 		}
-		ctx := ff.SWScale_get_context(
-			src.Width(), src.Height(), src.PixFmt(),
-			r.par.Width(), r.par.Height(), r.par.PixelFormat(),
-			r.flags, nil, nil, nil,
+		// The color is given for each side, as swscale otherwise takes every
+		// color space to be BT.601, and doesn't use a frame's own range
+		target := r.targetColor(color)
+		ctx, err := ff.SWScale_get_context_color(
+			src.Width(), src.Height(), src.PixFmt(), color.space, color.levels,
+			r.par.Width(), r.par.Height(), r.par.PixelFormat(), target.space, target.levels,
+			r.flags,
 		)
-		if ctx == nil {
-			return gomedia.ErrInternalError.With("resampler: failed to allocate swscale context")
+		if err != nil {
+			return gomedia.ErrInternalError.Withf("resampler: can't convert %v to %v: %v", src.PixFmt(), r.par.PixelFormat(), err)
 		}
-		r.ctx, r.srcFmt, r.srcW, r.srcH = ctx, src.PixFmt(), src.Width(), src.Height()
+		r.ctx, r.srcFmt, r.srcW, r.srcH, r.srcColor = ctx, src.PixFmt(), src.Width(), src.Height(), color
 	}
 
 	if err := ff.AVUtil_frame_copy_props(r.dest.AVFrame, src.AVFrame); err != nil {
 		return err
+	}
+	if target := r.targetColor(color); target != (videoColor{}) {
+		r.dest.SetColorspace(target.space)
+		r.dest.SetColorRange(target.levels)
+	} else if ff.AVUtil_pix_fmt_is_rgb(r.par.PixelFormat()) {
+		r.dest.SetColorspace(ff.AVCOL_SPC_RGB)
+		r.dest.SetColorRange(ff.AVCOL_RANGE_JPEG)
 	}
 
 	// dest may still be referenced by the encoder from a previous fn(r.dest)

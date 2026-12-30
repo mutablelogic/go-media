@@ -410,3 +410,46 @@ func TestThumbnailer_Rotation(t *testing.T) {
 	r, _, b, _ = img.At(90, 80).RGBA()
 	assert.Greater(t, b, r, "right is blue")
 }
+
+// Thumbnails have the video's colors, whatever its color space and range
+func TestThumbnailer_Color(t *testing.T) {
+	for _, test := range [][2]string{{"bt709", "tv"}, {"bt709", "pc"}, {"smpte170m", "tv"}, {"smpte170m", "pc"}} {
+		path := filepath.Join(t.TempDir(), "red.mp4")
+		p, err := profile.NewVideoProfile("mpeg4")
+		require.NoError(t, err)
+		require.NoError(t, p.Set(profile.OptionWidth, uint64(testWidth)))
+		require.NoError(t, p.Set(profile.OptionHeight, uint64(testHeight)))
+		require.NoError(t, p.Set(profile.OptionPixelFormat, "yuv420p"))
+		require.NoError(t, p.Set(profile.OptionFrameRate, float64(testRate)))
+		require.NoError(t, p.Set(profile.OptionVideoBitrate, uint64(2000000)))
+		// MP4 only has the color when all of it is given
+		require.NoError(t, p.Set(profile.OptionColorSpace, test[0]))
+		require.NoError(t, p.Set(profile.OptionColorPrimaries, test[0]))
+		require.NoError(t, p.Set(profile.OptionColorTransfer, test[0]))
+		require.NoError(t, p.Set(profile.OptionColorRange, test[1]))
+		w, err := writer.Create(path, profile.OutputWithName("mp4"), writer.WithProfile(0, p))
+		require.NoError(t, err)
+		img := image.NewNRGBA(image.Rect(0, 0, testWidth, testHeight))
+		for i := range testWidth * testHeight {
+			img.Set(i%testWidth, i/testWidth, color.NRGBA{255, 0, 0, 255})
+		}
+		f, err := frame.NewVideoFrame(0)
+		require.NoError(t, err)
+		defer f.Close()
+		require.NoError(t, f.FromImage(img))
+		for range testRate {
+			require.NoError(t, w.Encode(f))
+		}
+		require.NoError(t, w.Close())
+
+		th, err := thumbnailer.Open(path)
+		require.NoError(t, err)
+		got, err := th.Frame(t.Context(), 0)
+		require.NoError(t, err)
+		r, g, b, _ := got.At(80, 60).RGBA()
+		assert.InDelta(t, 255, r>>8, 4, "%v", test)
+		assert.InDelta(t, 0, g>>8, 4, "%v", test)
+		assert.InDelta(t, 0, b>>8, 4, "%v", test)
+		require.NoError(t, th.Close())
+	}
+}
