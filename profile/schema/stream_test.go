@@ -6,7 +6,6 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
-	"net/url"
 	"path/filepath"
 	"testing"
 
@@ -79,7 +78,7 @@ func writeSampleFile(t *testing.T, path string, artwork []byte) {
 		opts = append(opts, writer.WithMetadata(artworkMeta{data: artwork}))
 	}
 
-	w, err := writer.Create(&url.URL{Path: path}, output, opts...)
+	w, err := writer.Create(path, output, opts...)
 	if err != nil {
 		t.Fatalf("writer.Create: %v", err)
 	}

@@ -2,7 +2,6 @@ package encoder
 
 import (
 	"errors"
-	"net/url"
 	"os"
 	"sort"
 
@@ -107,7 +106,7 @@ func (req *EncodeRequest) Run(ctx task.Context) (err error) {
 		return err
 	}
 
-	w, err := writer.Create(&url.URL{Path: path}, req.Output, opts...)
+	w, err := writer.Create(path, req.Output, opts...)
 	if err != nil {
 		return err
 	}

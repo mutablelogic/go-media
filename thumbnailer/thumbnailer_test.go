@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/color"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -99,7 +98,7 @@ func writeVideo(t *testing.T, format string, scenes ...scene) string {
 	require.NoError(t, p.Set(profile.OptionFrameRate, float64(testRate)))
 	require.NoError(t, p.Set(profile.OptionVideoBitrate, uint64(2000000)))
 
-	w, err := writer.Create(&url.URL{Path: path}, profile.OutputWithName(format), writer.WithProfile(0, p))
+	w, err := writer.Create(path, profile.OutputWithName(format), writer.WithProfile(0, p))
 	require.NoError(t, err)
 	img := image.NewNRGBA(image.Rect(0, 0, testWidth, testHeight))
 	f, err := frame.NewVideoFrame(0)

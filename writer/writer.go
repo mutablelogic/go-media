@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"net/url"
 	"sort"
 	"sync"
 	"time"
@@ -25,6 +24,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	fileurl "github.com/mutablelogic/go-media/internal/fileurl"
 	profile "github.com/mutablelogic/go-media/profile/schema"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	types "github.com/mutablelogic/go-server/pkg/types"
@@ -57,10 +57,14 @@ type Writer struct {
 //////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
-// Create a new writer with a URL and options. Without the profile of any
-// stream, the file isn't opened until Open is called with them, so one which
-// exists is unchanged until then.
-func Create(url *url.URL, output *profile.Output, opts ...Opt) (*Writer, error) {
+// Create a new writer with a file path or URL, and options. A path or URL is as
+// FFmpeg takes it, except that a "file://" URL is decoded, so "file:///a%20b.mp4"
+// is "/a b.mp4", and can't have a query or fragment. A path whose name starts as
+// a URL does, such as "12:30.mp4", is given as "./12:30.mp4".
+//
+// Without the profile of any stream, the file isn't opened until Open is called
+// with them, so one which exists is unchanged until then.
+func Create(url string, output *profile.Output, opts ...Opt) (*Writer, error) {
 	self := new(Writer)
 
 	// Set writer options
@@ -77,27 +81,14 @@ func Create(url *url.URL, output *profile.Output, opts ...Opt) (*Writer, error) 
 	}
 
 	// Check URL and output
-	if url == nil || output == nil || output.Context() == nil {
-		return nil, gomedia.ErrBadParameter.Withf("url and output must be non-nil")
+	if url == "" || output == nil || output.Context() == nil {
+		return nil, gomedia.ErrBadParameter.With("the url is empty, or the output is nil")
 	}
 	self.format = output
 
-	// Allocate the output media context. For a local file path (no scheme,
-	// or an explicit "file" scheme), use FileProtocolPath rather than
-	// url.String(): a Windows path's drive letter ("C:\...") is itself
-	// ambiguous with a URI scheme, so net/url's String() both prepends "./"
-	// to disambiguate it and percent-escapes every backslash (`C:%5CUsers...`)
-	// - neither of which FFmpeg's file-writing backend interprets as the
-	// intended path, so the write silently goes to the wrong place.
-	// FileProtocolPath also handles a UNC host and a RFC 8089 "file://"
-	// URL's drive-letter leading slash correctly; a bare path with no
-	// scheme (the common case in this package's own tests) passes through
-	// unchanged. A real network URL (http://, rtmp://, srt://, ...) still
-	// needs the full String() form, since the scheme/host carry meaning
-	// there.
-	filename := url.String()
-	if url.Scheme == "" || url.Scheme == "file" {
-		filename = gomedia.FileProtocolPath(url)
+	filename, err := fileurl.Parse(url)
+	if err != nil {
+		return nil, err
 	}
 
 	// Without streams, the file is only opened, which truncates one which
@@ -259,8 +250,8 @@ func (w *Writer) close() error {
 
 // Open sets up the streams of a writer which was made without any, from the
 // profile of each, by its id, opens the file of one which was made with Create,
-// and writes the header. The writer is closed
-// when there's an error in setting them up.
+// and writes the header. The writer is closed when there's an error in setting
+// them up.
 func (w *Writer) Open(streams map[int]profile.Profile) error {
 	w.Lock()
 	defer w.Unlock()

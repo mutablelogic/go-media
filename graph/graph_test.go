@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -526,7 +525,7 @@ func many(t *testing.T) *reader.Reader {
 		require.NoError(t, audio.Set(profile.OptionChannelLayout, "stereo"))
 		opts = append(opts, writer.WithProfile(i, audio))
 	}
-	w, err := writer.Create(&url.URL{Path: path}, profile.OutputWithName("matroska"), opts...)
+	w, err := writer.Create(path, profile.OutputWithName("matroska"), opts...)
 	require.NoError(t, err)
 	for i := range 2 {
 		f, err := frame.NewAudioFrame(i)

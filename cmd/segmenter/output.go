@@ -4,7 +4,6 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -153,7 +152,7 @@ func encode(path string, e encoding, sampleRate int, samples []float32) (err err
 		return err
 	}
 
-	w, err := writer.Create(&url.URL{Path: path}, output, writer.WithProfile(0, p))
+	w, err := writer.Create(path, output, writer.WithProfile(0, p))
 	if err != nil {
 		return err
 	}
