@@ -55,6 +55,9 @@ func TestImage_RGB(t *testing.T) {
 		{"red bt709 10-bit", ff.AV_PIX_FMT_YUV420P10LE, ff.AVCOL_SPC_BT709, ff.AVCOL_RANGE_MPEG, []uint16{250, 409, 960}, 255, 0, 0},
 		{"white", ff.AV_PIX_FMT_YUV444P, ff.AVCOL_SPC_BT709, ff.AVCOL_RANGE_MPEG, []uint16{235, 128, 128}, 255, 255, 255},
 		{"black", ff.AV_PIX_FMT_YUV422P, ff.AVCOL_SPC_BT709, ff.AVCOL_RANGE_MPEG, []uint16{16, 128, 128}, 0, 0, 0},
+		{"white gray", ff.AV_PIX_FMT_GRAY8, ff.AVCOL_SPC_UNSPECIFIED, ff.AVCOL_RANGE_UNSPECIFIED, []uint16{255}, 255, 255, 255},
+		{"white limited gray", ff.AV_PIX_FMT_GRAY8, ff.AVCOL_SPC_UNSPECIFIED, ff.AVCOL_RANGE_MPEG, []uint16{235}, 255, 255, 255},
+		{"black limited gray", ff.AV_PIX_FMT_GRAY8, ff.AVCOL_SPC_BT709, ff.AVCOL_RANGE_MPEG, []uint16{16}, 0, 0, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := flat(t, test.pixfmt, 64, 48, test.yuv...)

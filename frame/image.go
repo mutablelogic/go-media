@@ -209,17 +209,34 @@ func (f *VideoFrame) convert(pixfmt ff.AVPixelFormat, width, height int) (*Video
 		dst.Close()
 		return nil, err
 	}
-	ctx := ff.SWScale_alloc_context()
-	if ctx == nil {
-		dst.Close()
-		return nil, gomedia.ErrInternalError.With("failed to allocate a scaler")
-	}
-	defer ff.SWScale_free_context(ctx)
-	if err := ff.SWScale_scale_frame(ctx, dst.AVFrame, f.AVFrame, true); err != nil {
+	if err := f.convertTo(dst); err != nil {
 		dst.Close()
 		return nil, gomedia.ErrNotImplemented.Withf("can't convert %v to %v, from the color space %v: %v", f.PixFmt(), pixfmt, ff.AVUtil_color_space_name(f.Colorspace()), err)
 	}
 	return dst, nil
+}
+
+// convertTo converts the frame to another, whose format, size and buffers are set
+func (f *VideoFrame) convertTo(dst *VideoFrame) error {
+	// FFmpeg copies limited gray as if it's full range, except with this context
+	if ff.AVUtil_pix_fmt_num_components(f.PixFmt()) < 3 && f.ColorRange() == ff.AVCOL_RANGE_MPEG {
+		ctx, err := ff.SWScale_get_context_color(
+			f.Width(), f.Height(), f.PixFmt(), f.Colorspace(), f.ColorRange(),
+			dst.Width(), dst.Height(), dst.PixFmt(), dst.Colorspace(), dst.ColorRange(),
+			ff.SWS_BICUBIC,
+		)
+		if err != nil {
+			return err
+		}
+		defer ff.SWScale_free_context(ctx)
+		return ff.SWScale_scale_frame(ctx, dst.AVFrame, f.AVFrame, false)
+	}
+	ctx := ff.SWScale_alloc_context()
+	if ctx == nil {
+		return gomedia.ErrInternalError.With("failed to allocate a scaler")
+	}
+	defer ff.SWScale_free_context(ctx)
+	return ff.SWScale_scale_frame(ctx, dst.AVFrame, f.AVFrame, true)
 }
 
 // view returns an image which shares the frame's pixels
