@@ -62,8 +62,8 @@ There are three ways to add filters and links:
   whose labels can be `node:pad`. `scale@small=640:-2` is a filter with the name `small`
 - `AddFilter` and `Link` add them one at a time. An option's value is as it is, so it's the way
   to add text which a person typed, which would need escaping in a graph's text
-- `Import` adds those of a `schema.Graph`, which can be stored as JSON. `Schema` returns a graph's
-  own, and `Text` returns it as text
+- `Import` adds those of a `schema.Graph`, which can be [stored as JSON](#storing-as-json).
+  `Schema` returns a graph's own, and `Text` returns it as text
 
 A graph can be edited until it runs. `Node` returns a node by name, to `Set` its options, and
 `Unlink` and `Remove` remove links and nodes. An edit which isn't valid is an error, and leaves the
@@ -106,6 +106,60 @@ g.AddFrameTarget("loudness", func(f frame.Frame) error {
 })
 g.Parse("[in:a]ebur128=metadata=1[loudness:0]")
 ```
+
+## Storing as JSON
+
+`Schema` returns a graph's structure, which `encoding/json` writes and reads:
+
+```go
+data, err := json.MarshalIndent(g.Schema(), "", "  ")
+```
+
+```json
+{
+  "nodes": [
+    {"name": "in", "type": "source"},
+    {"name": "out", "type": "target"},
+    {"name": "small", "type": "filter", "filter": "scale", "options": [{"value": "640"}, {"value": "-2"}]}
+  ],
+  "links": [
+    {"from": "in:0", "to": "small:0"},
+    {"from": "small:0", "to": "out:0"}
+  ]
+}
+```
+
+To use it again, add sources and targets with the same names to a new graph, then `Import` it:
+
+```go
+var stored schema.Graph // graph/schema
+if err := json.Unmarshal(data, &stored); err != nil {
+	return err
+}
+g := graph.New()
+defer g.Close()
+// AddSource "in" and AddTarget "out", as above
+if err := g.Import(&stored); err != nil {
+	return err
+}
+```
+
+`Import` adds everything, or when there's an error, nothing.
+
+The JSON has the filters with their options, the links, and the names of the sources and targets.
+Store anything else beside it:
+
+- The files, URLs or devices of the sources and targets
+- The options of a source, such as `WithLive` or `WithStreams`
+- A target's profiles, which are also written and read by `encoding/json`, as a
+  `profile.VideoProfile` or `profile.AudioProfile`
+
+`Schema` has the index of a source's stream, such as `in:0`, even when it was linked as `in:v`. For
+JSON which is used with files whose streams are in another order, write `in:v` or `in:a`, which
+`Import` also reads.
+
+[graph-json](../examples/graph-json/main.go) runs a graph which is stored as JSON, with files given
+on the command line.
 
 ## Validating
 
