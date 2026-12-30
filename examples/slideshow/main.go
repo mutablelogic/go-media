@@ -51,6 +51,12 @@ func run() (result error) {
 		p.Set(profile.OptionHeight, height),
 		p.Set(profile.OptionFrameRate, frameRate),
 		p.Set(profile.OptionPixelFormat, "yuv420p"),
+
+		// HD video's colors, which players otherwise have to guess
+		p.Set(profile.OptionColorSpace, "bt709"),
+		p.Set(profile.OptionColorPrimaries, "bt709"),
+		p.Set(profile.OptionColorTransfer, "bt709"),
+		p.Set(profile.OptionColorRange, "tv"),
 	); err != nil {
 		return err
 	}
