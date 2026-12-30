@@ -3,7 +3,6 @@ package profile
 import (
 	"encoding/json"
 	"image"
-	"uuid"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -224,12 +223,6 @@ func metadataFromList(entries []Metadata) []gomedia.Metadata {
 
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - PROFILE INTERFACE
-
-// UUID is always the zero value: a StreamProfile describes a stream
-// discovered in a file, not a persisted, identifiable configuration.
-func (r StreamProfile) UUID() uuid.UUID {
-	return uuid.UUID{}
-}
 
 // Type is read directly from the stream's codec parameters, so it's always
 // available even if no decoder is registered for the codec.

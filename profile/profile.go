@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"uuid"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -17,7 +16,6 @@ import (
 // TYPES
 
 type Profile interface {
-	UUID() uuid.UUID            // Unique identifier for this profile
 	Type() CodecType            // Type for this profile
 	Codec() *Codec              // Codec for this profile
 	Par() *ff.AVCodecParameters // Codec parameters for this profile
@@ -69,7 +67,6 @@ type ProfileMetaStream struct {
 // additionally carries Stream, describing the demuxed stream itself rather
 // than its codec configuration.
 type ProfileMeta struct {
-	UUID    uuid.UUID       `json:"id,omitzero"`
 	Type    CodecType       `json:"type"`
 	Codec   *CodecMeta      `json:"codec,omitempty"`
 	Options json.RawMessage `json:"options,omitempty"`
@@ -89,7 +86,6 @@ func NewProfileMeta(p Profile) *ProfileMeta {
 	}
 
 	meta := &ProfileMeta{
-		UUID:    p.UUID(),
 		Type:    p.Type(),
 		Options: p.Options(),
 	}

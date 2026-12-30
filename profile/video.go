@@ -2,7 +2,6 @@ package profile
 
 import (
 	"encoding/json"
-	"uuid"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -26,7 +25,6 @@ type VideoProfileMeta struct {
 }
 
 type VideoProfile struct {
-	Id uuid.UUID `json:"id,omitempty"` // Unique identifier for the video profile
 	VideoProfileMeta
 }
 
@@ -98,10 +96,6 @@ func (r VideoProfile) String() string {
 
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - PROFILE INTERFACE
-
-func (r VideoProfile) UUID() uuid.UUID {
-	return r.Id
-}
 
 func (r VideoProfile) Type() CodecType {
 	if r.codec == nil {

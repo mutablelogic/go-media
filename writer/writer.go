@@ -365,7 +365,7 @@ func (writer *Writer) open() (*Writer, error) {
 		// Create stream
 		stream := ff.AVFormat_new_stream(writer.output, profile.Codec().Context())
 		if stream == nil {
-			result = errors.Join(result, gomedia.ErrInternalError.Withf("failed to allocate stream for profile %q", profile.UUID()))
+			result = errors.Join(result, gomedia.ErrInternalError.Withf("failed to allocate stream %d", id))
 			continue
 		} else {
 			// Its index is 0...n-1, whatever its id is

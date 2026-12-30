@@ -2,7 +2,6 @@ package profile
 
 import (
 	"encoding/json"
-	"uuid"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -25,8 +24,7 @@ type AudioProfileMeta struct {
 }
 
 type AudioProfile struct {
-	Id   uuid.UUID `json:"id,omitempty"`              // Unique identifier for the audio profile
-	Name string    `json:"codec"  arg:"" required:""` // "aac", "libmp3lame", "copy", ...
+	Name string `json:"codec"  arg:"" required:""` // "aac", "libmp3lame", "copy", ...
 	AudioProfileMeta
 }
 
@@ -98,10 +96,6 @@ func (r AudioProfile) String() string {
 
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - PROFILE INTERFACE
-
-func (r AudioProfile) UUID() uuid.UUID {
-	return r.Id
-}
 
 func (r AudioProfile) Type() CodecType {
 	if r.codec == nil {

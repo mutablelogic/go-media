@@ -174,10 +174,6 @@ func TestNewStreamProfile(t *testing.T) {
 	if sp.Type() != profile.CodecType(ff.AVMEDIA_TYPE_AUDIO) {
 		t.Fatalf("Type() = %v, want audio", sp.Type())
 	}
-	var zero [16]byte
-	if id := sp.UUID(); id != zero {
-		t.Fatalf("UUID() = %v, want zero value", id)
-	}
 	if opts := sp.Options(); opts != nil {
 		t.Fatalf("Options() = %s, want nil", opts)
 	}
@@ -325,16 +321,6 @@ func TestStreamProfile_MarshalJSON(t *testing.T) {
 	// fields flatten to the top level rather than nesting under a "par" key.
 	if rate, ok := got["sample_rate"].(float64); !ok || rate != 44100 {
 		t.Fatalf("sample_rate = %v, want 44100", got["sample_rate"])
-	}
-	// ProfileMeta.UUID uses "omitzero" rather than "omitempty" - unlike
-	// omitempty (which never omits an array like uuid.UUID, since its
-	// length is fixed at 16 regardless of content), omitzero correctly
-	// compares against the type's zero value, so the zero UUID here (a
-	// StreamProfile always has one - it's not a persisted, identifiable
-	// configuration) is omitted rather than serialized as a string of
-	// zeroes.
-	if _, exists := got["id"]; exists {
-		t.Fatalf("expected id to be omitted for a zero UUID, got %v", got["id"])
 	}
 }
 

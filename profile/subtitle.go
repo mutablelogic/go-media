@@ -2,7 +2,6 @@ package profile
 
 import (
 	"encoding/json"
-	"uuid"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -31,7 +30,6 @@ type SubtitleProfileMeta struct {
 }
 
 type SubtitleProfile struct {
-	Id uuid.UUID `json:"id,omitempty"` // Unique identifier for the subtitle profile
 	SubtitleProfileMeta
 }
 
@@ -102,10 +100,6 @@ func (r SubtitleProfile) String() string {
 
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS - PROFILE INTERFACE
-
-func (r SubtitleProfile) UUID() uuid.UUID {
-	return r.Id
-}
 
 func (r SubtitleProfile) Type() CodecType {
 	if r.codec == nil {
