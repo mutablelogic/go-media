@@ -45,7 +45,7 @@ const maxDelay = time.Second
 // stream catches up
 const maxLiveSize = 512 << 20
 
-// maxPlanes is the most planes a frame's size is counted from
+// maxPlanes is the most planes a video frame's size is counted from
 const maxPlanes = 8
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -156,11 +156,17 @@ func (q *liveQueue) signal() {
 
 // frameSize returns the size of a frame's data, in bytes
 func frameSize(f frame.Frame) int {
+	raw := avframe(f)
+	if raw == nil {
+		return 0
+	} else if samples := raw.NumSamples(); samples > 0 {
+		return samples * raw.NumChannels() * ff.AVUtil_get_bytes_per_sample(raw.SampleFormat())
+	}
 	size := 0
-	if raw := avframe(f); raw != nil {
-		for plane := range maxPlanes {
-			size += raw.Planesize(plane)
-		}
+	for plane := range maxPlanes {
+		// Negative when the picture is stored from the bottom up
+		n := raw.Planesize(plane)
+		size += max(n, -n)
 	}
 	return size
 }
