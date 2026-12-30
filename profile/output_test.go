@@ -95,12 +95,24 @@ func TestOutput_Supports(t *testing.T) {
 	assert.False(t, profile.OutputWithName("asf").SupportsArtwork())
 	aiff := profile.OutputWithName("aiff")
 	assert.False(t, aiff.SupportsArtwork())
-	for _, on := range []any{true, 1, "1"} {
+	for _, on := range []any{true, 1, "1", "yes", "y", "on", "enable", "enabled", "True"} {
 		require.NoError(t, aiff.Set("write_id3v2", on))
 		assert.True(t, aiff.SupportsArtwork(), "%v", on)
 	}
 	require.NoError(t, aiff.Set("write_id3v2", false))
 	assert.False(t, aiff.SupportsArtwork())
 	assert.False(t, profile.OutputWithName("nothing").SupportsArtwork())
+
+	// The name's case doesn't matter, and a fragmented MP4 can't
+	assert.True(t, profile.OutputWithName("Matroska").SupportsArtwork())
+	for option, supports := range map[[2]string]bool{
+		{"movflags", "faststart"}: true, {"movflags", "+faststart-empty_moov"}: true, {"frag_duration", "0"}: true,
+		{"movflags", "empty_moov"}: false, {"movflags", "faststart+frag_keyframe"}: false, {"movflags", "+cmaf"}: false,
+		{"frag_duration", "1000"}: false,
+	} {
+		mp4 := profile.OutputWithName("mp4")
+		require.NoError(t, mp4.Set(option[0], option[1]))
+		assert.Equal(t, supports, mp4.SupportsArtwork(), "%v", option)
+	}
 	assert.Equal(t, profile.Video, mpeg4.Type())
 }

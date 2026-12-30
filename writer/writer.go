@@ -388,15 +388,41 @@ func (w *Writer) Flush(stream int) error {
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
+// artworkTypes are the types of image which a format can have as artwork, for one
+// which can't have them all
+var artworkTypes = map[string][]string{
+	"mp4":      {"jpeg", "png", "bmp"},
+	"ipod":     {"jpeg", "png", "bmp"},
+	"f4v":      {"jpeg", "png", "bmp"},
+	"flac":     {"jpeg", "png", "bmp", "webp"},
+	"matroska": {"jpeg", "png", "gif"},
+	"wtv":      {"jpeg"},
+}
+
 // checkArtwork returns an error when there's artwork which the format can't have.
-// FFmpeg may otherwise leave it out, write it as video, or abort, as for WMA.
+// It's before the file is opened, so one which exists is as it was: FFmpeg aborts for
+// some formats, and writes artwork as a video track, or not at all, in others.
 func (w *Writer) checkArtwork() error {
-	if w.format.SupportsArtwork() || !slices.ContainsFunc(w.metadata, func(m gomedia.Metadata) bool {
-		return m.Key() == gomedia.MetaArtwork
-	}) {
-		return nil
+	name, count := w.format.Context().Name(), 0
+	for _, m := range w.metadata {
+		if m.Key() != gomedia.MetaArtwork {
+			continue
+		}
+		if !w.format.SupportsArtwork() {
+			return gomedia.ErrBadParameter.Withf("%s can't have artwork, or can't with these options", name)
+		}
+		_, format, err := image.DecodeConfig(bytes.NewReader(m.Bytes()))
+		if err != nil {
+			return gomedia.ErrBadParameter.Withf("failed to decode artwork image: %w", err)
+		}
+		if types, exists := artworkTypes[name]; exists && !slices.Contains(types, format) {
+			return gomedia.ErrBadParameter.Withf("%s can't have %s artwork: it can be %s", name, format, strings.Join(types, ", "))
+		}
+		if count++; count > 1 && name == "wtv" {
+			return gomedia.ErrBadParameter.Withf("%s can only have one image as artwork", name)
+		}
 	}
-	return gomedia.ErrBadParameter.Withf("%s can't have artwork", w.format.Format)
+	return nil
 }
 
 func (writer *Writer) open() (*Writer, error) {
@@ -540,7 +566,7 @@ func (writer *Writer) open() (*Writer, error) {
 		}
 
 		// Matroska has artwork as an attached file
-		if entry.Key() == gomedia.MetaArtwork && writer.format.Format == "matroska" {
+		if entry.Key() == gomedia.MetaArtwork && writer.output.Output().Name() == "matroska" {
 			attached++
 			if err := writer.attachPicture(entry.Bytes(), attached); err != nil {
 				ff.AVUtil_dict_free(metadata)

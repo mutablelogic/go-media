@@ -2,8 +2,10 @@ package profile
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"slices"
+	"strings"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -173,23 +175,64 @@ func (o *Output) Supports(p Profile) bool {
 }
 
 // SupportsArtwork returns whether the format can have artwork, such as cover art,
-// which is read again as artwork. AIFF can when its option "write_id3v2" is on.
+// which is read again as artwork. AIFF can when its option "write_id3v2" is on, and
+// MP4 can unless its options are for a fragmented file. Which types of image it can
+// have depends on the format.
 func (o *Output) SupportsArtwork() bool {
 	if o == nil || o.ctx == nil {
 		return false
 	}
 	switch o.ctx.Name() {
-	case "mp3", "mp4", "ipod", "f4v", "flac", "matroska", "ogg", "oga", "ogv", "opus", "spx", "wtv":
+	case "mp3", "flac", "matroska", "ogg", "oga", "ogv", "opus", "spx", "wtv":
 		return true
+	case "mp4", "ipod", "f4v":
+		return !o.fragmented()
 	case "aiff":
-		var opts map[string]any
-		if err := json.Unmarshal(o.Opts, &opts); err != nil {
-			return false
-		}
-		switch opts["write_id3v2"] {
-		case true, 1.0, "1", "true":
+		// The names which FFmpeg has for true
+		switch strings.ToLower(o.option("write_id3v2")) {
+		case "1", "true", "y", "yes", "enable", "enabled", "on":
 			return true
 		}
 	}
 	return false
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+// option returns the value of an option as text, or an empty string when it isn't set
+func (o *Output) option(name string) string {
+	var opts map[string]any
+	if err := json.Unmarshal(o.Opts, &opts); err != nil || opts[name] == nil {
+		return ""
+	}
+	return fmt.Sprint(opts[name])
+}
+
+// fragmented returns whether the options of a format such as MP4 write a file in
+// fragments, whose header is written before its artwork would be
+func (o *Output) fragmented() bool {
+	for _, name := range []string{"frag_duration", "frag_size"} {
+		if value := o.option(name); value != "" && value != "0" {
+			return true
+		}
+	}
+
+	// Flags are names, each after a "+" or "-", which adds or removes it
+	on, remove := false, false
+	for flags := o.option("movflags"); flags != ""; {
+		n := strings.IndexAny(flags, "+-")
+		if n == 0 {
+			remove, flags = flags[0] == '-', flags[1:]
+			continue
+		} else if n < 0 {
+			n = len(flags)
+		}
+		switch flags[:n] {
+		case "empty_moov", "delay_moov", "frag_keyframe", "frag_every_frame", "frag_custom", "hybrid_fragmented", "dash", "cmaf":
+			on = on || !remove
+		}
+		flags = flags[n:]
+	}
+	return on
 }
