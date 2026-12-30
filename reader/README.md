@@ -62,7 +62,7 @@ func raw(r io.Reader) (*reader.Reader, error) {
 
 An option can't have a space in it.
 
-## What's in it
+## Properties
 
 - `Format`, `Duration` and `Streams` describe the file. A stream is a
   [profile](../profile/README.md), by its index
@@ -82,7 +82,7 @@ func artwork(r *reader.Reader) [][]byte {
 
 `Duration` is zero when it isn't known, such as for a live stream.
 
-## Packets and Frames
+## Reading
 
 `Decode` reads until the end, and calls a function with each packet, a decoder's function with each
 frame, or both. Either function can return `io.EOF` to stop early, which isn't an error.
@@ -92,7 +92,46 @@ frame, or both. Either function can return `io.EOF` to stop early, which isn't a
 - A packet or [frame](../frame/README.md) is only valid until the function returns
 - Cancelling the context stops it before the next packet. A read which is waiting, such as for a
   network stream, isn't cancelled until it returns
-- To copy streams without decoding them, give it a [writer](../writer/README.md#copying)'s `WritePacket`
+
+## Packets
+
+A packet is a piece of one stream as it's stored, still encoded: usually one picture, or a few
+milliseconds of audio. Reading packets alone is much faster than decoding, and is enough to copy
+streams, or to find sizes, bitrates and keyframes:
+
+```go
+import (
+	reader "github.com/mutablelogic/go-media/reader"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
+)
+
+func keyframes(ctx context.Context, r *reader.Reader, stream int) error {
+	return r.Decode(ctx, func(packet *reader.Packet) error {
+		if packet.StreamIndex() != stream || packet.Flags()&ff.AV_PKT_FLAG_KEY == 0 {
+			return nil
+		}
+		if at, known := r.PacketTime(packet); known {
+			fmt.Println(at, packet.Size())
+		}
+		return nil
+	}, nil)
+}
+```
+
+| Method | Returns |
+| --- | --- |
+| `StreamIndex()` | The index of its stream, as in `Streams` |
+| `Size()`, `Bytes()` | The size of its data, and a copy of the data |
+| `Pts()`, `Dts()`, `Duration()` | When it's shown, when it's decoded and for how long, in units of the stream's timebase. The reader's `PacketTime` returns when it's decoded as a `time.Duration` |
+| `Flags()` | `ff.AV_PKT_FLAG_KEY` when decoding can start from it, and `ff.AV_PKT_FLAG_CORRUPT` when it's damaged |
+| `Pos()` | Where it is in the file, in bytes, or -1 when that isn't known |
+
+- Packets of every stream are passed, in the order of the file, so the streams are interleaved
+- Video is stored in the order it's decoded, so its `Pts` can go backwards, but its `Dts` doesn't
+- To keep a packet after the function returns, use `ff.AVCodec_packet_clone`, and free the copy with
+  `ff.AVCodec_packet_free`
+- To copy streams to another file, pass a [writer](../writer/README.md#copying)'s `WritePacket` as the
+  function
 
 ## Seeking
 
