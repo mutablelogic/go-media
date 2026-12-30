@@ -199,6 +199,7 @@ func (r *StreamProfile) UnmarshalJSON(data []byte) error {
 				par.SetSampleAspectRatio(sar)
 			}
 		}
+		_ = v.Color.set(&par)
 		if v.Profile != nil && r.codec != nil {
 			if id, err := resolveProfileID(r.codec, *v.Profile); err == nil {
 				par.SetProfile(id)

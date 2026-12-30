@@ -50,6 +50,8 @@ type ProfileMetaVideo struct {
 
 	// Width of a pixel over its height; "1/1", "4/3"
 	SampleAspectRatio *string `json:"sample_aspect_ratio,omitempty"`
+
+	Color
 }
 
 // ProfileMetaStream holds the fields specific to a stream already discovered
@@ -242,6 +244,8 @@ func profileMetaVideoFromPar(par *ff.AVCodecParameters, codec *ff.AVCodec) *Prof
 	if v := par.SampleAspectRatio(); v.Num() > 0 && v.Den() > 0 {
 		meta.SampleAspectRatio = types.Ptr(fmt.Sprintf("%d/%d", v.Num(), v.Den()))
 	}
+	meta.Color = colorFromPar(par)
+
 	// FrameRate is deliberately left nil: AVCodecParameters has no frame
 	// rate field of its own (it's a stream-level property), and a demuxed
 	// stream's timebase is just the container's native clock granularity,
@@ -270,4 +274,9 @@ const (
 	OptionFrameRate    = "frame_rate"
 
 	OptionSampleAspectRatio = "sample_aspect_ratio"
+
+	OptionColorSpace     = "color_space"
+	OptionColorRange     = "color_range"
+	OptionColorPrimaries = "color_primaries"
+	OptionColorTransfer  = "color_transfer"
 )

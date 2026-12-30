@@ -13,6 +13,7 @@ import (
 
 	// Packages
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
@@ -403,6 +404,12 @@ func (b *build) addProfiles(s *state, v *schema.Validation) {
 		if err := e.complete(b.sinks[pad]); err != nil {
 			add(err)
 			return
+		}
+		if p, ok := e.profile.(*profile.VideoProfile); ok && e.open {
+			if err := s.completeColor(pad, p, b.sinks[pad]); err != nil {
+				add(err)
+				return
+			}
 		}
 		for _, err := range e.check(b.sinks[pad]) {
 			add(err)

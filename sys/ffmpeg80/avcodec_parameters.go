@@ -356,3 +356,33 @@ func (ctx *AVCodecParameters) ColorSpace() AVColorSpace {
 func (ctx *AVCodecParameters) ColorRange() AVColorRange {
 	return AVColorRange(ctx.color_range)
 }
+
+// Video only
+func (ctx *AVCodecParameters) ColorPrimaries() AVColorPrimaries {
+	return AVColorPrimaries(ctx.color_primaries)
+}
+
+// Video only
+func (ctx *AVCodecParameters) ColorTransfer() AVColorTransferCharacteristic {
+	return AVColorTransferCharacteristic(ctx.color_trc)
+}
+
+// Video only
+func (ctx *AVCodecParameters) SetColorSpace(space AVColorSpace) {
+	ctx.color_space = C.enum_AVColorSpace(space)
+}
+
+// Video only
+func (ctx *AVCodecParameters) SetColorRange(color_range AVColorRange) {
+	ctx.color_range = C.enum_AVColorRange(color_range)
+}
+
+// Video only
+func (ctx *AVCodecParameters) SetColorPrimaries(primaries AVColorPrimaries) {
+	ctx.color_primaries = C.enum_AVColorPrimaries(primaries)
+}
+
+// Video only
+func (ctx *AVCodecParameters) SetColorTransfer(transfer AVColorTransferCharacteristic) {
+	ctx.color_trc = C.enum_AVColorTransferCharacteristic(transfer)
+}

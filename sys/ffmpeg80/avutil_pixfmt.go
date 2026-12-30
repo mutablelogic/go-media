@@ -20,10 +20,12 @@ import "C"
 // TYPES
 
 type (
-	AVPixelFormat      C.enum_AVPixelFormat
-	AVPixFmtDescriptor C.AVPixFmtDescriptor
-	AVColorSpace       C.enum_AVColorSpace
-	AVColorRange       C.enum_AVColorRange
+	AVPixelFormat                 C.enum_AVPixelFormat
+	AVPixFmtDescriptor            C.AVPixFmtDescriptor
+	AVColorSpace                  C.enum_AVColorSpace
+	AVColorRange                  C.enum_AVColorRange
+	AVColorPrimaries              C.enum_AVColorPrimaries
+	AVColorTransferCharacteristic C.enum_AVColorTransferCharacteristic
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -327,6 +329,19 @@ const (
 	AVCOL_RANGE_JPEG        AVColorRange = C.AVCOL_RANGE_JPEG        ///< Full range (0-255)
 )
 
+const (
+	AVCOL_PRI_BT709       AVColorPrimaries = C.AVCOL_PRI_BT709
+	AVCOL_PRI_UNSPECIFIED AVColorPrimaries = C.AVCOL_PRI_UNSPECIFIED
+	AVCOL_PRI_BT2020      AVColorPrimaries = C.AVCOL_PRI_BT2020
+)
+
+const (
+	AVCOL_TRC_BT709        AVColorTransferCharacteristic = C.AVCOL_TRC_BT709
+	AVCOL_TRC_UNSPECIFIED  AVColorTransferCharacteristic = C.AVCOL_TRC_UNSPECIFIED
+	AVCOL_TRC_SMPTE2084    AVColorTransferCharacteristic = C.AVCOL_TRC_SMPTE2084    ///< PQ, such as HDR10
+	AVCOL_TRC_ARIB_STD_B67 AVColorTransferCharacteristic = C.AVCOL_TRC_ARIB_STD_B67 ///< HLG
+)
+
 ////////////////////////////////////////////////////////////////////////////////
 // STRINGIFY
 
@@ -428,6 +443,49 @@ func AVUtil_color_space_name(space AVColorSpace) string {
 // Return the name of a color range, such as "tv", or empty if there's none
 func AVUtil_color_range_name(color_range AVColorRange) string {
 	return C.GoString(C.av_color_range_name(C.enum_AVColorRange(color_range)))
+}
+
+// Return the name of color primaries, such as "bt709", or empty if there's none
+func AVUtil_color_primaries_name(primaries AVColorPrimaries) string {
+	return C.GoString(C.av_color_primaries_name(C.enum_AVColorPrimaries(primaries)))
+}
+
+// Return the name of a color transfer, such as "smpte2084", or empty if there's
+// none
+func AVUtil_color_transfer_name(transfer AVColorTransferCharacteristic) string {
+	return C.GoString(C.av_color_transfer_name(C.enum_AVColorTransferCharacteristic(transfer)))
+}
+
+// Return the color space with a name, or false if there's none
+func AVUtil_color_space_from_name(name string) (AVColorSpace, bool) {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	v := C.av_color_space_from_name(cName)
+	return AVColorSpace(v), v >= 0
+}
+
+// Return the color range with a name, or false if there's none
+func AVUtil_color_range_from_name(name string) (AVColorRange, bool) {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	v := C.av_color_range_from_name(cName)
+	return AVColorRange(v), v >= 0
+}
+
+// Return the color primaries with a name, or false if there's none
+func AVUtil_color_primaries_from_name(name string) (AVColorPrimaries, bool) {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	v := C.av_color_primaries_from_name(cName)
+	return AVColorPrimaries(v), v >= 0
+}
+
+// Return the color transfer with a name, or false if there's none
+func AVUtil_color_transfer_from_name(name string) (AVColorTransferCharacteristic, bool) {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	v := C.av_color_transfer_from_name(cName)
+	return AVColorTransferCharacteristic(v), v >= 0
 }
 
 // Enumerate pixel formats

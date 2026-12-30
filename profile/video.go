@@ -186,6 +186,8 @@ func (r *VideoProfileMeta) Set(name string, value any) error {
 			r.FrameRate = nil
 		case OptionSampleAspectRatio:
 			r.SampleAspectRatio = nil
+		case OptionColorSpace, OptionColorRange, OptionColorPrimaries, OptionColorTransfer:
+			*r.Color.option(name) = nil
 		default:
 			delete(opts, name)
 		}
@@ -223,6 +225,13 @@ func (r *VideoProfileMeta) Set(name string, value any) error {
 				}
 			}
 			r.SampleAspectRatio = types.Ptr(ratio)
+		case OptionColorSpace, OptionColorRange, OptionColorPrimaries, OptionColorTransfer:
+			color := r.Color
+			*color.option(name) = types.Ptr(value.(string))
+			if err := color.set(&r.par); err != nil {
+				return err
+			}
+			r.Color = color
 		default:
 			opts[name] = value
 		}
@@ -294,6 +303,11 @@ func (r *VideoProfileMeta) setPar() error {
 		}
 	}
 	r.par.SetSampleAspectRatio(sar)
+
+	// Color
+	if err := r.Color.set(&r.par); err != nil {
+		return err
+	}
 
 	// Frame rate: the timebase is the reciprocal of the frame rate, in the
 	// same way an audio profile's timebase is the reciprocal of its sample

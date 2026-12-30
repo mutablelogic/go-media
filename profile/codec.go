@@ -353,7 +353,8 @@ func VideoOptionsForCodec(codec *ff.AVCodec) []Option {
 		// extraction in OptionsForCodec, without needing it added here.
 		result = append(result, profileOptionForCodec(codec, OptionVideoProfile))
 	}
-	return append(result, width, height, pixel_format, frame_rate, sample_aspect_ratio)
+	result = append(result, width, height, pixel_format, frame_rate, sample_aspect_ratio)
+	return append(result, colorOptions()...)
 }
 
 // profileOptionForCodec builds the shared "profile" Option (e.g. h264's
