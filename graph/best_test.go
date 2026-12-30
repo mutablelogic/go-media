@@ -20,7 +20,9 @@ func Test_Graph_best(t *testing.T) {
 		{"streams.mkv", nil, "3", "2"},
 		{"streams.mkv", []graph.SourceOpt{graph.WithStreams(0, 1)}, "0", "1"},
 		{"streams.mkv", []graph.SourceOpt{graph.WithStreams(1, 2)}, "", "2"},
+		{"programs.ts", nil, "2", "4"},
 		{"programs.ts", []graph.SourceOpt{graph.WithStreams(1, 2, 3)}, "2", "3"},
+		{"programs.ts", []graph.SourceOpt{graph.WithStreams(0, 1, 3)}, "0", "1"},
 	} {
 		g := newGraph(t)
 		source, err := g.AddSource("in", open(t, test.file), test.opts...)

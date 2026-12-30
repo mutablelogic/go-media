@@ -1,9 +1,11 @@
 package reader
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -246,26 +248,37 @@ func (r *Reader) Close() error {
 // BestStream returns the index of the stream of a type, such as profile.Audio, which
 // a player would choose, and whether there is one. It's the one which its file says
 // is the default, rather than one for people who can't see or hear well, and then
-// the one with the highest bitrate. One which can't be decoded is only returned when
-// none can.
+// the one with the highest bitrate, or the largest picture when that's the same or
+// isn't known. One which can't be decoded is only returned when none can.
 //
 // A file, such as a recording of television, may have several programs. When a
 // related stream is given, such as the video to find the audio for, it's the best
-// one of that stream's program, if it has one.
+// one of that stream's program, if it has one of the type.
 func (r *Reader) BestStream(t profile.CodecType, related ...int) (int, bool) {
-	first, exists := r.FirstStream(t)
-	if !exists {
-		return 0, false
-	}
-	streams := r.Streams()
-	for _, other := range append(slices.Clone(related), -1) {
-		// Artwork is video to FFmpeg, and isn't one of the streams
-		index, _, err := ff.AVFormat_find_best_stream(r.input, ff.AVMediaType(t), -1, other)
-		if _, exists := streams[index]; err == nil && exists {
-			return index, true
+	return r.BestStreamOf(t, slices.Collect(maps.Keys(r.Streams())), related...)
+}
+
+// BestStreamOf returns the best stream of a type, as BestStream does, of those whose
+// indexes are given
+func (r *Reader) BestStreamOf(t profile.CodecType, streams []int, related ...int) (int, bool) {
+	// Artwork isn't one of the streams
+	all := r.Streams()
+	candidates := make([]int, 0, len(streams))
+	for _, index := range streams {
+		if stream, exists := all[index]; exists && stream.Type() == t {
+			candidates = append(candidates, index)
 		}
 	}
-	return first, true
+	if len(candidates) == 0 {
+		return 0, false
+	}
+	return slices.MaxFunc(r.related(candidates, related), func(a, b int) int {
+		x, y := rankOf(r.input.Stream(a)), rankOf(r.input.Stream(b))
+		return cmp.Or(
+			cmp.Compare(x.decodes, y.decodes), cmp.Compare(x.disposition, y.disposition),
+			cmp.Compare(x.bitrate, y.bitrate), cmp.Compare(x.pixels, y.pixels), cmp.Compare(b, a),
+		)
+	}), true
 }
 
 // FirstStream returns the index of the first stream of a type, such as

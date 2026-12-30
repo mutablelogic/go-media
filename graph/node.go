@@ -306,30 +306,19 @@ func sourcePads(name string, r *reader.Reader, opts sourceOpts) ([]Pad, error) {
 		return nil, gomedia.ErrBadParameter.Withf("%s: the reader has no audio or video streams, or is closed", name)
 	}
 
-	// label names the pad of the best stream or, when that isn't one of those
-	// chosen, the first of its type, and returns the stream's index
-	label := func(label string, media schema.MediaType, best int) (int, bool) {
-		i := slices.IndexFunc(pads, func(p Pad) bool {
-			index, _ := p.Pad.Index()
-			return p.Type == media && index == best
-		})
-		if i < 0 {
-			i = slices.IndexFunc(pads, func(p Pad) bool { return p.Type == media })
-		}
-		if i < 0 {
-			return 0, false
-		}
-		pads[i].Name = label
-		index, _ := pads[i].Pad.Index()
-		return index, true
+	// Name the best of them
+	indexes := make([]int, len(pads))
+	for i, pad := range pads {
+		indexes[i], _ = pad.Pad.Index()
 	}
 	var related []int
-	video, _ := r.BestStream(profile.Video)
-	if index, exists := label(schema.PadVideo, schema.MediaVideo, video); exists {
-		related = append(related, index)
+	if video, exists := r.BestStreamOf(profile.Video, indexes); exists {
+		pads[slices.Index(indexes, video)].Name = schema.PadVideo
+		related = append(related, video)
 	}
-	audio, _ := r.BestStream(profile.Audio, related...)
-	label(schema.PadAudio, schema.MediaAudio, audio)
+	if audio, exists := r.BestStreamOf(profile.Audio, indexes, related...); exists {
+		pads[slices.Index(indexes, audio)].Name = schema.PadAudio
+	}
 	return pads, nil
 }
 

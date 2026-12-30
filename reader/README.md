@@ -67,8 +67,9 @@ An option can't have a space in it.
 - `Format`, `Duration` and `Streams` describe the file. A stream is a
   [profile](../profile/README.md), by its index
 - `BestStream` returns the index of the audio, video or subtitle stream which a player would choose:
-  the default one, and then the one with the highest bitrate. Give it the index of the video to get
-  the audio of the same program, such as in a recording of television
+  the default one, and then the one with the highest bitrate, or the largest picture. Give it the index of
+  the video to get the audio of the same program, such as in a recording of television
+- `BestStreamOf` chooses from some of the streams
 - `FirstStream` returns the index of the first one
 - `FrameRate`, `Rotation`, `SampleAspectRatio` and `StartTime` describe one stream
 - `Metadata()` returns the tags. Artwork and chapters are only returned by name:

@@ -16,6 +16,7 @@ import "C"
 
 type (
 	AVFormatContext C.struct_AVFormatContext
+	AVProgram       C.struct_AVProgram
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -122,6 +123,27 @@ func (ctx *AVFormatContext) NumChapters() uint {
 
 func (ctx *AVFormatContext) Chapters() []*AVChapter {
 	return cAVChapterSlice(unsafe.Pointer(ctx.chapters), C.int(ctx.nb_chapters))
+}
+
+// Programs returns the programs, such as the channels of a recording of television,
+// or nil when there aren't any
+func (ctx *AVFormatContext) Programs() []*AVProgram {
+	if ctx.programs == nil || ctx.nb_programs == 0 {
+		return nil
+	}
+	return unsafe.Slice((**AVProgram)(unsafe.Pointer(ctx.programs)), int(ctx.nb_programs))
+}
+
+// StreamIndexes returns the indexes of a program's streams
+func (p *AVProgram) StreamIndexes() []int {
+	if p.stream_index == nil {
+		return nil
+	}
+	result := make([]int, p.nb_stream_indexes)
+	for i, index := range unsafe.Slice(p.stream_index, len(result)) {
+		result[i] = int(index)
+	}
+	return result
 }
 
 func (ctx *AVFormatContext) NumPrograms() uint {
