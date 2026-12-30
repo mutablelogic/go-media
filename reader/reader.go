@@ -243,8 +243,33 @@ func (r *Reader) Close() error {
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
 
+// BestStream returns the index of the stream of a type, such as profile.Audio, which
+// a player would choose, and whether there is one. It's the one which its file says
+// is the default, rather than one for people who can't see or hear well, and then
+// the one with the highest bitrate. One which can't be decoded is only returned when
+// none can.
+//
+// A file, such as a recording of television, may have several programs. When a
+// related stream is given, such as the video to find the audio for, it's the best
+// one of that stream's program, if it has one.
+func (r *Reader) BestStream(t profile.CodecType, related ...int) (int, bool) {
+	first, exists := r.FirstStream(t)
+	if !exists {
+		return 0, false
+	}
+	streams := r.Streams()
+	for _, other := range append(slices.Clone(related), -1) {
+		// Artwork is video to FFmpeg, and isn't one of the streams
+		index, _, err := ff.AVFormat_find_best_stream(r.input, ff.AVMediaType(t), -1, other)
+		if _, exists := streams[index]; err == nil && exists {
+			return index, true
+		}
+	}
+	return first, true
+}
+
 // FirstStream returns the index of the first stream of a type, such as
-// profile.Video, and whether there is one
+// profile.Video, and whether there is one. See BestStream for the one to use.
 func (r *Reader) FirstStream(t profile.CodecType) (int, bool) {
 	first, exists := 0, false
 	for index, stream := range r.Streams() {

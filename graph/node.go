@@ -43,7 +43,7 @@ type Node struct {
 // Pad is an input or output of a node
 type Pad struct {
 	Pad  schema.Pad       `json:"pad" help:"The pad, as node:pad." example:"cam:0"`
-	Name string           `json:"name,omitempty" help:"The filter's name for the pad, or v or a for a source's first video or audio stream." example:"v"`
+	Name string           `json:"name,omitempty" help:"The filter's name for the pad, or v or a for a source's best video or audio stream." example:"v"`
 	Type schema.MediaType `json:"type" help:"What the pad's frames are." enum:"video,audio" example:"video"`
 }
 
@@ -284,8 +284,8 @@ func filterPads(node schema.Node) (inputs, outputs []Pad, err error) {
 	return pads(in), pads(out), nil
 }
 
-// sourcePads returns a reader's streams as pads, with the first video and
-// audio streams named
+// sourcePads returns a reader's streams as pads, with the best video stream,
+// and the best audio stream to go with it, named
 func sourcePads(name string, r *reader.Reader, opts sourceOpts) ([]Pad, error) {
 	pads := streamPads(name, r.Streams())
 	if opts.streams != nil {
@@ -305,11 +305,31 @@ func sourcePads(name string, r *reader.Reader, opts sourceOpts) ([]Pad, error) {
 	if len(pads) == 0 {
 		return nil, gomedia.ErrBadParameter.Withf("%s: the reader has no audio or video streams, or is closed", name)
 	}
-	for pad, media := range map[string]schema.MediaType{schema.PadVideo: schema.MediaVideo, schema.PadAudio: schema.MediaAudio} {
-		if i := slices.IndexFunc(pads, func(p Pad) bool { return p.Type == media }); i >= 0 {
-			pads[i].Name = pad
+
+	// label names the pad of the best stream or, when that isn't one of those
+	// chosen, the first of its type, and returns the stream's index
+	label := func(label string, media schema.MediaType, best int) (int, bool) {
+		i := slices.IndexFunc(pads, func(p Pad) bool {
+			index, _ := p.Pad.Index()
+			return p.Type == media && index == best
+		})
+		if i < 0 {
+			i = slices.IndexFunc(pads, func(p Pad) bool { return p.Type == media })
 		}
+		if i < 0 {
+			return 0, false
+		}
+		pads[i].Name = label
+		index, _ := pads[i].Pad.Index()
+		return index, true
 	}
+	var related []int
+	video, _ := r.BestStream(profile.Video)
+	if index, exists := label(schema.PadVideo, schema.MediaVideo, video); exists {
+		related = append(related, index)
+	}
+	audio, _ := r.BestStream(profile.Audio, related...)
+	label(schema.PadAudio, schema.MediaAudio, audio)
 	return pads, nil
 }
 

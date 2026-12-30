@@ -108,8 +108,8 @@ func (g *Graph) Nodes() []*Node {
 
 // AddSource adds a source, whose output pads are the reader's audio and video
 // streams, by index, or those chosen with WithStreams. A pad may also be "v"
-// or "a", for the first of its video or audio streams. The reader is closed
-// with the graph, unless there's an error.
+// or "a", for the best of its video or audio streams, as BestStream of the
+// reader chooses. The reader is closed with the graph, unless there's an error.
 //
 // Video which is stored turned or mirrored, such as by a phone, is turned to be
 // as it's displayed, before any filter, unless WithoutRotation is given. That's

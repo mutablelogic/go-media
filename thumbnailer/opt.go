@@ -19,7 +19,7 @@ type opts struct {
 	width, height int          // size of thumbnails, either of which can be zero to keep the aspect ratio
 	mode          Mode         // how frames are sampled
 	maxSamples    int          // maximum number of frames sampled by seeking
-	stream        int          // video stream, or -1 for the first one
+	stream        int          // video stream, or -1 for the best one
 	readerOpts    []reader.Opt // reader options
 }
 
@@ -90,8 +90,8 @@ func WithMaxSamples(n int) Opt {
 	}
 }
 
-// WithStream sets the index of the video stream. Without it, the video
-// stream with the lowest index is used.
+// WithStream sets the index of the video stream. Without it, the best
+// one is used, as BestStream of the reader chooses.
 func WithStream(stream int) Opt {
 	return func(o *opts) error {
 		if stream < 0 {

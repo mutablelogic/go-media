@@ -1,4 +1,4 @@
-// pcm decodes the first audio stream of a file to 16 kHz mono samples, which
+// pcm decodes the best audio stream of a file to 16 kHz mono samples, which
 // speech recognition takes, and writes them to standard output, as signed
 // 16-bit little-endian integers.
 //
@@ -54,7 +54,7 @@ func run() error {
 		return err
 	}
 
-	// Convert the first audio stream, and run until the end
+	// Convert the best audio stream, and run until the end
 	if err := g.Parse("[in:a]aresample=16000,aformat=sample_fmts=s16:channel_layouts=mono[out:0]"); err != nil {
 		return err
 	}

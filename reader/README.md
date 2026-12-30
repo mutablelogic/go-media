@@ -17,8 +17,8 @@ func decode(ctx context.Context, path string) error {
 	}
 	defer r.Close()
 
-	// Decode the first video stream
-	stream, exists := r.FirstStream(profile.Video)
+	// Decode the best video stream
+	stream, exists := r.BestStream(profile.Video)
 	if !exists {
 		return errors.New("there's no video")
 	}
@@ -66,7 +66,10 @@ An option can't have a space in it.
 
 - `Format`, `Duration` and `Streams` describe the file. A stream is a
   [profile](../profile/README.md), by its index
-- `FirstStream` returns the index of the first audio, video or subtitle stream
+- `BestStream` returns the index of the audio, video or subtitle stream which a player would choose:
+  the default one, and then the one with the highest bitrate. Give it the index of the video to get
+  the audio of the same program, such as in a recording of television
+- `FirstStream` returns the index of the first one
 - `FrameRate`, `Rotation`, `SampleAspectRatio` and `StartTime` describe one stream
 - `Metadata()` returns the tags. Artwork and chapters are only returned by name:
 

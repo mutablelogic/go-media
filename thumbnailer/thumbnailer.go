@@ -12,6 +12,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
@@ -127,7 +128,7 @@ func open(r *reader.Reader, o *opts) (*Thumbnailer, error) {
 	case len(video) == 0:
 		return nil, errors.Join(gomedia.ErrNotFound.With("no video stream"), r.Close())
 	default:
-		t.stream = video[0]
+		t.stream, _ = r.BestStream(profile.Video)
 	}
 	s := r.Streams()[t.stream]
 	t.timebase = *s.TimeBase()

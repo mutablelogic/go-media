@@ -12,7 +12,7 @@ import (
 // TYPES
 
 // Pad is a node's input or output, as "node:pad". The pad is its index, or
-// for a source, "v" or "a" for its reader's first video or audio stream.
+// for a source, "v" or "a" for its reader's best video or audio stream.
 // A source's pads are its reader's stream indexes, and a target's are its
 // writer's stream ids.
 type Pad struct {
@@ -30,8 +30,8 @@ type Link struct {
 // GLOBALS
 
 const (
-	PadVideo = "v" // A source's first video stream
-	PadAudio = "a" // A source's first audio stream
+	PadVideo = "v" // A source's best video stream
+	PadAudio = "a" // A source's best audio stream
 )
 
 // maxPad is the greatest index a filter's pad may have, which is the most
