@@ -3,7 +3,7 @@
 // original by being renamed once it's complete.
 //
 // Which tags a file can have depends on its format. When one isn't there in the
-// new file, the original is left as it was.
+// new file, including those it had, the original is left as it was.
 //
 //	tag [-artwork cover.jpg] <file> [<key>=<value>...]
 package main
@@ -80,10 +80,11 @@ func run() error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := write(path, temp, tags, art); err != nil {
+	want, err := write(path, temp, tags, art)
+	if err != nil {
 		return err
 	}
-	if err := check(temp, tags); err != nil {
+	if err := check(temp, want); err != nil {
 		return err
 	}
 	if err := os.Chmod(temp, info.Mode().Perm()); err != nil {
@@ -92,16 +93,17 @@ func run() error {
 	return os.Rename(temp, path)
 }
 
-// write copies a file, with tags and artwork in place of its own
-func write(from, to string, tags, artwork []gomedia.Metadata) error {
+// write copies a file, with tags and artwork in place of its own, and returns the
+// tags which the new file is to have
+func write(from, to string, tags, artwork []gomedia.Metadata) ([]gomedia.Metadata, error) {
 	r, err := reader.Open(from)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer r.Close()
 	output, err := profile.OutputForFile(to)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// Keep the other tags, and the artwork when there's none to replace it. A
@@ -113,6 +115,9 @@ func write(from, to string, tags, artwork []gomedia.Metadata) error {
 	})
 	if len(artwork) == 0 {
 		artwork = r.Metadata(gomedia.MetaArtwork)
+	}
+	if len(artwork) > 0 && !output.SupportsArtwork() {
+		return nil, fmt.Errorf("can't write artwork to %s", output.Format)
 	}
 	opts := []writer.Opt{
 		writer.WithMetadata(keep...),
@@ -128,10 +133,13 @@ func write(from, to string, tags, artwork []gomedia.Metadata) error {
 	}
 	w, err := writer.Create(to, output, opts...)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return errors.Join(r.Decode(context.Background(), w.WritePacket, nil), w.Close())
+	return append(keep, tags...), errors.Join(r.Decode(context.Background(), w.WritePacket, nil), w.Close())
 }
+
+// written are the tags which FFmpeg writes itself, whatever they were
+var written = []string{"encoder", "major_brand", "minor_version", "compatible_brands"}
 
 // check returns an error when a file doesn't have the tags
 func check(path string, tags []gomedia.Metadata) error {
@@ -145,6 +153,9 @@ func check(path string, tags []gomedia.Metadata) error {
 		got[strings.ToLower(tag.Key())] = tag.Value()
 	}
 	for _, tag := range tags {
+		if slices.Contains(written, strings.ToLower(tag.Key())) {
+			continue
+		}
 		if value := got[strings.ToLower(tag.Key())]; value != tag.Value() {
 			return fmt.Errorf("%s files can't have the tag %s=%q: it's %q", filepath.Ext(path), tag.Key(), tag.Value(), value)
 		}

@@ -92,8 +92,8 @@ func run() error {
 		defer cancel()
 	}
 	fmt.Fprintln(os.Stderr, "Recording: Ctrl-C to stop")
-	if err := g.Run(ctx); err != nil && ctx.Err() == nil {
-		return err
+	if err := g.Run(ctx); err != ctx.Err() {
+		return err // Such as when the file couldn't be completed
 	}
 	return nil
 }

@@ -54,7 +54,7 @@ func run() error {
 		return err
 	}
 	for at := time.Duration(0); at < r.Duration(); at += *every {
-		path := filepath.Join(flag.Arg(1), fmt.Sprintf("frame-%06.1fs.jpg", at.Seconds()))
+		path := filepath.Join(flag.Arg(1), fmt.Sprintf("frame-%08.3fs.jpg", at.Seconds()))
 		if ok, err := save(r, stream, at, path); err != nil {
 			return err
 		} else if ok {

@@ -47,6 +47,10 @@ func run() error {
 		return errors.New("usage: transcode [flags] <input> <output>")
 	}
 
+	if err := sameFile(flag.Arg(0), flag.Arg(1)); err != nil {
+		return err
+	}
+
 	// The graph closes the reader and writer once they're added to it
 	g := graph.New()
 	defer g.Close()
@@ -137,4 +141,17 @@ func profiles() ([]graph.TargetOpt, error) {
 		opts = append(opts, graph.WithProfile(p))
 	}
 	return opts, nil
+}
+
+// sameFile returns an error when the output is the input, which writing would
+// destroy while it's still being read
+func sameFile(input, output string) error {
+	in, err := os.Stat(input)
+	if err != nil {
+		return nil // It's a URL
+	}
+	if out, err := os.Stat(output); err == nil && os.SameFile(in, out) {
+		return fmt.Errorf("%s is the input too", output)
+	}
+	return nil
 }

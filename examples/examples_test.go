@@ -99,9 +99,16 @@ func Test_Artwork(t *testing.T) {
 func Test_Frames(t *testing.T) {
 	dir := t.TempDir()
 	run(t, "frames", "-every", "2s", media+"sample.mp4", dir)
-	for _, at := range []string{"0000.0", "0002.0", "0004.0"} {
+	for _, at := range []string{"0000.000", "0002.000", "0004.000"} {
 		size(t, filepath.Join(dir, "frame-"+at+"s.jpg"), 1280, 720)
 	}
+
+	// Each has a name of its own
+	dir = t.TempDir()
+	run(t, "frames", "-every", "50ms", media+"rotated.mp4", dir)
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, files, 40)
 }
 
 // size checks the size of a JPEG
@@ -165,6 +172,26 @@ func Test_Remux(t *testing.T) {
 	assert.Contains(t, run(t, "remux", media+"sample.mp4", filepath.Join(dir, "a.aac")), "Stream 0 is left out")
 	run(t, "extract-audio", media+"sample.mp4", path)
 	assert.Error(t, command(t, "remux", path, filepath.Join(dir, "a.webm")).Run())
+
+	// Artwork is kept, when the format can have it
+	path = filepath.Join(dir, "artwork.mp4")
+	assert.Empty(t, run(t, "remux", media+"sample_with_artwork.mp4", path))
+	assert.Len(t, check(t, path, 5312*time.Millisecond, "h264", "aac").Metadata(gomedia.MetaArtwork), 1)
+	assert.Contains(t, run(t, "remux", media+"sample_with_artwork.mp4", filepath.Join(dir, "artwork.mkv")), "Artwork is left out")
+}
+
+// A file isn't written over itself
+func Test_SameFile(t *testing.T) {
+	data, err := os.ReadFile(media + "sample.mp4")
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "a.mp4")
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	for _, name := range []string{"remux", "transcode", "extract-audio"} {
+		assert.Error(t, command(t, name, path, path).Run(), name)
+		after, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.True(t, bytes.Equal(data, after), name)
+	}
 }
 
 func Test_Tag(t *testing.T) {
