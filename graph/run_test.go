@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -102,7 +101,7 @@ func addPath(t *testing.T, g *graph.Graph, format string) string {
 		}
 	}
 	path := filepath.Join(t.TempDir(), "out."+format)
-	w, err := writer.Create(&url.URL{Path: path}, profile.OutputWithName(format))
+	w, err := writer.Create(path, profile.OutputWithName(format))
 	require.NoError(t, err)
 	_, err = g.AddTarget("file", w, graph.WithProfile(videoProfile(t, "mpeg4", nil)), graph.WithProfile(audioProfile(t, "aac", nil)))
 	require.NoError(t, err)
@@ -168,7 +167,7 @@ func Test_Run_profiles(t *testing.T) {
 	g := newGraph(t)
 	require.NoError(t, g.Remove("out"))
 	path := filepath.Join(t.TempDir(), "out.mka")
-	w, err := writer.Create(&url.URL{Path: path}, profile.OutputWithName("matroska"), writer.WithProfile(3, audioProfile(t, "aac", map[string]any{
+	w, err := writer.Create(path, profile.OutputWithName("matroska"), writer.WithProfile(3, audioProfile(t, "aac", map[string]any{
 		profile.OptionSampleRate: uint64(16000), profile.OptionSampleFormat: "fltp", profile.OptionChannelLayout: "mono",
 	})))
 	require.NoError(t, err)
@@ -608,7 +607,7 @@ func Test_Run_running(t *testing.T) {
 func Test_Run_again_ended(t *testing.T) {
 	// A few large frames, which are more than the reader's buffer
 	path := filepath.Join(t.TempDir(), "large.avi")
-	w, err := writer.Create(&url.URL{Path: path}, profile.OutputWithName("avi"))
+	w, err := writer.Create(path, profile.OutputWithName("avi"))
 	require.NoError(t, err)
 	from := graph.New()
 	defer from.Close()
@@ -640,7 +639,7 @@ func Test_Run_custom_layout(t *testing.T) {
 	g := newGraph(t)
 	require.NoError(t, g.Remove("out"))
 	path := filepath.Join(t.TempDir(), "out.wav")
-	w, err := writer.Create(&url.URL{Path: path}, profile.OutputWithName("wav"))
+	w, err := writer.Create(path, profile.OutputWithName("wav"))
 	require.NoError(t, err)
 	_, err = g.AddTarget("file", w, graph.WithProfile(audioProfile(t, "pcm_s16le", nil)))
 	require.NoError(t, err)

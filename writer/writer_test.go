@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"runtime"
 	"sync"
 	"testing"
@@ -24,9 +25,9 @@ import (
 	writer "github.com/mutablelogic/go-media/writer"
 )
 
-func tempFileURL(t *testing.T, name string) *url.URL {
+func tempPath(t *testing.T, name string) string {
 	t.Helper()
-	return &url.URL{Path: filepath.Join(t.TempDir(), name)}
+	return filepath.Join(t.TempDir(), name)
 }
 
 func audioStream(t *testing.T) *profile.AudioProfile {
@@ -66,7 +67,7 @@ func TestCreate(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(tempFileURL(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t)))
+	w, err := writer.Create(tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -85,13 +86,13 @@ func TestCreate_NilURL(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	if _, err := writer.Create(nil, output, writer.WithProfile(0, audioStream(t))); err == nil {
+	if _, err := writer.Create("", output, writer.WithProfile(0, audioStream(t))); err == nil {
 		t.Fatal("Create: expected error for nil URL")
 	}
 }
 
 func TestCreate_NilOutput(t *testing.T) {
-	if _, err := writer.Create(tempFileURL(t, "out.mp4"), nil, writer.WithProfile(0, audioStream(t))); err == nil {
+	if _, err := writer.Create(tempPath(t, "out.mp4"), nil, writer.WithProfile(0, audioStream(t))); err == nil {
 		t.Fatal("Create: expected error for nil output")
 	}
 }
@@ -102,7 +103,7 @@ func TestCreate_NilContext(t *testing.T) {
 	// than dereferencing a nil context.
 	output := new(profile.Output)
 
-	if _, err := writer.Create(tempFileURL(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t))); err == nil {
+	if _, err := writer.Create(tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t))); err == nil {
 		t.Fatal("Create: expected error for output with nil context")
 	}
 }
@@ -111,7 +112,7 @@ func TestCreate_NilContext(t *testing.T) {
 // it's opened with them
 func TestCreate_NoStreams(t *testing.T) {
 	output := profile.OutputWithName("mp4")
-	path := tempFileURL(t, "out.mp4")
+	path := tempPath(t, "out.mp4")
 	w, err := writer.Create(path, output)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -143,7 +144,7 @@ func TestCreate_NoStreams(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	r, err := reader.Open(path.Path)
+	r, err := reader.Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -153,7 +154,7 @@ func TestCreate_NoStreams(t *testing.T) {
 	}
 
 	// Closed without being opened
-	w, err = writer.Create(tempFileURL(t, "none.mp4"), output)
+	w, err = writer.Create(tempPath(t, "none.mp4"), output)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -172,7 +173,7 @@ func TestCreate_OutputOpts(t *testing.T) {
 	}
 	output.Opts = json.RawMessage(`{"movflags":"faststart"}`)
 
-	path := tempFileURL(t, "out.mp4")
+	path := tempPath(t, "out.mp4")
 	w, err := writer.Create(path, output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -181,7 +182,7 @@ func TestCreate_OutputOpts(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	info, err := os.Stat(path.Path)
+	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
@@ -197,7 +198,7 @@ func TestCreate_OutputOpts_Invalid(t *testing.T) {
 	}
 	output.Opts = json.RawMessage(`{"not_a_real_mp4_option":"x"}`)
 
-	if _, err := writer.Create(tempFileURL(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t))); err == nil {
+	if _, err := writer.Create(tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t))); err == nil {
 		t.Fatal("Create: expected error for unrecognized output option")
 	}
 }
@@ -315,7 +316,7 @@ func TestWriter_SampleAspectRatio(t *testing.T) {
 		}
 	}
 	for _, format := range []string{"mp4", "matroska"} {
-		path := tempFileURL(t, "out."+format)
+		path := tempPath(t, "out."+format)
 		w, err := writer.Create(path, profile.OutputWithName(format), writer.WithProfile(0, p))
 		if err != nil {
 			t.Fatalf("Create: %v", err)
@@ -330,7 +331,7 @@ func TestWriter_SampleAspectRatio(t *testing.T) {
 		if err := errors.Join(w.Encode(f), w.Close(), f.Close()); err != nil {
 			t.Fatal(err)
 		}
-		r, err := reader.Open(path.Path)
+		r, err := reader.Open(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -390,7 +391,7 @@ func TestWriter_EncodeFrame(t *testing.T) {
 	// Encode() with no packets muxed would still leave a minimal valid
 	// header+trailer, so compare against that baseline to confirm frames
 	// actually contributed real packet data, not just a bigger header.
-	baselinePath := tempFileURL(t, "baseline.mp4")
+	baselinePath := tempPath(t, "baseline.mp4")
 	baseline, err := writer.Create(baselinePath, output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("Create (baseline): %v", err)
@@ -398,12 +399,12 @@ func TestWriter_EncodeFrame(t *testing.T) {
 	if err := baseline.Close(); err != nil {
 		t.Fatalf("Close (baseline): %v", err)
 	}
-	baselineInfo, err := os.Stat(baselinePath.Path)
+	baselineInfo, err := os.Stat(baselinePath)
 	if err != nil {
 		t.Fatalf("Stat (baseline): %v", err)
 	}
 
-	path := tempFileURL(t, "out.mp4")
+	path := tempPath(t, "out.mp4")
 	w, err := writer.Create(path, output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -432,7 +433,7 @@ func TestWriter_EncodeFrame(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	info, err := os.Stat(path.Path)
+	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
@@ -486,7 +487,7 @@ func TestClose_Idempotent(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(tempFileURL(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t)))
+	w, err := writer.Create(tempPath(t, "out.mp4"), output, writer.WithProfile(0, audioStream(t)))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -560,7 +561,7 @@ func TestWriter_VideoTimestamps(t *testing.T) {
 	}
 
 	// Write two seconds of 25fps video
-	path := tempFileURL(t, "out.mp4")
+	path := tempPath(t, "out.mp4")
 	w, err := writer.Create(path, profile.OutputWithName("mp4"), writer.WithProfile(0, p))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -587,7 +588,7 @@ func TestWriter_VideoTimestamps(t *testing.T) {
 	}
 
 	// It's about two seconds long, with a frame every 40ms from the start
-	r, err := reader.Open(path.Path)
+	r, err := reader.Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -634,16 +635,16 @@ func TestWriter_Streams(t *testing.T) {
 
 // Without streams, a file which exists is unchanged until they're known
 func TestCreate_ExistingFile(t *testing.T) {
-	url := tempFileURL(t, "out.mp4")
-	if err := os.WriteFile(url.Path, []byte("before"), 0o600); err != nil {
+	path := tempPath(t, "out.mp4")
+	if err := os.WriteFile(path, []byte("before"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, open := range []bool{false, true} {
-		w, err := writer.Create(url, profile.OutputWithName("mp4"))
+		w, err := writer.Create(path, profile.OutputWithName("mp4"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if data, err := os.ReadFile(url.Path); err != nil || string(data) != "before" {
+		if data, err := os.ReadFile(path); err != nil || string(data) != "before" {
 			t.Errorf("the file changed: %v", err)
 		}
 		if open {
@@ -654,15 +655,47 @@ func TestCreate_ExistingFile(t *testing.T) {
 		if err := w.Close(); err != nil {
 			t.Error(err)
 		}
-		if data, err := os.ReadFile(url.Path); err != nil || (string(data) == "before") == open {
+		if data, err := os.ReadFile(path); err != nil || (string(data) == "before") == open {
 			t.Errorf("open=%v: unexpected file: %v", open, err)
 		}
 	}
 }
 
+// A path is used as it is, and a "file" URL is for the path it has
+func TestCreate_Names(t *testing.T) {
+	dir := filepath.ToSlash(t.TempDir())
+	root := dir
+	if !strings.HasPrefix(root, "/") {
+		root = "/" + root // A Windows drive
+	}
+	escaped := (&url.URL{Scheme: "file", Path: root + "/a b%#.mp4"}).String()
+	for name, test := range map[string]struct{ from, want string }{
+		"path":        {filepath.Join(dir, "a b%20#.mp4"), "a b%20#.mp4"},
+		"url":         {escaped, "a b%#.mp4"},
+		"upper case":  {"FILE://" + root + "/upper.mp4", "upper.mp4"},
+		"no slashes":  {"file:" + dir + "/opaque.mp4", "opaque.mp4"},
+		"with a host": {"file://localhost" + root + "/host.mp4", "host.mp4"},
+	} {
+		w, err := writer.Create(test.from, profile.OutputWithName("mp4"), writer.WithProfile(0, audioStream(t)))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if err := w.Close(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, test.want)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := writer.Create("file:///%zz.mp4", profile.OutputWithName("mp4")); !errors.Is(err, gomedia.ErrBadParameter) {
+		t.Errorf("expected a bad parameter, got %v", err)
+	}
+}
+
 func TestOpen_Errors(t *testing.T) {
 	output := profile.OutputWithName("mp4")
-	w, err := writer.Create(tempFileURL(t, "out.mp4"), output)
+	w, err := writer.Create(tempPath(t, "out.mp4"), output)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -682,8 +715,8 @@ func TestOpen_Errors(t *testing.T) {
 	}
 
 	// A file which can't be opened
-	for _, path := range []string{filepath.Join(t.TempDir(), "missing", "out.mp4"), ""} {
-		other, err := writer.Create(&url.URL{Path: path}, output)
+	for _, path := range []string{filepath.Join(t.TempDir(), "missing", "out.mp4"), t.TempDir()} {
+		other, err := writer.Create(path, output)
 		if err != nil {
 			t.Fatal(err)
 		}

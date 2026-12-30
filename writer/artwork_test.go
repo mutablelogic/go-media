@@ -6,7 +6,6 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
-	"net/url"
 	"os"
 	"testing"
 
@@ -81,7 +80,7 @@ func TestCreate_WithArtwork(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(tempFileURL(t, "out.mp4"), output,
+	w, err := writer.Create(tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
 		writer.WithMetadata(artworkMeta{data: testJPEG(t)}),
 	)
@@ -99,7 +98,7 @@ func TestCreate_WithArtwork_Multiple(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(tempFileURL(t, "out.mp4"), output,
+	w, err := writer.Create(tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
 		writer.WithMetadata(
 			artworkMeta{data: testJPEG(t)},
@@ -120,7 +119,7 @@ func TestCreate_WithArtwork_InvalidImage(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	_, err := writer.Create(tempFileURL(t, "out.mp4"), output,
+	_, err := writer.Create(tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
 		writer.WithMetadata(artworkMeta{data: []byte("not an image")}),
 	)
@@ -135,7 +134,7 @@ func TestCreate_WithMetadata_TextEntry(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(tempFileURL(t, "out.mp4"), output,
+	w, err := writer.Create(tempPath(t, "out.mp4"), output,
 		writer.WithProfile(0, audioStream(t)),
 		writer.WithMetadata(textMeta{key: "title", value: "Test Title"}),
 	)
@@ -160,7 +159,7 @@ func TestCreate_WithArtwork_EncodeFrame(t *testing.T) {
 
 	encodeOne := func(path string, opts ...writer.Opt) int64 {
 		t.Helper()
-		w, err := writer.Create(&url.URL{Path: path}, output, opts...)
+		w, err := writer.Create(path, output, opts...)
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
@@ -191,10 +190,10 @@ func TestCreate_WithArtwork_EncodeFrame(t *testing.T) {
 		return info.Size()
 	}
 
-	baselinePath := tempFileURL(t, "baseline.mp4").Path
+	baselinePath := tempPath(t, "baseline.mp4")
 	baselineSize := encodeOne(baselinePath, writer.WithProfile(0, audioStream(t)))
 
-	artworkPath := tempFileURL(t, "artwork.mp4").Path
+	artworkPath := tempPath(t, "artwork.mp4")
 	artworkSize := encodeOne(artworkPath,
 		writer.WithProfile(0, audioStream(t)),
 		writer.WithMetadata(artworkMeta{data: testJPEG(t)}),

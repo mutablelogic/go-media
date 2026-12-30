@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -210,7 +209,7 @@ func TestReader_Decode_Subtitle_RoundTrip(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "sub.mkv")
-	w, err := writer.Create(&url.URL{Path: path}, output, writer.WithProfile(0, sub))
+	w, err := writer.Create(path, output, writer.WithProfile(0, sub))
 	if err != nil {
 		t.Fatalf("writer.Create: %v", err)
 	}

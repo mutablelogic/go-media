@@ -8,7 +8,6 @@ import (
 	"image/color"
 	"image/jpeg"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,7 +87,7 @@ func writeSampleFile(t *testing.T, path string) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(&url.URL{Path: path}, output, writer.WithProfile(0, audioProfile(t)))
+	w, err := writer.Create(path, output, writer.WithProfile(0, audioProfile(t)))
 	if err != nil {
 		t.Fatalf("writer.Create: %v", err)
 	}
@@ -161,7 +160,7 @@ func writeSampleFileWithArtwork(t *testing.T, path string, artwork []byte) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(&url.URL{Path: path}, output,
+	w, err := writer.Create(path, output,
 		writer.WithProfile(0, audioProfile(t)),
 		writer.WithMetadata(artworkMeta{data: artwork}),
 	)
@@ -221,7 +220,7 @@ func writeSampleFileWithChapters(t *testing.T, path string, chapters []gomedia.C
 		opts = append(opts, writer.WithMetadata(chapterMeta{chapter: chapter}))
 	}
 
-	w, err := writer.Create(&url.URL{Path: path}, output, opts...)
+	w, err := writer.Create(path, output, opts...)
 	if err != nil {
 		t.Fatalf("writer.Create: %v", err)
 	}
@@ -581,7 +580,7 @@ func TestReader_Streams_Remux(t *testing.T) {
 		t.Fatal("OutputWithName(mp4): nil output")
 	}
 
-	w, err := writer.Create(&url.URL{Path: filepath.Join(t.TempDir(), "remux.mp4")}, output, opts...)
+	w, err := writer.Create(filepath.Join(t.TempDir(), "remux.mp4"), output, opts...)
 	if err != nil {
 		t.Fatalf("writer.Create with Streams() profiles: %v", err)
 	}
