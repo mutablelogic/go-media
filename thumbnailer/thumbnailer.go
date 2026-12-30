@@ -304,7 +304,7 @@ func (t *Thumbnailer) sampleKeyframes(ctx context.Context, duration time.Duratio
 		return t.seekKeyframes(ctx, duration)
 	}
 	var result []Sample
-	err := t.decode(ctx, measureWidth, 0, "skip_frame=nokey", func(ts time.Duration, ok bool, img *image.YCbCr) error {
+	err := t.decode(ctx, measureWidth, 0, "skip_frame=nokey", false, func(ts time.Duration, ok bool, img *image.YCbCr) error {
 		if !ok {
 			return nil
 		}
@@ -336,7 +336,7 @@ func (t *Thumbnailer) seekKeyframes(ctx context.Context, duration time.Duration)
 		if err := t.seek(at); err != nil {
 			return nil, err
 		}
-		if err := t.decode(ctx, measureWidth, 0, "skip_frame=nokey", func(ts time.Duration, ok bool, img *image.YCbCr) error {
+		if err := t.decode(ctx, measureWidth, 0, "skip_frame=nokey", false, func(ts time.Duration, ok bool, img *image.YCbCr) error {
 			if !ok {
 				ts = at
 			}
@@ -367,7 +367,7 @@ func (t *Thumbnailer) sampleSeek(ctx context.Context, duration time.Duration) ([
 	// Without a duration, decode the whole video
 	if duration <= 0 {
 		next := time.Duration(0)
-		err := t.decode(ctx, measureWidth, 0, "", func(ts time.Duration, ok bool, img *image.YCbCr) error {
+		err := t.decode(ctx, measureWidth, 0, "", false, func(ts time.Duration, ok bool, img *image.YCbCr) error {
 			if ok && ts >= next {
 				add(ts, img)
 				next = ts + minSeekInterval
@@ -394,7 +394,7 @@ func (t *Thumbnailer) sampleSeek(ctx context.Context, duration time.Duration) ([
 		if err := t.seek(at); err != nil {
 			return nil, err
 		}
-		if err := t.decode(ctx, measureWidth, 0, "", func(ts time.Duration, ok bool, img *image.YCbCr) error {
+		if err := t.decode(ctx, measureWidth, 0, "", false, func(ts time.Duration, ok bool, img *image.YCbCr) error {
 			if !ok {
 				ts = at
 			}
@@ -421,7 +421,7 @@ func (t *Thumbnailer) frameAt(ctx context.Context, at time.Duration) (image.Imag
 		return nil, err
 	}
 	var result image.Image
-	if err := t.decode(ctx, t.opts.width, t.opts.height, "", func(ts time.Duration, ok bool, img *image.YCbCr) error {
+	if err := t.decode(ctx, t.opts.width, t.opts.height, "", true, func(ts time.Duration, ok bool, img *image.YCbCr) error {
 		if ok && ts < at {
 			return nil
 		}
@@ -444,8 +444,12 @@ func (t *Thumbnailer) frameAt(ctx context.Context, at time.Duration) (image.Imag
 // call. The displayed size is from the first frame's sample aspect ratio,
 // so the frames are scaled from then. Frames before the first keyframe are
 // skipped, as after seeking a format without an index, such as MPEG-TS, the
-// decoder can start between keyframes, and those frames are corrupt
-func (t *Thumbnailer) decode(ctx context.Context, width, height int, codecOpts string, fn func(time.Duration, bool, *image.YCbCr) error) error {
+// decoder can start between keyframes, and those frames are corrupt.
+//
+// The image has the colors which Go takes a YCbCr image to have, those of a
+// JPEG, when jpeg is true, and otherwise the limited range, which frames are
+// measured in
+func (t *Thumbnailer) decode(ctx context.Context, width, height int, codecOpts string, jpeg bool, fn func(time.Duration, bool, *image.YCbCr) error) error {
 	par := ff.AVCodec_parameters_alloc()
 	if par == nil {
 		return gomedia.ErrInternalError.With("failed to allocate codec parameters")
@@ -480,6 +484,10 @@ func (t *Thumbnailer) decode(ctx context.Context, width, height int, codecOpts s
 		par.SetPixelFormat(ff.AV_PIX_FMT_YUV420P)
 		par.SetWidth(w)
 		par.SetHeight(h)
+		if jpeg {
+			par.SetColorSpace(ff.AVCOL_SPC_SMPTE170M)
+			par.SetColorRange(ff.AVCOL_RANGE_JPEG)
+		}
 		r, err := writer.NewResampler(par, 0, ff.AVUtil_rational(1, 25))
 		resampler = r
 		return r, err

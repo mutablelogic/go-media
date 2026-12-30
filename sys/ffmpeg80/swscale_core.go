@@ -11,7 +11,28 @@ import (
 /*
 #cgo pkg-config: libswscale
 #include <libswscale/swscale.h>
+#include <libavutil/pixdesc.h>
+#include <errno.h>
 #include <stdio.h>
+
+// is_gray returns whether a format has a range which isn't that of YUV or RGB
+static int is_gray(enum AVPixelFormat format) {
+	const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(format);
+	return desc && desc->nb_components < 3 &&
+		!(desc->flags & (AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BITSTREAM | AV_PIX_FMT_FLAG_HWACCEL));
+}
+
+// init_context_color initialises a context whose ranges are set. sws_init_context
+// takes gray to be full range, and copies samples when it finds that the ranges are
+// the same, so when gray is limited, it has a filter, which has no effect other than
+// that they aren't copied. The filter is only used here.
+static int init_context_color(struct SwsContext *ctx) {
+	double coeff[] = { 0, 1, 0 };
+	SwsVector vector = { .coeff = coeff, .length = 3 };
+	SwsFilter filter = { .lumH = &vector };
+	int limited = (is_gray(ctx->src_format) && !ctx->src_range) || (is_gray(ctx->dst_format) && !ctx->dst_range);
+	return sws_init_context(ctx, limited ? &filter : NULL, NULL);
+}
 */
 import "C"
 
@@ -65,6 +86,41 @@ func SWScale_get_cached_context(ctx *SWSContext, src_width, src_height int, src_
 		params,
 	)
 	return (*SWSContext)(new_ctx)
+}
+
+// Allocate and return an SwsContext which converts from one color space and range
+// to another. A color space which is unspecified, or RGB, is taken to be BT.601. A
+// range is limited unless it's AVCOL_RANGE_JPEG, and is ignored for RGB.
+func SWScale_get_context_color(src_width, src_height int, src_format AVPixelFormat, src_space AVColorSpace, src_range AVColorRange, dst_width, dst_height int, dst_format AVPixelFormat, dst_space AVColorSpace, dst_range AVColorRange, flags SWSFlag) (*SWSContext, error) {
+	full := func(r AVColorRange) C.int {
+		if r == AVCOL_RANGE_JPEG {
+			return 1
+		}
+		return 0
+	}
+	ctx := C.sws_alloc_context()
+	if ctx == nil {
+		return nil, AVError(-C.ENOMEM)
+	}
+	ctx.src_w, ctx.src_h, ctx.src_format = C.int(src_width), C.int(src_height), C.int(src_format)
+	ctx.dst_w, ctx.dst_h, ctx.dst_format = C.int(dst_width), C.int(dst_height), C.int(dst_format)
+	ctx.flags = C.uint(flags)
+
+	// The ranges are set first, as samples are only copied when they're the same
+	ctx.src_range, ctx.dst_range = full(src_range), full(dst_range)
+	if ret := C.init_context_color(ctx); ret < 0 {
+		C.sws_freeContext(ctx)
+		return nil, AVError(ret)
+	}
+	if ret := C.sws_setColorspaceDetails(ctx,
+		C.sws_getCoefficients(C.int(src_space)), full(src_range),
+		C.sws_getCoefficients(C.int(dst_space)), full(dst_range),
+		0, 1<<16, 1<<16, // The default brightness, contrast and saturation
+	); ret < 0 {
+		C.sws_freeContext(ctx)
+		return nil, AVError(ret)
+	}
+	return (*SWSContext)(ctx), nil
 }
 
 // Scale the image slice in src and put the resulting scaled slice in the image in dst.
