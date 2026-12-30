@@ -33,6 +33,7 @@ type Node struct {
 
 	live   bool // A source which can't wait
 	shared bool // A source whose clock others share
+	stored bool // A source whose video isn't turned upright
 
 	ran   bool // A source which has been read
 	ended bool // A source which was read to its end
@@ -49,6 +50,7 @@ type sourceOpts struct {
 	streams []int
 	live    bool
 	shared  bool
+	stored  bool
 }
 
 // SourceOpt is an option for a source
@@ -87,6 +89,16 @@ func WithLive() SourceOpt {
 func WithSharedClock() SourceOpt {
 	return func(o *sourceOpts) error {
 		o.shared = true
+		return nil
+	}
+}
+
+// WithoutRotation says that a source's video isn't turned upright: its frames
+// are as they're stored, such as sideways for one recorded by a phone held
+// upright
+func WithoutRotation() SourceOpt {
+	return func(o *sourceOpts) error {
+		o.stored = true
 		return nil
 	}
 }
