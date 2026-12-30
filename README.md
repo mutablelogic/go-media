@@ -168,7 +168,18 @@ func main() {
 }
 ```
 
+The [reader's README](reader/README.md) describes decoding and seeking, and
+[frame's](frame/README.md) what's decoded, as Go images and samples.
+
+### Writing Media
+
+`writer.Create` makes a file, whose streams are encoded from frames, or copied from a reader without
+encoding them again. Its [README](writer/README.md) has an example of each, and describes tags,
+artwork and chapters.
+
 ### Codecs, Formats and Devices
+
+A [profile](profile/README.md) is the codec of a stream which is written, and its options.
 
 `profile` lists what FFmpeg was built with: `ListCodecs`, `ListFormats`, `ListDevices`,
 `ListPixelFormats`, `ListSampleFormats` and `ListChannelLayouts`. `GetCodec` and `GetFormat`
@@ -229,7 +240,7 @@ sys/ffmpeg80/                                # Low-level CGO FFmpeg bindings
 sys/libheif/, sys/libraw/, sys/libexif/      # Low-level CGO bindings for image metadata/codecs
 sys/chromaprint/, sys/libfvad/               # Other low-level bindings
 
-reader/, writer/, frame/   # Reading and decoding, encoding and writing, and frames
+reader/, writer/, frame/   # Reading and decoding, encoding and writing, and frames (see their READMEs)
 segmenter/           # Segmenting and classifying audio, using reader/ (see its README)
 thumbnailer/         # Finding the scenes and thumbnails of a video, using reader/
 
