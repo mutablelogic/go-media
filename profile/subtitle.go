@@ -2,9 +2,9 @@ package profile
 
 import (
 	"encoding/json"
+	"uuid"
 
 	// Packages
-	uuid "github.com/google/uuid"
 	gomedia "github.com/mutablelogic/go-media"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	types "github.com/mutablelogic/go-server/pkg/types"
