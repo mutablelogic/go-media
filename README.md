@@ -18,129 +18,64 @@ reading HEIF/AVIF and RAW camera images, EXIF metadata, and audio fingerprints i
 for speech recognition and analysis, such as splitting a podcast into parts at its pauses
 or near the times its topics change.
 
-## Current Status
+This module is **in development**, so its API may still change.
 
-This module is **in development** - the API may still change. Implemented so far:
-
-- FFmpeg-backed audio/video: codecs, formats, pixel/sample formats, audio channel layouts,
-  devices, demuxing/muxing/remuxing, decoding/encoding and resampling
-- Filter graphs, from files, devices and generated sources to files or a function (`graph`, see
-  [graph/README.md](graph/README.md))
-- Low-level bindings for Chromaprint, libexif, libheif, LibRaw and libfvad (`sys/`)
-- Segmenting audio at silence or near given times, and classifying segments as speech,
-  music, silence or other sound (`segmenter`, see [segmenter/README.md](segmenter/README.md))
-- The scenes and thumbnails of a video (`thumbnailer`)
-
-Metadata extraction, including EXIF, XMP, HEIF and RAW images, TMDB and AcoustID lookups,
-has moved to [go-metadata](https://github.com/mutablelogic/go-metadata), which uses these
-bindings.
-
-## Requirements
-
-Building from source compiles several C/C++ dependencies (FFmpeg, Chromaprint, libexif,
-LibRaw, libheif, libfvad) as static libraries before the Go module itself. You'll need a C/C++
-toolchain, `pkg-config`, `cmake` and `nasm`, plus the codec libraries you want support for -
-FFmpeg's own configure step and libheif's CMake step both auto-detect optional codecs via
-`pkg-config`, so anything not installed is simply compiled out rather than causing a build
-failure. The exception is libplacebo, FFmpeg's GPU video rendering filter, which is only
-enabled with `make FFMPEG_LIBPLACEBO=1`, as the libplacebo which Debian trixie and Ubuntu 25.10
-have doesn't build with FFmpeg 8. dav1d, the AV1 decoder, is only enabled from version 1.0.0,
-which FFmpeg 8 needs, so an older one, such as Ubuntu 22.04's, is compiled out.
-
-**macOS (Homebrew):**
+## Using It
 
 ```bash
-# Basic dependencies (required)
-brew install pkg-config cmake nasm curl freetype lame opus libvorbis libvpx x264 x265 zvbi
-
-# Recommended, for HEIF/AVIF decoding (libde265, aom, dav1d)
-brew install libde265 aom dav1d jpeg
-
-# Optional: homebrew-ffmpeg tap for more FFmpeg codecs
-brew tap homebrew-ffmpeg/ffmpeg
-brew install homebrew-ffmpeg/ffmpeg/ffmpeg \
-  --with-fdk-aac --with-libbluray --with-libsoxr --with-libvidstab \
-  --with-libvmaf --with-openh264 --with-openjpeg --with-rav1e \
-  --with-srt --with-svt-av1 --with-webp --with-xvid --with-zimg
+go get github.com/mutablelogic/go-media
 ```
 
-**Debian/Ubuntu:**
+It needs Go 1.27 or later, and as it uses cgo, a C compiler, `pkg-config`, and **FFmpeg 8** with its development
+files. Other versions, such as 7 and 9, aren't supported. Your program is linked with FFmpeg libraries dynamically,
+so they're also needed where it runs.
+
+| Platform | Install |
+| --- | --- |
+| macOS | `brew install pkg-config ffmpeg@8` |
+| Ubuntu 26.04 | `apt install build-essential pkg-config libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev` |
+| Fedora 44 | `dnf install gcc pkg-config ffmpeg-free-devel` |
+
+Homebrew's `ffmpeg` is a later version, so `pkg-config` needs to be told where `ffmpeg@8` is:
 
 ```bash
-apt install pkg-config cmake nasm curl build-essential \
-  libfreetype-dev libmp3lame-dev libopus-dev libvorbis-dev libvpx-dev \
-  libx264-dev libx265-dev libnuma-dev libzvbi-dev \
-  libde265-dev libaom-dev aom-tools libdav1d-dev
-```
-
-On Ubuntu 26.04, `libaom-dev` needs `aom-tools` too, or libheif's configure stops at `AOM::aomdec`.
-
-**Fedora:**
-
-```bash
-dnf install pkg-config cmake nasm curl freetype-devel lame-devel opus-devel \
-  libvorbis-devel libvpx-devel x264-devel x265-devel numactl-devel zvbi-devel \
-  libde265-devel libaom-devel dav1d-devel
-```
-
-**Vulkan Hardware Support (Linux):**
-
-```bash
-# Debian/Ubuntu
-apt install libvulkan-dev
-
-# Fedora
-dnf install vulkan-loader-devel
-```
-
-FFmpeg 8.1 needs Vulkan 1.3.277 or later. An older one, such as Ubuntu 24.04's 1.3.275, is compiled out.
-
-## Building
-
-```bash
-git clone https://github.com/mutablelogic/go-media
-cd go-media
-make              # Builds ffmpeg, chromaprint, libexif, libraw, libheif and libfvad
-```
-
-The static libraries and their pkg-config files are installed in `build/install`.
-
-### Building Manually
-
-To build a program which uses go-media, or run `go test` yourself, set the CGO environment
-variables which the Makefile uses:
-
-```bash
-export PKG_CONFIG_PATH="${PWD}/build/install/lib/pkgconfig"
-export CGO_LDFLAGS_ALLOW="-(W|D|l:).*"
-export CGO_LDFLAGS="-lstdc++ -Wl,-no_warn_duplicate_libraries"  # drop the -Wl,... flag on Linux
+export PKG_CONFIG_PATH="$(brew --prefix ffmpeg@8)/lib/pkgconfig"
 go build ./...
 ```
 
-### Testing
+### Building the Libraries
+
+When FFmpeg 8 can't be installed, such as on Debian 13, `make` builds it from source, with the other libraries
+which go-media has bindings for, as static libraries. The `segmenter` package needs this too, for libfvad, which
+Homebrew, Debian and Fedora don't have:
 
 ```bash
-make test             # Build all C deps and run the full Go test suite
-make test-ffmpeg      # sys/<ffmpeg version>, reader, writer, frame, thumbnailer, graph
-make test-chromaprint # sys/chromaprint
-make test-exif        # sys/libexif
-make test-raw         # sys/libraw
-make test-heif        # sys/libheif
-make test-libfvad     # sys/libfvad, segmenter
-make test-musan       # Classify the MUSAN corpus with the segmenter (downloads 11GB)
-make test-profile     # the go-media package, profile/...
-make test-examples    # Build the examples, and run those which need no hardware
-make test-linkcheck   # Run a program which is linked with every library
+git clone https://github.com/mutablelogic/go-media
+make -C go-media
+
+export PKG_CONFIG_PATH="${PWD}/go-media/build/install/lib/pkgconfig"
+export CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
+go build ./...    # In your own module
 ```
 
-## Usage
+[Building the Libraries](docs/building.md) has what `make` needs, how to run the tests, and the Docker images and
+archives of the libraries which each release has.
 
-[examples/](examples/README.md) has small programs which read, write, convert and record media.
+## Packages
 
-### Reading Media
+The [examples](examples/README.md) are small programs, each with one job, and the place to start.
 
-`reader.Open` takes a path, a URL or a [device](docs/devices.md), and `reader.NewReader` an
-`io.Reader`:
+| Package | What it does |
+| --- | --- |
+| [reader](reader/README.md) | Opens files, URLs and [devices](docs/devices.md), and reads their streams, tags, packets and frames |
+| [writer](writer/README.md) | Encodes or copies streams to files and URLs, with tags, artwork and chapters, and resamples audio |
+| [frame](frame/README.md) | Pictures as Go images, samples of audio, and subtitles |
+| [profile](profile/README.md) | How a stream is encoded, output formats, and lists of the codecs, formats and devices there are |
+| [graph](graph/README.md) | Passes media through FFmpeg's filters, such as to scale, overlay, mix or join it |
+| [segmenter](segmenter/README.md) | Cuts audio at silence or near given times, and classifies it as speech, music, silence or noise |
+| [thumbnailer](https://pkg.go.dev/github.com/mutablelogic/go-media/thumbnailer) | Finds the scenes of a video, and its best thumbnails |
+
+This prints the streams of a file:
 
 ```go
 package main
@@ -160,239 +95,41 @@ func main() {
 	}
 	defer r.Close()
 
-	fmt.Println("Format:", r.Format().Name)
-	fmt.Println("Duration:", r.Duration())
+	fmt.Println(r.Format().Name, r.Duration())
 	for index, stream := range r.Streams() {
-		fmt.Println("Stream", index, stream.Type(), stream.Codec().Name)
+		fmt.Println(index, stream.Type())
 	}
 }
 ```
 
-The [reader's README](reader/README.md) describes decoding and seeking, and
-[frame's](frame/README.md) what's decoded, as Go images and samples.
+## Lower-Level Bindings
 
-### Writing Media
+The packages in `sys` are bindings which follow each C library's own API closely. They're for building other
+packages on, rather than for using directly: the packages above are built on `sys/ffmpeg80`, and
+[go-metadata](https://github.com/mutablelogic/go-metadata) uses those for photos and audio fingerprints.
 
-`writer.Create` makes a file, whose streams are encoded from frames, or copied from a reader without
-encoding them again. Its [README](writer/README.md) has an example of each, and describes tags,
-artwork and chapters.
-
-### Codecs, Formats and Devices
-
-A [profile](profile/README.md) is the codec of a stream which is written, and its options.
-
-`profile` lists what FFmpeg was built with: `ListCodecs`, `ListFormats`, `ListDevices`,
-`ListPixelFormats`, `ListSampleFormats` and `ListChannelLayouts`. `GetCodec` and `GetFormat`
-return one by name, with its options:
-
-```go
-import (
-	profile "github.com/mutablelogic/go-media/profile"
-)
-
-for _, format := range profile.ListFormats(profile.FormatListRequest{}) {
-	fmt.Println(format.Name, format.Description)
-}
-```
-
-### Filter Graphs
-
-`graph` passes frames from files, devices and generated sources through FFmpeg's filters, to files
-or a function, such as to scale or overlay video, or mix sound. Its [README](graph/README.md)
-describes how to build, check and run one.
-
-### Segmenting Audio
-
-The segmenter cuts audio at silence, at a fixed duration, or near times you give it, and
-classifies each segment as speech, music, silence or other sound. Its
-[README](segmenter/README.md) describes the options, and how accurate it is.
-
-### Thumbnails
-
-The thumbnailer finds the scenes of a video, and representative thumbnails of it, from frames
-sampled at the video's keyframes, or by seeking. Each frame is scored on its brightness,
-contrast, sharpness and colourfulness, and thumbnails are the best frames of scenes which
-don't look alike. Thumbnails are as the video is displayed: with square pixels, for anamorphic
-video, and upright, for video with a rotation, such as from a phone.
-
-`thumbnailer.Open(path)`, or `thumbnailer.NewReader(r)` for a reader which can be seeked, such
-as a file, returns a `Thumbnailer`, whose `Analyse`, `Thumbnails`, `Poster` and `Frame` methods
-return the scenes and frames.
-
-### Low-Level FFmpeg Bindings
-
-For direct FFmpeg access, use `sys/ffmpeg80`, selected via the Makefile's `SYS_VERSION`:
-
-```go
-import (
-	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-)
-
-filter := ff.AVFilter_get_by_name("scale")
-graph := ff.AVFilterGraph_alloc()
-// ... etc
-```
-
-## Project Structure
-
-```text
-sys/ffmpeg80/                                # Low-level CGO FFmpeg bindings
-sys/libheif/, sys/libraw/, sys/libexif/      # Low-level CGO bindings for image metadata/codecs
-sys/chromaprint/, sys/libfvad/               # Other low-level bindings
-
-reader/, writer/, frame/   # Reading and decoding, encoding and writing, and frames (see their READMEs)
-segmenter/           # Segmenting and classifying audio, using reader/ (see its README)
-thumbnailer/         # Finding the scenes and thumbnails of a video, using reader/
-
-graph/               # Filter graphs, from readers to writers or functions
-profile/             # Codecs, formats and devices, and profiles for encoding
-log/                 # How much FFmpeg logs
-
-examples/            # Programs which use the packages
-```
-
-## Library Images
-
-Each release publishes images of the libraries go-media links with, for amd64 and arm64,
-so a project which uses go-media can build on them rather than building FFmpeg and the other
-libraries itself. There are two images for each FFmpeg license: `gpl` (with x264, x265 and the
-other encoders, as the Makefile builds by default) and `lgpl` (decoders, without the libraries
-FFmpeg only allows in a GPL build):
-
-| Image | Contents |
-| --- | --- |
-| `ghcr.io/mutablelogic/go-media:<version>-<license>-dev` | Debian with the libraries in `/opt/go-media`, their headers and pkg-config files, and the tools to build with them, but no Go |
-| `ghcr.io/mutablelogic/go-media:<version>-<license>-runtime` | Debian slim, with only the packages a program linked with the libraries needs to run |
-
-The runtime images are built again each week, for Debian's security updates. A project builds
-with its own version of Go on the dev image, and runs on the runtime image:
-
-```dockerfile
-ARG GO_MEDIA_VERSION=v1.11.6
-
-FROM golang:1.27-trixie AS go
-FROM ghcr.io/mutablelogic/go-media:${GO_MEDIA_VERSION}-lgpl-dev AS builder
-COPY --from=go /usr/local/go /usr/local/go
-ENV PATH=/usr/local/go/bin:${PATH}
-WORKDIR /usr/src/app
-COPY . .
-RUN go build -o /usr/local/bin/app ./cmd/app
-
-FROM ghcr.io/mutablelogic/go-media:${GO_MEDIA_VERSION}-lgpl-runtime
-COPY --from=builder /usr/local/bin/app /usr/local/bin/app
-ENTRYPOINT [ "/usr/local/bin/app" ]
-```
-
-The dev image sets `PKG_CONFIG_PATH` to `/opt/go-media/lib/pkgconfig`, and the cgo flags
-the libraries need. The Debian packages each image installs are listed by
-[etc/docker/packages.sh](etc/docker/packages.sh). To build the images locally, for this
-machine's architecture:
-
-```bash
-make docker-dev FFMPEG_LICENSE=lgpl       # tags ghcr.io/mutablelogic/go-media:<version>-lgpl-dev
-make docker-runtime FFMPEG_LICENSE=lgpl   # tags ghcr.io/mutablelogic/go-media:<version>-lgpl-runtime
-```
-
-## Library Archives
-
-To build outside a container, such as in CI, each release also has the libraries as archives,
-with their headers, pkg-config files and stamps:
-
-| Archive | Built on | What they link with |
+| Package | Library | For |
 | --- | --- | --- |
-| `go-media-<version>-<license>-linux-amd64.tar.gz`, `...-linux-arm64.tar.gz` | Debian trixie, from the dev image | The Debian packages in `debian-packages.txt` |
-| `go-media-<version>-<license>-darwin-arm64.tar.gz` | macOS with Homebrew | The Homebrew formulae in `Brewfile` |
-| `go-media-<version>-<license>-windows-amd64.zip` | MSYS2's UCRT64 | UCRT64's toolchain, `libde265`, `aom` and `dav1d` |
+| [sys/ffmpeg80](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/ffmpeg80) | [FFmpeg 8](https://ffmpeg.org/) | Audio and video |
+| [sys/chromaprint](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/chromaprint) | [Chromaprint](https://acoustid.org/chromaprint) | Audio fingerprints |
+| [sys/libexif](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/libexif) | [libexif](https://libexif.github.io/) | EXIF metadata |
+| [sys/libheif](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/libheif) | [libheif](https://github.com/strukturag/libheif) | HEIF and AVIF images |
+| [sys/libraw](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/libraw) | [LibRaw](https://www.libraw.org/) | RAW images from cameras |
+| [sys/libfvad](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/libfvad) | [libfvad](https://github.com/dpirch/libfvad) | Detecting speech |
 
-Unpack one into `build/install`, so `make` doesn't build the libraries again, or anywhere else,
-as the pkg-config files are relative to where they are. Then install what they link with, and
-build with them:
+Each only needs its own library, other than Chromaprint, which needs FFmpeg too. With Homebrew's LibRaw, set
+`CGO_LDFLAGS_ALLOW="-Xpreprocessor"`.
 
-```bash
-mkdir -p build/install
-tar -xzf go-media-1.11.6-lgpl-darwin-arm64.tar.gz -C build/install
-brew bundle --file build/install/Brewfile    # or on Debian: apt install $(cat build/install/debian-packages.txt)
+## License
 
-export PKG_CONFIG_PATH="$PWD/build/install/lib/pkgconfig"
-export CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
-go build ./...
-```
+go-media is licensed under the [Apache License 2.0](LICENSE). Keep the copyright notice, and the
+[LICENSE](LICENSE) and [NOTICE](NOTICE) files, when you distribute it.
 
-On Linux, the libraries need a glibc as new as Debian trixie's; on another distribution, the
-dev image is the better choice. `make libraries-archive` packages the libraries the same way, on
-any platform.
+The libraries have licenses of their own, which a program that includes them must also comply with. FFmpeg is under
+the GPL as `make` builds it, and so is a program linked with that build. `make FFMPEG_LICENSE=lgpl` builds it under
+the LGPL. See [Licenses](docs/licenses.md).
 
-## License & Distribution
+## Contributing
 
-This software is licensed under the **Apache License 2.0**.
-
-> **go-media**  
-> [https://github.com/mutablelogic/go-media/](https://github.com/mutablelogic/go-media/)  
-> Copyright (c) 2021-2026 The go-media authors, All rights reserved.
-
-Under the Apache License 2.0, you are free to use, modify, and distribute this software for any purpose, including commercial applications. You may statically or dynamically link to this library without affecting your own code's license. **Attribution requirement:** When redistributing this software or derivative works (in source or binary form), you must include the copyright notice above, and a copy of the [LICENSE](LICENSE) and [NOTICE](NOTICE) files. If you modify the code, you must state your changes. See the [Apache License 2.0](http://www.apache.org/licenses/LICENSE-2.0) for complete terms.
-
-**Important:** When distributing binaries that include this software, you must also comply with the licenses of the libraries it links to, as described below. Their copyright notices and licenses are in the [NOTICE](NOTICE) file.
-
-| Library | License |
-| --- | --- |
-| [FFmpeg](https://ffmpeg.org/legal.html) | GPL 3.0 or later, as the Makefile builds it (see below); LGPL 2.1 or later by default |
-| [libexif](https://libexif.github.io/) | LGPL 2.1 or later |
-| [libheif](https://github.com/strukturag/libheif) | LGPL 3.0 |
-| [LibRaw](https://www.libraw.org/) | LGPL 2.1 or CDDL 1.0, with bundled code under BSD and MIT licenses |
-| [Chromaprint](https://acoustid.org/chromaprint) | LGPL 2.1, as it includes parts of FFmpeg; its own code is MIT |
-| [libfvad](https://github.com/dpirch/libfvad) | BSD 3-clause, with an additional grant of patent rights from Google |
-
-### FFmpeg as built by the Makefile
-
-The Makefile configures FFmpeg with `--enable-gpl` and `--enable-version3`, for x264, x265 and
-OpenSSL 3, which FFmpeg's configure reports as **"GPL version 3 or later"** (it's
-`FFMPEG_LICENSE` in `build/ffmpeg-<version>/config.h`). A binary which includes it is licensed
-under the [GNU GPL v3](https://www.gnu.org/licenses/gpl-3.0.html), so distributing it means
-providing its complete source code under the GPL v3. go-media's own Apache 2.0 code is
-compatible with that.
-
-`make FFMPEG_LICENSE=lgpl` builds FFmpeg without `--enable-gpl`, and without the libraries
-FFmpeg only allows in a GPL build, such as x264 and x265, which FFmpeg reports as
-**"LGPL version 3 or later"**. A binary which includes it is licensed under the
-[GNU LGPL v3](https://www.gnu.org/licenses/lgpl-3.0.html), as the `lgpl` library images are.
-
-`make FFMPEG_NONFREE=1` also enables the nonfree components, fdk-aac and libtls, when they're
-found. FFmpeg reports such a build as **"nonfree and unredistributable"**, so a binary built
-with it is for your own use only.
-
-### LGPL Notice
-
-This software also statically links to libexif, libheif, LibRaw and Chromaprint,
-which are licensed under the LGPL: [v2.1](http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html), except
-libheif, which is [v3](https://www.gnu.org/licenses/lgpl-3.0.html) (LibRaw is also available under the CDDL).
-
-**LGPL Compliance:** Under the LGPL, you may:
-
-- Use this software for commercial or non-commercial purposes
-- Distribute this software in its compiled form
-- Modify the go-media source code under Apache 2.0
-
-**Requirements when distributing binaries:**
-
-1. Include the [NOTICE](NOTICE) file, the LGPL licenses, and a copy of the
-   [GNU GPL v3](https://www.gnu.org/licenses/gpl-3.0.html), which LGPL v3 (libheif) requires
-   alongside it
-2. Provide access to the source code of the libraries used (available in `build/` after building, such as `build/ffmpeg-8.1.4/` - check the Makefile's `*_VERSION` variables for the exact versions), and, as FFmpeg is GPL, of the whole binary
-3. Allow users to relink the application with modified versions of the libraries
-
-The source code of the libraries is automatically downloaded during the build process. See `Makefile` for details.
-
-### Contributing
-
-Please file feature requests and bugs at [github.com/mutablelogic/go-media/issues](https://github.com/mutablelogic/go-media/issues). Pull Requests are welcome, after discussion of the proposed changes.
-
-## References
-
-- [FFmpeg Documentation](https://ffmpeg.org/documentation.html)
-- [libheif](https://github.com/strukturag/libheif)
-- [LibRaw](https://www.libraw.org/)
-- [libexif](https://libexif.github.io/)
-- [libfvad](https://github.com/dpirch/libfvad), the WebRTC voice activity detector
-- [MUSAN](https://www.openslr.org/17/), the corpus of speech, music and noise the segmenter is tuned with
-- [Go Package Documentation](https://pkg.go.dev/github.com/mutablelogic/go-media)
+Please file bugs and feature requests as [issues](https://github.com/mutablelogic/go-media/issues). Pull requests
+are welcome, after discussion of the proposed changes.
