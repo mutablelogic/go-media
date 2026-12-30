@@ -103,10 +103,13 @@ func colorOptions() []Option {
 	option := func(name, description string, fn func(int) string) Option {
 		opt := Option{Name: name, Description: description, Type: "string"}
 
-		// Some values have no name, before others which do
-		for i := range 64 {
-			if value := colorName(fn(i)); value != nil {
-				opt.Const = append(opt.Const, OptionConst{Default: *value, Type: "string"})
+		// Some values have no name, before others which do, and FFmpeg's own, such
+		// as "vlog", start at 256
+		for _, base := range []int{0, 256} {
+			for i := range 64 {
+				if value := colorName(fn(base + i)); value != nil {
+					opt.Const = append(opt.Const, OptionConst{Default: *value, Type: "string"})
+				}
 			}
 		}
 		return opt

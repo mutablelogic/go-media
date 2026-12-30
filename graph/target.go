@@ -49,10 +49,12 @@ const rateTolerance = 1e-4
 // as the size, comes from what the graph produces.
 //
 // That includes the color space and range of video. Its color primaries and
-// transfer are those of the source of its frames, or of a filter's first input,
-// and aren't known after a filter which may change them, such as "zscale": set
-// them in the profile. Frames are converted to a color space or range which the
-// profile sets, but its primaries and transfer only say what they are.
+// transfer are those of the source of its frames, which for a filter with more
+// than one input, such as "overlay", is its main one. They aren't known after a
+// filter which may change them, such as "zscale", or which combines sources which
+// aren't the same, such as "hstack": set them in the profile. Frames are
+// converted to a color space or range which the profile sets, but its primaries
+// and transfer only say what they are.
 func WithProfile(p profile.Profile) TargetOpt {
 	return func(o *targetOpts) error {
 		var media schema.MediaType

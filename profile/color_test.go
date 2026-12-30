@@ -55,3 +55,16 @@ func TestVideoOptions_Unique(t *testing.T) {
 		}
 	}
 }
+
+// FFmpeg's own values aren't numbered with the standard ones
+func TestVideoProfile_ColorExtended(t *testing.T) {
+	p, err := profile.NewVideoProfile("mpeg4")
+	require.NoError(t, err)
+	primaries, transfer := ff.AVUtil_color_primaries_name(256), ff.AVUtil_color_transfer_name(256)
+	require.NotEmpty(t, primaries)
+	require.NotEmpty(t, transfer)
+	require.NoError(t, p.Set(profile.OptionColorPrimaries, primaries))
+	require.NoError(t, p.Set(profile.OptionColorTransfer, transfer))
+	assert.EqualValues(t, 256, p.Par().ColorPrimaries())
+	assert.EqualValues(t, 256, p.Par().ColorTransfer())
+}

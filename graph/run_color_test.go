@@ -74,9 +74,15 @@ func Test_Run_Color(t *testing.T) {
 		opts map[string]any
 		want colors
 	}{
-		"to the target":              {"[a:v][out:0]", nil, hd},
-		"high dynamic range":         {"[b:v]scale=32:24[out:0]", nil, hdr},
-		"the first input":            {"[b:v][a:v]overlay=format=yuv420p10[out:0]", nil, hdr},
+		"to the target":      {"[a:v][out:0]", nil, hd},
+		"high dynamic range": {"[b:v]scale=32:24[out:0]", nil, hdr},
+		"the first input":    {"[b:v][a:v]overlay=format=yuv420p10[out:0]", nil, hdr},
+		// FFmpeg converts the inputs of a filter to one color space
+		"the second input's output":  {"[a:v][b:v]scale2ref[x][out:0];[x]nullsink", nil, hdr},
+		"a second concatenated":      {"[a:v][b:v]concat=n=1:v=2[x][out:0];[x]nullsink", nil, colors{"bt709", "tv", "bt2020", "smpte2084"}},
+		"a clean source":             {"[a:v][b:v]decimate=ppsrc=1[out:0]", nil, colors{"bt709", "tv", "bt2020", "smpte2084"}},
+		"one of different inputs":    {"[a:v]format=yuv420p10[x];[x][b:v]streamselect=map=1[out:0]", nil, colors{"bt709", "tv", "unknown", "unknown"}},
+		"stacked":                    {"[a:v]split[x][y];[x][y]hstack[out:0]", nil, hd},
 		"through a split":            {"[b:v]split[x][y];[x]nullsink;[y]hflip[out:0]", nil, hdr},
 		"a filter which may change":  {"[b:v]setparams=color_primaries=bt709[out:0]", nil, colors{"bt2020nc", "tv", "unknown", "unknown"}},
 		"a filter which changes one": {"[b:v]setparams=colorspace=bt709[out:0]", nil, colors{"bt709", "tv", "bt2020", "smpte2084"}},
