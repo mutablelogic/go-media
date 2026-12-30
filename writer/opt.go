@@ -36,7 +36,8 @@ func (o *opts) apply(opts ...Opt) error {
 
 // Append metadata to the output file, such as a reader's, or that which
 // gomedia.NewMetadata returns: tags, artwork and chapters. The last tag with a
-// key is the one which is written.
+// key is the one which is written. Artwork is an error for a format which can't have
+// it: see profile.Output's SupportsArtwork.
 func WithMetadata(meta ...gomedia.Metadata) Opt {
 	return func(o *opts) error {
 		o.metadata = append(o.metadata, meta...)
