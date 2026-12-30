@@ -12,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
@@ -19,9 +20,9 @@ import (
 	// Packages
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	log "github.com/mutablelogic/go-media/log"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
-	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
 )
 
@@ -33,7 +34,7 @@ var (
 )
 
 func main() {
-	ff.AVUtil_log_set_level(ff.AV_LOG_ERROR)
+	log.SetLevel(slog.LevelError)
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -75,11 +76,8 @@ func run() error {
 
 	// Link the first video and audio streams, if the input has them, and
 	// they're wanted
-	video, audio := false, false
-	for _, stream := range r.Streams() {
-		video = video || stream.Type() == profile.CodecType(ff.AVMEDIA_TYPE_VIDEO)
-		audio = audio || stream.Type() == profile.CodecType(ff.AVMEDIA_TYPE_AUDIO)
-	}
+	_, video := r.FirstStream(profile.Video)
+	_, audio := r.FirstStream(profile.Audio)
 	video, audio = video && *flagVideo != "none", audio && *flagAudio != "none"
 	var links []string
 	if video && *flagWidth > 0 {

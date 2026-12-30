@@ -5,18 +5,19 @@ package main
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	log "github.com/mutablelogic/go-media/log"
 	reader "github.com/mutablelogic/go-media/reader"
-	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
 func main() {
-	ff.AVUtil_log_set_level(ff.AV_LOG_ERROR)
+	log.SetLevel(slog.LevelError)
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

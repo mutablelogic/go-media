@@ -13,6 +13,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,14 +21,14 @@ import (
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	log "github.com/mutablelogic/go-media/log"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
-	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
 )
 
 func main() {
-	ff.AVUtil_log_set_level(ff.AV_LOG_ERROR)
+	log.SetLevel(slog.LevelError)
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

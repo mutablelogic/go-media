@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"os/signal"
@@ -16,14 +17,14 @@ import (
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	log "github.com/mutablelogic/go-media/log"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
-	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
 )
 
 func main() {
-	ff.AVUtil_log_set_level(ff.AV_LOG_ERROR)
+	log.SetLevel(slog.LevelError)
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -52,9 +53,8 @@ func run() error {
 	streams := r.Streams()
 	for _, index := range slices.Sorted(maps.Keys(streams)) {
 		stream := streams[index]
-		codec := stream.Par().CodecID()
-		if ff.AVFormat_query_codec(output.Context(), codec, ff.FF_COMPLIANCE_NORMAL) == 0 {
-			fmt.Printf("Stream %d is left out: %s can't have %v %v\n", index, output.Format, stream.Type(), codec)
+		if !output.Supports(stream) {
+			fmt.Printf("Stream %d is left out: %s can't have %v %v\n", index, output.Format, stream.Type(), stream.Par().CodecID())
 			continue
 		}
 		opts = append(opts, writer.WithProfile(index, stream))

@@ -14,22 +14,20 @@ import (
 	"fmt"
 	"image/jpeg"
 	"io"
-	"maps"
+	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	// Packages
 	frame "github.com/mutablelogic/go-media/frame"
+	log "github.com/mutablelogic/go-media/log"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
-	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	writer "github.com/mutablelogic/go-media/writer"
 )
 
 func main() {
-	ff.AVUtil_log_set_level(ff.AV_LOG_ERROR)
+	log.SetLevel(slog.LevelError)
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -48,9 +46,9 @@ func run() error {
 	}
 	defer r.Close()
 
-	stream, err := firstVideo(r)
-	if err != nil {
-		return err
+	stream, exists := r.FirstStream(profile.Video)
+	if !exists {
+		return errors.New("there's no video")
 	}
 	if err := os.MkdirAll(flag.Arg(1), 0o755); err != nil {
 		return err
@@ -66,17 +64,6 @@ func run() error {
 	return nil
 }
 
-// firstVideo returns the index of the first video stream
-func firstVideo(r *reader.Reader) (int, error) {
-	streams := r.Streams()
-	for _, index := range slices.Sorted(maps.Keys(streams)) {
-		if streams[index].Type() == profile.CodecType(ff.AVMEDIA_TYPE_VIDEO) {
-			return index, nil
-		}
-	}
-	return 0, errors.New("there's no video")
-}
-
 // save writes the first frame which is at or after a time, and returns whether
 // there was one
 func save(r *reader.Reader, stream int, at time.Duration, path string) (bool, error) {
@@ -90,8 +77,7 @@ func save(r *reader.Reader, stream int, at time.Duration, path string) (bool, er
 	saved := false
 	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
 		video := f.(*frame.VideoFrame)
-		timebase := video.TimeBase()
-		if time.Duration(float64(video.BestEffortTs())*timebase.Float(int64(time.Second))) < at {
+		if t, known := video.Time(); known && t < at {
 			return nil
 		}
 		if err := writeJPEG(video, path); err != nil {
@@ -110,36 +96,16 @@ func save(r *reader.Reader, stream int, at time.Duration, path string) (bool, er
 	return saved, err
 }
 
-// writeJPEG converts a frame, which may be in any of FFmpeg's pixel formats,
-// to RGB with square pixels, and writes it
+// writeJPEG writes a frame, which may be in any of FFmpeg's pixel formats, as an
+// image with square pixels
 func writeJPEG(video *frame.VideoFrame, path string) error {
-	width, height := video.DisplaySize()
-	p, err := profile.NewVideoProfile("rawvideo")
+	img, err := video.Image(frame.WithRGB(), frame.WithSquarePixels())
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(
-		p.Set(profile.OptionPixelFormat, "rgb24"),
-		p.Set(profile.OptionWidth, width),
-		p.Set(profile.OptionHeight, height),
-	); err != nil {
-		return err
-	}
-	resampler, err := writer.NewResampler(p.Par(), 0, ff.AVUtil_rational(1, 25))
+	w, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	defer resampler.Close()
-
-	return resampler.Process(video, func(f frame.Frame) error {
-		img, err := f.(*frame.VideoFrame).Image()
-		if err != nil {
-			return err
-		}
-		w, err := os.Create(path)
-		if err != nil {
-			return err
-		}
-		return errors.Join(jpeg.Encode(w, img, &jpeg.Options{Quality: 90}), w.Close())
-	})
+	return errors.Join(jpeg.Encode(w, img, &jpeg.Options{Quality: 90}), w.Close())
 }

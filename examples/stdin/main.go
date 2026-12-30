@@ -10,17 +10,18 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
 
 	// Packages
+	log "github.com/mutablelogic/go-media/log"
 	reader "github.com/mutablelogic/go-media/reader"
-	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
 func main() {
-	ff.AVUtil_log_set_level(ff.AV_LOG_ERROR)
+	log.SetLevel(slog.LevelError)
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -37,7 +38,7 @@ func run() error {
 	defer r.Close()
 
 	packets, bytes := make(map[int]int), make(map[int]int)
-	if err := r.Decode(context.Background(), func(p *ff.AVPacket) error {
+	if err := r.Decode(context.Background(), func(p *reader.Packet) error {
 		packets[p.StreamIndex()]++
 		bytes[p.StreamIndex()] += p.Size()
 		return nil

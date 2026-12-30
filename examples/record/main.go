@@ -11,19 +11,20 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 
 	// Packages
 	graph "github.com/mutablelogic/go-media/graph"
+	log "github.com/mutablelogic/go-media/log"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
-	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
 )
 
 func main() {
-	ff.AVUtil_log_set_level(ff.AV_LOG_ERROR)
+	log.SetLevel(slog.LevelError)
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -53,17 +54,11 @@ func run() error {
 		if _, err := g.AddSource(name, r, graph.WithSharedClock()); err != nil {
 			return errors.Join(err, r.Close())
 		}
-		for _, stream := range r.Streams() {
-			switch stream.Type() {
-			case profile.CodecType(ff.AVMEDIA_TYPE_VIDEO):
-				if video == "" {
-					video = name
-				}
-			case profile.CodecType(ff.AVMEDIA_TYPE_AUDIO):
-				if audio == "" {
-					audio = name
-				}
-			}
+		if _, exists := r.FirstStream(profile.Video); exists && video == "" {
+			video = name
+		}
+		if _, exists := r.FirstStream(profile.Audio); exists && audio == "" {
+			audio = name
 		}
 	}
 

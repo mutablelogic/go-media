@@ -11,20 +11,18 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"maps"
+	"log/slog"
 	"os"
-	"slices"
 
 	// Packages
 	frame "github.com/mutablelogic/go-media/frame"
-	profile "github.com/mutablelogic/go-media/profile"
+	graph "github.com/mutablelogic/go-media/graph"
+	log "github.com/mutablelogic/go-media/log"
 	reader "github.com/mutablelogic/go-media/reader"
-	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
-	writer "github.com/mutablelogic/go-media/writer"
 )
 
 func main() {
-	ff.AVUtil_log_set_level(ff.AV_LOG_ERROR)
+	log.SetLevel(slog.LevelError)
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -39,64 +37,29 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer r.Close()
 
-	// The resampler converts frames of any format to the profile's
-	p, err := profile.NewAudioProfile("pcm_s16le")
-	if err != nil {
-		return err
+	// The graph closes the reader, once it's added
+	g := graph.New()
+	defer g.Close()
+	if _, err := g.AddSource("in", r); err != nil {
+		return errors.Join(err, r.Close())
 	}
-	if err := errors.Join(
-		p.Set(profile.OptionSampleFormat, "s16"),
-		p.Set(profile.OptionSampleRate, 16000),
-		p.Set(profile.OptionChannelLayout, "mono"),
-	); err != nil {
-		return err
-	}
-	resampler, err := writer.NewResampler(p.Par(), 0, ff.AVUtil_rational(1, 16000))
-	if err != nil {
-		return err
-	}
-	defer resampler.Close()
 
+	// A frame target calls a function with each frame
 	out := bufio.NewWriter(os.Stdout)
-	write := func(f frame.Frame) error {
+	if _, err := g.AddFrameTarget("out", func(f frame.Frame) error {
 		audio := f.(*frame.AudioFrame)
 		return binary.Write(out, binary.LittleEndian, audio.Int16(0)[:audio.NumSamples()])
-	}
-
-	// Decode only the first audio stream
-	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
-		return resampler.Process(f, write)
-	})
-	if err != nil {
-		return err
-	}
-	stream, err := firstAudio(r)
-	if err != nil {
-		return err
-	}
-	if err := decoder.Add(stream); err != nil {
-		return err
-	}
-	if err := r.Decode(context.Background(), nil, decoder); err != nil {
+	}); err != nil {
 		return err
 	}
 
-	// Write the samples which the resampler still has
-	if err := resampler.Process(nil, write); err != nil {
+	// Convert the first audio stream, and run until the end
+	if err := g.Parse("[in:a]aresample=16000,aformat=sample_fmts=s16:channel_layouts=mono[out:0]"); err != nil {
+		return err
+	}
+	if err := g.Run(context.Background()); err != nil {
 		return err
 	}
 	return out.Flush()
-}
-
-// firstAudio returns the index of the first audio stream
-func firstAudio(r *reader.Reader) (int, error) {
-	streams := r.Streams()
-	for _, index := range slices.Sorted(maps.Keys(streams)) {
-		if streams[index].Type() == profile.CodecType(ff.AVMEDIA_TYPE_AUDIO) {
-			return index, nil
-		}
-	}
-	return 0, errors.New("there's no audio")
 }
