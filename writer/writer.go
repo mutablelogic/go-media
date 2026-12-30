@@ -48,6 +48,7 @@ type Writer struct {
 	output     *ff.AVFormatContext
 	avio       *ff.AVIOContextEx  // The I/O of an io.Writer, if it has one
 	index      map[int]int        // Map of stream id to its index in the output
+	sources    map[int]int        // Map of a copied stream's index in its reader to its id
 	header     bool               // Track if header was successfully written (for Close)
 	artwork    map[int][]byte     // Map of stream index to artwork data
 	resamplers map[int]*Resampler // Map of stream index to its resampler, if any (audio/video only)
@@ -320,8 +321,9 @@ func (w *Writer) Encode(f frame.Frame) error {
 }
 
 // WritePacket writes a packet of a stream which is copied, without decoding it:
-// one whose profile is a reader's, from its Streams method, with the same id. A
-// packet of any other stream is left out, so it can be given to Reader.Decode, to
+// one whose profile is a reader's, from its Streams method. Its id in the writer can
+// be different: a packet is of the profile whose index is the packet's, so the
+// streams are from one reader. A packet of any other stream is left out, so it can be given to Reader.Decode, to
 // copy the streams which the writer has:
 //
 //	err := r.Decode(ctx, w.WritePacket, nil)
@@ -333,11 +335,12 @@ func (w *Writer) WritePacket(packet *ff.AVPacket) error {
 		return gomedia.ErrBadParameter.With("nil packet")
 	}
 	w.Lock()
-	source, open := copied(w.streams[packet.StreamIndex()]), w.header && w.output != nil
+	id, exists := w.sources[packet.StreamIndex()]
+	source, open := copied(w.streams[id]), w.header && w.output != nil
 	w.Unlock()
 	if !open {
 		return gomedia.ErrBadParameter.With("the writer isn't open")
-	} else if source == nil {
+	} else if !exists {
 		return nil
 	}
 
@@ -351,6 +354,7 @@ func (w *Writer) WritePacket(packet *ff.AVPacket) error {
 		clone.SetTimeBase(*timebase)
 	}
 	clone.SetPos(-1)
+	clone.SetStreamIndex(id)
 	return w.writePacket(clone)
 }
 
@@ -381,6 +385,7 @@ func (writer *Writer) open() (*Writer, error) {
 	writer.artwork = make(map[int][]byte)
 	writer.resamplers = make(map[int]*Resampler)
 	writer.index = make(map[int]int, len(writer.streams))
+	writer.sources = make(map[int]int)
 
 	// Create streams in a deterministic order (map iteration order is
 	// randomized, but stream creation order determines each stream's
@@ -678,9 +683,16 @@ func copied(p profile.Profile) *profile.StreamProfile {
 }
 
 // copyStream adds a stream for the packets of a reader's stream, with its codec
-// parameters, tags and disposition
+// parameters, tags and disposition. A data stream without a codec is left out, such
+// as a timecode track, which FFmpeg can't write.
 func (w *Writer) copyStream(id int, source *profile.StreamProfile) error {
 	format, par := w.output.Output(), source.Par()
+	if par.CodecID() == ff.AV_CODEC_ID_NONE && par.CodecType() == ff.AVMEDIA_TYPE_DATA {
+		return nil
+	}
+	if other, exists := w.sources[source.Index()]; exists {
+		return gomedia.ErrBadParameter.Withf("streams %d and %d both copy stream %d", other, id, source.Index())
+	}
 	if ff.AVFormat_query_codec(format, par.CodecID(), ff.FF_COMPLIANCE_EXPERIMENTAL) == 0 {
 		return gomedia.ErrBadParameter.Withf("stream %d: %s can't have %v", id, w.format.Format, par.CodecID())
 	}
@@ -689,14 +701,17 @@ func (w *Writer) copyStream(id int, source *profile.StreamProfile) error {
 		return gomedia.ErrInternalError.Withf("failed to allocate stream %d", id)
 	}
 	stream.SetId(id)
-	w.index[id] = stream.Index()
+	w.index[id], w.sources[source.Index()] = stream.Index(), id
 	if err := ff.AVCodec_parameters_copy(stream.CodecPar(), par); err != nil {
 		return err
 	}
 	if !keepTag(format, par) {
 		stream.CodecPar().SetCodecTag(0)
 	}
-	stream.SetSampleAspectRatio(par.SampleAspectRatio())
+
+	// FFmpeg doesn't write a stream whose two ratios are different
+	stream.SetSampleAspectRatio(source.SampleAspectRatio())
+	stream.CodecPar().SetSampleAspectRatio(source.SampleAspectRatio())
 	stream.SetAvgFrameRate(source.FrameRate())
 	stream.SetDisposition(source.Disposition())
 	if timebase := source.TimeBase(); timebase != nil {

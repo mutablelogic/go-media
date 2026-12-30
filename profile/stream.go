@@ -31,6 +31,7 @@ type StreamProfile struct {
 	par         ff.AVCodecParameters // Codec parameters, copied from the stream
 	timebase    ff.AVRational        // Stream timebase, as demuxed
 	framerate   ff.AVRational        // Average frame rate, or 0:1 if it isn't known
+	aspect      ff.AVRational        // Sample aspect ratio, or 0:1 if it isn't known
 	metadata    []gomedia.Metadata   // Per-stream tags, e.g. "language", "title"
 }
 
@@ -72,6 +73,7 @@ func NewStreamProfile(stream *ff.AVStream) (*StreamProfile, error) {
 		par:         *par,
 		timebase:    stream.TimeBase(),
 		framerate:   stream.AvgFrameRate(),
+		aspect:      sampleAspectRatio(stream),
 		metadata:    metadata,
 	}
 
@@ -260,6 +262,21 @@ func (r StreamProfile) Disposition() ff.AVDisposition {
 // or 0:1 when it isn't known
 func (r StreamProfile) FrameRate() ff.AVRational {
 	return r.framerate
+}
+
+// SampleAspectRatio returns the width of a pixel divided by its height, or 0:1 if
+// it isn't known. The container's is used over the codec's, as FFmpeg does.
+func (r StreamProfile) SampleAspectRatio() ff.AVRational {
+	return r.aspect
+}
+
+func sampleAspectRatio(stream *ff.AVStream) ff.AVRational {
+	for _, sar := range []ff.AVRational{stream.SampleAspectRatio(), stream.CodecPar().SampleAspectRatio()} {
+		if sar.Num() > 0 && sar.Den() > 0 {
+			return sar
+		}
+	}
+	return ff.AVUtil_rational(0, 1)
 }
 
 // Metadata returns the stream's own tags — e.g. "language" (ISO 639-2,

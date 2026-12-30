@@ -145,3 +145,57 @@ func TestWritePacket_Errors(t *testing.T) {
 	// Nor is one written once it's closed
 	assert.ErrorIs(t, r.Decode(t.Context(), w.WritePacket, nil), gomedia.ErrBadParameter)
 }
+
+// A stream's id is what the writer is given, whatever its index in the reader is
+func TestWritePacket_Renumbered(t *testing.T) {
+	r := open(t, media+"sample.mp4")
+	path := filepath.Join(t.TempDir(), "a.mkv")
+	w, err := writer.Create(path, profile.OutputWithName("matroska"),
+		writer.WithProfile(0, r.Streams()[1]), writer.WithProfile(5, r.Streams()[0]))
+	require.NoError(t, err)
+	require.NoError(t, r.Decode(t.Context(), w.WritePacket, nil))
+	require.NoError(t, w.Close())
+
+	want, _ := packets(t, open(t, media+"sample.mp4"))
+	got, _ := packets(t, open(t, path))
+	assert.Equal(t, want[1], got[0])
+	assert.Equal(t, want[0], got[1])
+
+	// The same stream twice
+	_, err = writer.Create(path, profile.OutputWithName("matroska"),
+		writer.WithProfile(0, r.Streams()[1]), writer.WithProfile(1, r.Streams()[1]))
+	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+}
+
+// The aspect ratio is kept when only the container has it, as this codec doesn't
+func TestWritePacket_AspectRatio(t *testing.T) {
+	dir := t.TempDir()
+	from := filepath.Join(dir, "from.mkv")
+	p, err := profile.NewVideoProfile("ffvhuff")
+	require.NoError(t, err)
+	require.NoError(t, p.Set(profile.OptionWidth, 64))
+	require.NoError(t, p.Set(profile.OptionHeight, 48))
+	require.NoError(t, p.Set(profile.OptionPixelFormat, "yuv420p"))
+	require.NoError(t, p.Set(profile.OptionFrameRate, 25))
+	require.NoError(t, p.Set(profile.OptionSampleAspectRatio, "4:3"))
+	w, err := writer.Create(from, profile.OutputWithName("matroska"), writer.WithProfile(0, p))
+	require.NoError(t, err)
+	f, err := frame.NewVideoFrame(0)
+	require.NoError(t, err)
+	defer f.Close()
+	f.SetPixFmt(ff.AV_PIX_FMT_YUV420P)
+	f.SetWidth(64)
+	f.SetHeight(48)
+	require.NoError(t, f.AllocateBuffers())
+	for range 5 {
+		require.NoError(t, w.Encode(f))
+	}
+	require.NoError(t, w.Close())
+
+	r := open(t, from)
+	require.Equal(t, ff.AVUtil_rational(4, 3), r.SampleAspectRatio(0))
+	require.Zero(t, r.Streams()[0].Par().SampleAspectRatio().Num())
+	to := filepath.Join(dir, "to.mkv")
+	require.NoError(t, copyTo(t, r, to))
+	assert.Equal(t, ff.AVUtil_rational(4, 3), open(t, to).SampleAspectRatio(0))
+}
