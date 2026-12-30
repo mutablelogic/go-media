@@ -23,7 +23,8 @@ type Resampler struct {
 // samples per frame (all but the last).
 type audioResampler struct {
 	par       *ff.AVCodecParameters
-	frameSize int // 0 = codec accepts any frame size
+	layout    ff.AVChannelLayout // par's channel layout, or the default one when it's only a number of channels
+	frameSize int                // 0 = codec accepts any frame size
 
 	ctx      *ff.SWRContext
 	dest     *frame.AudioFrame // frameSize<=0: swr's direct output target. frameSize>0: accumulation buffer holding pending samples not yet emitted
@@ -122,7 +123,13 @@ func newAudioResampler(par *ff.AVCodecParameters, frameSize int) (*Resampler, er
 	if !ff.AVUtil_channel_layout_check(&layout) {
 		return nil, gomedia.ErrBadParameter.With("resampler: invalid target channel layout")
 	}
-	return &Resampler{audio: &audioResampler{par: par, frameSize: frameSize}}, nil
+
+	// A layout which is only a number of channels is the default one for it, as
+	// for a source's frames
+	if layout.Order() == ff.AV_CHANNEL_ORDER_UNSPEC {
+		ff.AVUtil_channel_layout_default(&layout, layout.NumChannels())
+	}
+	return &Resampler{audio: &audioResampler{par: par, layout: layout, frameSize: frameSize}}, nil
 }
 
 func newVideoRescaler(par *ff.AVCodecParameters, timebase ff.AVRational) (*Resampler, error) {
@@ -232,7 +239,7 @@ func (r *audioResampler) matches(src *frame.AudioFrame) bool {
 	if src.SampleFormat() != r.par.SampleFormat() || src.SampleRate() != r.par.SampleRate() {
 		return false
 	}
-	srcLayout, dstLayout := src.ChannelLayout(), r.par.ChannelLayout()
+	srcLayout, dstLayout := src.ChannelLayout(), r.layout
 	if !ff.AVUtil_channel_layout_compare(&srcLayout, &dstLayout) {
 		return false
 	}
@@ -391,7 +398,7 @@ func (r *audioResampler) reserve(target **frame.AudioFrame, in *ff.AVFrame) erro
 	if n <= r.capacity {
 		return nil
 	}
-	f, err := newAudioFrameBuffer((*target).Stream(), r.par.SampleFormat(), r.par.SampleRate(), r.par.ChannelLayout(), n)
+	f, err := newAudioFrameBuffer((*target).Stream(), r.par.SampleFormat(), r.par.SampleRate(), r.layout, n)
 	if err != nil {
 		return err
 	}
@@ -502,7 +509,7 @@ func (r *audioResampler) init(src *frame.AudioFrame) error {
 		return gomedia.ErrInternalError.With("resampler: failed to allocate swr context")
 	}
 
-	srcLayout, dstLayout := src.ChannelLayout(), r.par.ChannelLayout()
+	srcLayout, dstLayout := src.ChannelLayout(), r.layout
 	if err := ff.SWResample_set_opts(ctx,
 		dstLayout, r.par.SampleFormat(), r.par.SampleRate(),
 		srcLayout, src.SampleFormat(), src.SampleRate(),

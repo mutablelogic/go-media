@@ -64,7 +64,8 @@ func TestAudioResampler_Rate(t *testing.T) {
 						if size == 1024 {
 							format = "flt"
 						}
-						r, err := NewResampler(audioCodecParameters(t, format, rates[1], "mono"), frameSize, ff.AVRational{})
+						par := audioCodecParameters(t, format, rates[1], layout)
+						r, err := NewResampler(par, frameSize, ff.AVRational{})
 						require.NoError(t, err)
 						defer r.Close()
 						got := resample(t, r, rates[0], sine(rates[0], rates[0]), size, layout)
