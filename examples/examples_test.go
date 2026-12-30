@@ -1,5 +1,5 @@
 // Package examples_test builds each example, and runs those which don't need
-// hardware or a network
+// hardware, or a network other than this computer's own
 package examples_test
 
 import (
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image/jpeg"
 	"math"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -359,6 +360,70 @@ func Test_Record(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "camera.mp4")
 	run(t, "record", "-codec", "mpeg4", "-length", "2s", path, "lavfi", "testsrc2,realtime", "lavfi", "sine,arealtime")
 	r := check(t, path, 2*time.Second, "mpeg4", "aac")
+	assert.Greater(t, r.Duration(), time.Second)
+}
+
+// A file is sent to the receiver, which copies the same streams
+func Test_SendReceive(t *testing.T) {
+	t.Parallel()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	address := "tcp://" + listener.Addr().String()
+	require.NoError(t, listener.Close())
+
+	path := filepath.Join(t.TempDir(), "received.mp4")
+	receive := command(t, "receive", "-listen", address, path)
+	require.NoError(t, receive.Start())
+	for i := 0; command(t, "send", media+"sample.mp4", address).Run() != nil; i++ {
+		require.Less(t, i, 100)
+		time.Sleep(100 * time.Millisecond) // Until it's listening
+	}
+	require.NoError(t, receive.Wait())
+	check(t, path, 5300*time.Millisecond, "h264", "aac")
+}
+
+// Without a sender, UDP has no end, or an error
+func Test_Receive_timeout(t *testing.T) {
+	t.Parallel()
+	start := time.Now()
+	assert.Error(t, command(t, "receive", "-timeout", "500ms", "udp://127.0.0.1:0", filepath.Join(t.TempDir(), "a.ts")).Run())
+	assert.Less(t, time.Since(start), 20*time.Second)
+}
+
+func Test_HLS(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	run(t, "hls", "-codec", "mpeg4", media+"sample.mp4", dir)
+	playlist, err := os.ReadFile(filepath.Join(dir, "index.m3u8"))
+	require.NoError(t, err)
+	assert.Equal(t, 3, strings.Count(string(playlist), "#EXTINF"), string(playlist))
+	assert.Contains(t, string(playlist), "#EXT-X-ENDLIST")
+	check(t, filepath.Join(dir, "index0.ts"), 2*time.Second, "mpeg4", "aac")
+}
+
+func Test_LiveSpeech(t *testing.T) {
+	assert.Regexp(t, `^0\.00s to \d+\.\d\ds\n`, run(t, "live-speech", media+"jfk.wav"))
+}
+
+func Test_LiveSnapshot(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "picture.jpg")
+	run(t, "live-snapshot", "-format", "lavfi", "testsrc2=s=320x240:d=2,realtime", path)
+	size(t, path, 320, 240)
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, files, 1)
+}
+
+func Test_LiveOverlay(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "overlay.mp4")
+	run(t, "live-overlay", "-codec", "mpeg4", "-length", "2s", path,
+		"lavfi", "testsrc2=s=1280x720,realtime", "lavfi", "smptebars=s=640x480,realtime[out0];sine,arealtime[out1]")
+	r := open(t, path)
+	defer r.Close()
+	assert.Len(t, r.Streams(), 2)
 	assert.Greater(t, r.Duration(), time.Second)
 }
 

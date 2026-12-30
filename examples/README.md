@@ -89,6 +89,31 @@ scenes etc/test/sample.mp4
 frame-at -width 640 etc/test/sample.mp4 2.5s picture.jpg
 ```
 
+## Live Streams
+
+| Example | What it does |
+| --- | --- |
+| [hls](hls/main.go) | Streams a file or camera as an HLS playlist, and deletes old segments |
+| [send](send/main.go) | Plays a file at its own speed to an RTMP, SRT, UDP or TCP address |
+| [receive](receive/main.go) | Records a stream from a URL, or which is sent to it |
+| [live-speech](live-speech/main.go) | Prints when there's speech in a stream or from a microphone |
+| [live-snapshot](live-snapshot/main.go) | Keeps a picture of a stream or camera up to date |
+| [live-overlay](live-overlay/main.go) | Records a camera in the corner of a screen or stream |
+
+```bash
+hls etc/test/sample.mp4 www
+receive -listen tcp://127.0.0.1:9000 received.mp4 &
+send etc/test/sample.mp4 tcp://127.0.0.1:9000
+live-speech -format avfoundation :0                           # macOS
+live-snapshot -format v4l2 /dev/video0 picture.jpg            # Linux
+live-overlay out.mp4 avfoundation 1: avfoundation 0:0         # macOS
+```
+
+- SRT needs FFmpeg built with `libsrt`
+- `receive` ends when nothing arrives for `-timeout`, as UDP has no end
+- `send` can't be stopped with Ctrl-C while it connects to a server which doesn't answer
+- `hls` and `live-overlay` use `libx264` too
+
 ## Discovery and Devices
 
 | Example | What it does |
