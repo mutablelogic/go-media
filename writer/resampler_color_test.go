@@ -50,6 +50,19 @@ func TestVideoRescaler_Color(t *testing.T) {
 		{"unknown to bt709", side{"yuv420p", noSpace, noRange, red709}, side{"yuv444p", bt709, limited, red709}},
 		{"gray to rgb", side{"gray", noSpace, noRange, []uint8{255}}, side{"rgb24", noSpace, noRange, []uint8{255, 255, 255}}},
 		{"gray to yuv", side{"gray", noSpace, noRange, []uint8{255}}, side{"yuv420p", bt709, limited, []uint8{235, 128, 128}}},
+		{"limited gray to rgb", side{"gray", noSpace, limited, []uint8{235}}, side{"rgb24", noSpace, noRange, []uint8{255, 255, 255}}},
+		{"limited black gray to rgb", side{"gray", noSpace, limited, []uint8{16}}, side{"rgb24", noSpace, noRange, []uint8{0, 0, 0}}},
+		{"limited gray to full", side{"gray", noSpace, limited, []uint8{235}}, side{"yuv420p", bt601, full, []uint8{255, 128, 128}}},
+		{"limited gray to limited", side{"gray", noSpace, limited, []uint8{235}}, side{"yuv420p", bt709, limited, []uint8{235, 128, 128}}},
+		{"limited gray to full gray", side{"gray", noSpace, limited, []uint8{235}}, side{"gray", noSpace, full, []uint8{255}}},
+		{"full gray to limited gray", side{"gray", noSpace, full, []uint8{255}}, side{"gray", noSpace, limited, []uint8{235}}},
+		{"limited gray to 16 bits", side{"gray", noSpace, limited, []uint8{235}}, side{"gray16le", noSpace, full, []uint8{255}}},
+		{"full to limited gray", side{"yuv420p", bt601, full, []uint8{255, 128, 128}}, side{"gray", noSpace, limited, []uint8{235}}},
+		{"bt709 to limited gray", side{"yuv420p", bt709, limited, []uint8{235, 128, 128}}, side{"gray", bt601, limited, []uint8{235}}},
+		{"limited to full gray", side{"yuv420p", bt601, limited, []uint8{235, 128, 128}}, side{"gray", noSpace, noRange, []uint8{255}}},
+		{"rgb to limited gray", side{"rgb24", noSpace, noRange, []uint8{255}}, side{"gray", noSpace, limited, []uint8{235}}},
+		{"rgb to full gray", side{"rgb24", noSpace, noRange, []uint8{255}}, side{"gray", noSpace, noRange, []uint8{255}}},
+		{"limited gray with alpha to rgb", side{"ya8", noSpace, limited, []uint8{235}}, side{"rgb24", noSpace, noRange, []uint8{255, 255, 255}}},
 	} {
 		for _, size := range []int{64, 32} {
 			t.Run(test.name, func(t *testing.T) {
@@ -147,4 +160,44 @@ func TestVideoRescaler_Color_Matches(t *testing.T) {
 		assert.Same(t, src, f)
 		return nil
 	}))
+}
+
+// A Go image is full range BT.601, whatever a frame had before it
+func TestVideoRescaler_Color_FromImage(t *testing.T) {
+	src := newYUV420PFrame(t, 0, 64, 64)
+	defer src.Close()
+	src.SetColorspace(bt709)
+	src.SetColorRange(limited)
+
+	img := image.NewYCbCr(image.Rect(0, 0, 64, 64), image.YCbCrSubsampleRatio420)
+	for i := range img.Y {
+		img.Y[i] = 235
+	}
+	for i := range img.Cb {
+		img.Cb[i], img.Cr[i] = 128, 128
+	}
+	for _, test := range []struct {
+		levels ff.AVColorRange
+		want   uint8
+	}{{full, 235}, {limited, 218}, {noRange, 218}} {
+		require.NoError(t, src.FromImage(img))
+		par := videoCodecParameters(t, "yuv420p", 64, 64)
+		par.SetColorSpace(bt601)
+		par.SetColorRange(test.levels)
+		r, err := NewResampler(par, 0, ff.AVUtil_rational(1, 25))
+		require.NoError(t, err)
+		require.NoError(t, r.Process(src, func(f frame.Frame) error {
+			assert.InDelta(t, test.want, f.(*frame.VideoFrame).Bytes(0)[0], 1)
+			return nil
+		}))
+		require.NoError(t, r.Close())
+	}
+
+	// Gray is full range, and RGB has neither
+	require.NoError(t, src.FromImage(image.NewGray(image.Rect(0, 0, 64, 64))))
+	assert.Equal(t, noSpace, src.Colorspace())
+	assert.Equal(t, full, src.ColorRange())
+	require.NoError(t, src.FromImage(image.NewNRGBA(image.Rect(0, 0, 64, 64))))
+	assert.Equal(t, noSpace, src.Colorspace())
+	assert.Equal(t, noRange, src.ColorRange())
 }

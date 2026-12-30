@@ -11,8 +11,28 @@ import (
 /*
 #cgo pkg-config: libswscale
 #include <libswscale/swscale.h>
+#include <libavutil/pixdesc.h>
 #include <errno.h>
 #include <stdio.h>
+
+// is_gray returns whether a format has a range which isn't that of YUV or RGB
+static int is_gray(enum AVPixelFormat format) {
+	const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(format);
+	return desc && desc->nb_components < 3 &&
+		!(desc->flags & (AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BITSTREAM | AV_PIX_FMT_FLAG_HWACCEL));
+}
+
+// init_context_color initialises a context whose ranges are set. sws_init_context
+// takes gray to be full range, and copies samples when it finds that the ranges are
+// the same, so when gray is limited, it has a filter, which has no effect other than
+// that they aren't copied. The filter is only used here.
+static int init_context_color(struct SwsContext *ctx) {
+	double coeff[] = { 0, 1, 0 };
+	SwsVector vector = { .coeff = coeff, .length = 3 };
+	SwsFilter filter = { .lumH = &vector };
+	int limited = (is_gray(ctx->src_format) && !ctx->src_range) || (is_gray(ctx->dst_format) && !ctx->dst_range);
+	return sws_init_context(ctx, limited ? &filter : NULL, NULL);
+}
 */
 import "C"
 
@@ -88,7 +108,7 @@ func SWScale_get_context_color(src_width, src_height int, src_format AVPixelForm
 
 	// The ranges are set first, as samples are only copied when they're the same
 	ctx.src_range, ctx.dst_range = full(src_range), full(dst_range)
-	if ret := C.sws_init_context(ctx, nil, nil); ret < 0 {
+	if ret := C.init_context_color(ctx); ret < 0 {
 		C.sws_freeContext(ctx)
 		return nil, AVError(ret)
 	}

@@ -158,7 +158,8 @@ func (f *VideoFrame) view() (image.Image, error) {
 // format or size is different, and keeping its timebase and pts. The image
 // is one of *image.NRGBA or *image.RGBA (to RGBA, whose premultiplied alpha
 // is converted), *image.Gray (to GRAY8), *RGB24 (to RGB24), or *image.YCbCr
-// with any subsample ratio except 4:1:0 (to planar YUV).
+// with any subsample ratio except 4:1:0 (to planar YUV). The frame's color space
+// and range are set to those of the image, which are full range BT.601 for YCbCr.
 func (f *VideoFrame) FromImage(src image.Image) error {
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()
 	min := src.Bounds().Min
@@ -253,6 +254,19 @@ func (f *VideoFrame) alloc(pixfmt ff.AVPixelFormat, w, h int) (func(), error) {
 		return nil, err
 	}
 	f.SetSampleAspectRatio(ff.AVUtil_rational(1, 1))
+
+	// The colors are those of a Go image, not of what was in the frame before it
+	switch pixfmt {
+	case ff.AV_PIX_FMT_RGBA, ff.AV_PIX_FMT_RGB24:
+		f.SetColorspace(ff.AVCOL_SPC_UNSPECIFIED)
+		f.SetColorRange(ff.AVCOL_RANGE_UNSPECIFIED)
+	case ff.AV_PIX_FMT_GRAY8:
+		f.SetColorspace(ff.AVCOL_SPC_UNSPECIFIED)
+		f.SetColorRange(ff.AVCOL_RANGE_JPEG)
+	default:
+		f.SetColorspace(ff.AVCOL_SPC_SMPTE170M)
+		f.SetColorRange(ff.AVCOL_RANGE_JPEG)
+	}
 	return release, nil
 }
 
