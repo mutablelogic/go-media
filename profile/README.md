@@ -93,10 +93,94 @@ func options(name string) error {
 
 ## JSON
 
-Profiles, outputs and lists are written and read with `encoding/json`, so settings can be stored:
+Profiles, outputs and lists are written and read with `encoding/json`. To store the settings for a file,
+put its output and profiles in a struct:
 
-```json
-{"codec": "libx264", "video_bitrate": 2000000, "width": 1280, "height": 720, "options": {"preset": "fast"}}
+```go
+type Settings struct {
+	Output *profile.Output       `json:"output"`
+	Video  *profile.VideoProfile `json:"video,omitempty"`
+	Audio  *profile.AudioProfile `json:"audio,omitempty"`
+}
+
+func save(path string, settings Settings) error {
+	data, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
+}
 ```
 
-Reading a profile is an error when its codec isn't built in.
+```json
+{
+  "output": {
+    "format": "mp4",
+    "options": {"movflags": "faststart"}
+  },
+  "video": {
+    "codec": "mpeg4",
+    "video_bitrate": 2000000,
+    "width": 1280,
+    "height": 720,
+    "pixel_format": "yuv420p",
+    "frame_rate": 25
+  },
+  "audio": {
+    "codec": "aac",
+    "audio_bitrate": 128000,
+    "sample_rate": 48000,
+    "sample_format": "fltp",
+    "channel_layout": "stereo",
+    "options": {"aac_coder": "fast"}
+  }
+}
+```
+
+Profiles which are read are ready to use, such as to create a file:
+
+```go
+func create(path, settings string) (*writer.Writer, error) {
+	data, err := os.ReadFile(settings)
+	if err != nil {
+		return nil, err
+	}
+	var s Settings
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil, err
+	}
+	var opts []writer.Opt
+	if s.Video != nil {
+		opts = append(opts, writer.WithProfile(1, s.Video))
+	}
+	if s.Audio != nil {
+		opts = append(opts, writer.WithProfile(2, s.Audio))
+	}
+	return writer.Create(path, s.Output, opts...)
+}
+```
+
+- `options` has the codec's or format's own options, by FFmpeg's names
+- Reading is an error when the codec or format isn't built in, or the codec is of another type, such as
+  a video codec for an `AudioProfile`
+- An option which the codec or format doesn't have is an error when the writer is created, not when
+  it's read
+
+A reader's streams can be written too, to describe a file. `ProfileMeta` reads a profile of any type:
+
+```go
+func describe(r *reader.Reader) error {
+	for _, stream := range r.Streams() {
+		data, err := json.Marshal(stream)
+		if err != nil {
+			return err
+		}
+		var meta profile.ProfileMeta
+		if err := json.Unmarshal(data, &meta); err != nil {
+			return err
+		}
+		fmt.Println(meta.Type, meta.Codec.Name)
+	}
+	return nil
+}
+```
