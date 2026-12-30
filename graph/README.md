@@ -188,6 +188,8 @@ if err := g.Run(ctx); err != ctx.Err() {
 
 - Options can't be changed while a graph runs
 - A source which waits for its input, or an output which is being opened, such as on a network,
-  isn't cancelled until it returns
+  isn't cancelled until it returns. A reader can have a [timeout](../reader/README.md#reading)
+- A photo isn't turned upright by its EXIF orientation, and nor is video whose rotation is only in its
+  frames
 - Frames are decoded, filtered and encoded by the CPU
 - Which filters there are depends on how FFmpeg was built: `drawtext` needs freetype, for example
