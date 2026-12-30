@@ -74,7 +74,8 @@ const flushTime = 2 * time.Second
 //
 // Writers are closed when the graph stops, so their output is complete. To run
 // it again, replace the targets which have writers: a source is read from its
-// start, which is an error when it ended and can't seek.
+// start, which is an error when it ended and can't seek. A live one goes on, unless
+// it was stopped while it waited for its input, which is an error.
 //
 // A source is read as the graph needs it, except for a device, or one with
 // WithLive, which doesn't wait: when the graph is more than a second behind,

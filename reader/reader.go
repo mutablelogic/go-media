@@ -31,10 +31,11 @@ import (
 type Reader struct {
 	sync.Mutex
 	opts
-	input *ff.AVFormatContext
-	avio  *ff.AVIOContextEx
-	io    *io_callback         // Reads the io.Reader, when it's NewReader's, or nil
-	wait  *interrupt.Interrupt // Stops a read which is waiting, or nil when it's NewReader's
+	input       *ff.AVFormatContext
+	avio        *ff.AVIOContextEx
+	io          *io_callback         // Reads the io.Reader, when it's NewReader's, or nil
+	interrupted bool                 // A read was stopped while it waited, so the next needs a seek
+	wait        *interrupt.Interrupt // Stops a read which is waiting, or nil when it's NewReader's
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -495,9 +496,13 @@ func (r *Reader) Seek(stream int, d time.Duration) error {
 	// division which would lose precision for large durations.
 	tb := ff.AVUtil_rational_rescale_q(int64(d), ff.AVUtil_rational(1, int(time.Second)), ctx.TimeBase())
 	// At the moment, it seeks to the previous keyframe
+	if r.interrupted {
+		r.input.ClearError()
+	}
 	if err := ff.AVFormat_seek_frame(r.input, ctx.Index(), tb, ff.AVSEEK_FLAG_BACKWARD); err != nil {
 		return r.io.readErr(err)
 	}
+	r.interrupted = false
 	return nil
 }
 
@@ -640,8 +645,9 @@ func (r *Reader) CheckDecoder(stream int) error {
 //
 // Cancelling stops a read which is waiting, such as for a network, except for
 // one from NewReader, which waits for its io.Reader, or from a device which
-// doesn't check. The reader can then be read again, but a packet which had partly
-// arrived may be lost.
+// doesn't check. What had arrived of a packet is lost, and some formats can't go on
+// from there, so it's then an error to read again before a Seek. When no read was
+// waiting, such as for a file, it goes on from the next packet.
 func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder) error {
 	if packetfn == nil && decoder == nil {
 		return gomedia.ErrBadParameter.With("packetfn and decoder cannot both be nil")
@@ -653,6 +659,8 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 
 	if r.input == nil {
 		return gomedia.ErrInternalError.With("reader is closed")
+	} else if r.interrupted {
+		return gomedia.ErrBadParameter.With("a read was cancelled while it waited, so the reader can't go on without a Seek")
 	}
 
 	// Open the decoder's registered streams for the duration of this call
@@ -673,12 +681,7 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 	// Stop a read which is waiting when it's cancelled
 	if r.wait != nil {
 		stop := r.wait.Watch(ctx, interruptDelay)
-		defer func() {
-			if r.wait.IsSet() {
-				r.input.ClearError()
-			}
-			stop()
-		}()
+		defer stop()
 	}
 
 	// Read packets until EOF, context cancellation or error
@@ -695,11 +698,12 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 		ff.AVCodec_packet_unref(packet)
 
 		// Read next packet from any stream
-		if err := ff.AVFormat_read_frame(r.input, packet); err != nil {
-			// It may be taken as the end when it's interrupted
-			if r.wait != nil && r.wait.IsSet() {
-				return ctx.Err()
-			}
+		err := ff.AVFormat_read_frame(r.input, packet)
+		if r.wait != nil && r.wait.IsSet() {
+			// It may be taken as the end, or the packet may only be a part
+			r.interrupted = true
+			return ctx.Err()
+		} else if err != nil {
 			// A reader's error ends the stream, but isn't its end
 			if rerr := r.io.Err(); rerr != nil {
 				return rerr

@@ -53,7 +53,7 @@ func TestReader_BestStream(t *testing.T) {
 		{"sample_with_artwork.mp3", profile.Video, nil, 0, false},
 		{"sample_with_artwork.mp4", profile.Video, nil, 0, true},
 	} {
-		r, err := reader.Open(t.Context(), "../etc/test/" + test.file)
+		r, err := reader.Open(t.Context(), "../etc/test/"+test.file)
 		require.NoError(t, err)
 		index, exists := r.BestStream(test.media, test.related...)
 		assert.Equal(t, test.exists, exists, "%+v", test)

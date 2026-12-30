@@ -94,8 +94,8 @@ frame, or both. Either function can return `io.EOF` to stop early, which isn't a
 - Only streams given to a decoder's `Add` are decoded. Each can have codec options, such as
   `skip_frame=nokey` for keyframes alone
 - A packet or [frame](../frame/README.md) is only valid until the function returns
-- Cancelling the context stops it, also while it waits for a network stream. `Decode` can be called
-  again to go on. An `io.Reader` which is waiting isn't stopped, and nor may a device be
+- Cancelling the context stops it, also while it waits for a network stream, after which it can only be
+  read again from a `Seek`. An `io.Reader` which is waiting isn't stopped, and nor may a device be
 - `WithInput("", "rw_timeout=10000000")` returns an error when a network stream sends nothing for ten
   seconds, while it's being opened as well. It's in microseconds, and is `timeout` for RTSP and UDP
 
