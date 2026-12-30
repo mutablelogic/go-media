@@ -24,6 +24,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	fileurl "github.com/mutablelogic/go-media/internal/fileurl"
 	profile "github.com/mutablelogic/go-media/profile/schema"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	types "github.com/mutablelogic/go-server/pkg/types"
@@ -57,9 +58,9 @@ type Writer struct {
 // LIFECYCLE
 
 // Create a new writer with a file path or URL, and options. A path or URL is as
-// FFmpeg takes it, except that a "file://" URL is decoded: see
-// gomedia.FFmpegURL. A path whose name starts as a URL does, such as
-// "12:30.mp4", is given as "./12:30.mp4".
+// FFmpeg takes it, except that a "file://" URL is decoded, so "file:///a%20b.mp4"
+// is "/a b.mp4", and can't have a query or fragment. A path whose name starts as
+// a URL does, such as "12:30.mp4", is given as "./12:30.mp4".
 //
 // Without the profile of any stream, the file isn't opened until Open is called
 // with them, so one which exists is unchanged until then.
@@ -85,7 +86,7 @@ func Create(url string, output *profile.Output, opts ...Opt) (*Writer, error) {
 	}
 	self.format = output
 
-	filename, err := gomedia.FFmpegURL(url)
+	filename, err := fileurl.Parse(url)
 	if err != nil {
 		return nil, err
 	}

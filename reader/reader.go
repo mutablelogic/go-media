@@ -15,6 +15,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	fileurl "github.com/mutablelogic/go-media/internal/fileurl"
 	profile "github.com/mutablelogic/go-media/profile/schema"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
@@ -47,7 +48,8 @@ const maxFrameRate = 1000
 // LIFECYCLE
 
 // Open media from a URL, file path or device, as FFmpeg takes it, except that a
-// "file://" URL is decoded: see gomedia.FFmpegURL
+// "file://" URL is decoded, so "file:///a%20b.mp4" is "/a b.mp4", and can't have
+// a query or fragment
 func Open(url string, opt ...Opt) (*Reader, error) {
 	self := new(Reader)
 
@@ -66,7 +68,7 @@ func Open(url string, opt ...Opt) (*Reader, error) {
 	}
 
 	// Open the device or stream
-	filename, err := gomedia.FFmpegURL(url)
+	filename, err := fileurl.Parse(url)
 	if err != nil {
 		return nil, err
 	}

@@ -212,4 +212,3 @@ func (task *ProbeSourceTask) Run(ctx Context) (err error) {
 	// Return success
 	return nil
 }
-

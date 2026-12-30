@@ -1,12 +1,15 @@
-package media
+package fileurl
 
 import (
 	"errors"
 	"net/url"
 	"testing"
+
+	// Packages
+	gomedia "github.com/mutablelogic/go-media"
 )
 
-func TestFileProtocolPath(t *testing.T) {
+func TestProtocolPath(t *testing.T) {
 	tests := []struct {
 		name string
 		url  string
@@ -28,14 +31,14 @@ func TestFileProtocolPath(t *testing.T) {
 			if err != nil {
 				t.Fatalf("url.Parse(%q): %v", tc.url, err)
 			}
-			if got := FileProtocolPath(u); got != tc.want {
-				t.Fatalf("FileProtocolPath(%q) = %q, want %q", tc.url, got, tc.want)
+			if got := protocolPath(u); got != tc.want {
+				t.Fatalf("protocolPath(%q) = %q, want %q", tc.url, got, tc.want)
 			}
 		})
 	}
 }
 
-func TestFFmpegURL(t *testing.T) {
+func TestParse(t *testing.T) {
 	for name, want := range map[string]string{
 		"a b%20#1.mp4":             "a b%20#1.mp4",
 		"file:/tmp/take#2.mp4":     "file:/tmp/take#2.mp4",
@@ -49,13 +52,13 @@ func TestFFmpegURL(t *testing.T) {
 		"file:":                    "file:",
 		"":                         "",
 	} {
-		if got, err := FFmpegURL(name); err != nil || got != want {
-			t.Errorf("FFmpegURL(%q) = %q, %v, want %q", name, got, err, want)
+		if got, err := Parse(name); err != nil || got != want {
+			t.Errorf("Parse(%q) = %q, %v, want %q", name, got, err, want)
 		}
 	}
 	for _, name := range []string{"file:///a#b", "file:///a?b", "file:///a#", "file:///a?", "file:///%zz"} {
-		if got, err := FFmpegURL(name); !errors.Is(err, ErrBadParameter) {
-			t.Errorf("FFmpegURL(%q) = %q, %v, want a bad parameter", name, got, err)
+		if got, err := Parse(name); !errors.Is(err, gomedia.ErrBadParameter) {
+			t.Errorf("Parse(%q) = %q, %v, want a bad parameter", name, got, err)
 		}
 	}
 }
