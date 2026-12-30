@@ -82,3 +82,50 @@ func silence(seconds int) (*frame.AudioFrame, error) {
 Decoders have many formats, so use a graph to convert them to one, with
 `aformat=sample_fmts=flt:channel_layouts=stereo`, for example. A plane may be longer than its samples, so
 take the first `NumSamples` of it, times the number of channels when they're interleaved.
+
+## Subtitles
+
+A subtitle frame has one or more `Rects`, each of which is text or a picture. Its time isn't set, so take it
+from the [packet](../reader/README.md#packets), which `Decode` passes just before the frame:
+
+```go
+func subtitles(ctx context.Context, r *reader.Reader) error {
+	stream, exists := r.FirstStream(profile.Subtitle)
+	if !exists {
+		return errors.New("there are no subtitles")
+	}
+	var at time.Duration
+	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
+		for _, rect := range f.(*frame.SubtitleFrame).Rects() {
+			if rect.Type() == ff.SUBTITLE_BITMAP {
+				continue
+			}
+			// The text is the last of nine fields
+			fields := strings.SplitN(rect.Text(), ",", 9)
+			fmt.Println(at, fields[len(fields)-1])
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := decoder.Add(stream); err != nil {
+		return err
+	}
+	return r.Decode(ctx, func(packet *reader.Packet) error {
+		if packet.StreamIndex() == stream {
+			at, _ = r.PacketTime(packet)
+		}
+		return nil
+	}, decoder)
+}
+```
+
+| Type | From | Has |
+| --- | --- | --- |
+| `ff.SUBTITLE_ASS` | Text, such as SRT, WebVTT or MP4's | `Text`, as an event of the ASS format: `0,0,Default,,0,0,0,,Hello, {\i1}world{\i0}`. Its styles are in braces, and `\N` is a new line |
+| `ff.SUBTITLE_BITMAP` | Pictures, such as a DVD's or a Blu-ray's | `X`, `Y`, `Width`, `Height` and `Data` |
+
+- How long it's shown for is the packet's `Duration`, in units of the stream's timebase
+- To put subtitles in another file, [copy](../writer/README.md#copying) their stream. A writer can't encode
+  subtitles in formats such as SRT and WebVTT, and a graph doesn't have them
