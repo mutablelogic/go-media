@@ -1,6 +1,7 @@
 package frame
 
 import (
+	"math"
 	"time"
 
 	// Packages
@@ -104,6 +105,28 @@ func (f *SubtitleFrame) Stream() int { return f.stream }
 // SetStream reassigns the stream this frame is tagged as belonging to - see
 // mediaFrame.SetStream.
 func (f *SubtitleFrame) SetStream(stream int) { f.stream = stream }
+
+// Time returns when the subtitle is shown, in its stream's own timestamps, which
+// may not start at zero, and whether it's known
+func (f *SubtitleFrame) Time() (time.Duration, bool) {
+	if f.AVSubtitle == nil || f.PTS() == int64(ff.AV_NOPTS_VALUE) {
+		return 0, false
+	}
+	return time.Duration(f.PTS())*time.Microsecond + time.Duration(f.StartDisplayTime())*time.Millisecond, true
+}
+
+// Duration returns how long the subtitle is shown for, and whether it's known. When
+// it isn't, the subtitle is shown until the next one.
+func (f *SubtitleFrame) Duration() (time.Duration, bool) {
+	if f.AVSubtitle == nil {
+		return 0, false
+	}
+	start, end := f.StartDisplayTime(), f.EndDisplayTime()
+	if end <= start || end == math.MaxUint32 {
+		return 0, false
+	}
+	return time.Duration(end-start) * time.Millisecond, true
+}
 
 // Close releases the subtitle's resources.
 func (f *SubtitleFrame) Close() error {

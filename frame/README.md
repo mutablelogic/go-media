@@ -85,8 +85,7 @@ take the first `NumSamples` of it, times the number of channels when they're int
 
 ## Subtitles
 
-A subtitle frame has zero or more `Rects`, each of which is text or a picture. Its time isn't set, so take it
-from the [packet](../reader/README.md#packets), which `Decode` passes just before the frame:
+A subtitle frame has zero or more `Rects`, each of which is text or a picture:
 
 ```go
 func subtitles(ctx context.Context, r *reader.Reader) error {
@@ -94,15 +93,17 @@ func subtitles(ctx context.Context, r *reader.Reader) error {
 	if !exists {
 		return errors.New("there are no subtitles")
 	}
-	var at time.Duration
 	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
-		for _, rect := range f.(*frame.SubtitleFrame).Rects() {
+		subtitle := f.(*frame.SubtitleFrame)
+		at, _ := subtitle.Time()
+		duration, _ := subtitle.Duration()
+		for _, rect := range subtitle.Rects() {
 			if rect.Type() == ff.SUBTITLE_BITMAP {
 				continue
 			}
 			// The text is the last of nine fields
 			fields := strings.SplitN(rect.Text(), ",", 9)
-			fmt.Println(at, fields[len(fields)-1])
+			fmt.Println(at, duration, fields[len(fields)-1])
 		}
 		return nil
 	})
@@ -112,12 +113,7 @@ func subtitles(ctx context.Context, r *reader.Reader) error {
 	if err := decoder.Add(stream); err != nil {
 		return err
 	}
-	return r.Decode(ctx, func(packet *reader.Packet) error {
-		if packet.StreamIndex() == stream {
-			at, _ = r.PacketTime(packet)
-		}
-		return nil
-	}, decoder)
+	return r.Decode(ctx, nil, decoder)
 }
 ```
 
@@ -126,8 +122,20 @@ func subtitles(ctx context.Context, r *reader.Reader) error {
 | `ff.SUBTITLE_ASS` | Text, such as SRT, WebVTT or MP4's | `Text`, as an event of the ASS format: `0,0,Default,,0,0,0,,Hello, {\i1}world{\i0}`. Its styles are in braces, and `\N` is a new line |
 | `ff.SUBTITLE_BITMAP` | Pictures, such as a DVD's or a Blu-ray's | `X`, `Y`, `Width`, `Height` and `Data` |
 
-- A frame without any `Rects` clears the screen, as Blu-ray's do
-- How long text is shown for is the packet's `Duration`, in units of the stream's timebase. It's zero for
-  Blu-ray's pictures, which are shown until the next frame replaces or clears them
-- To put subtitles in another file, [copy](../writer/README.md#copying) their stream. A writer can't encode
-  subtitles in formats such as SRT and WebVTT, and a graph doesn't have them
+Blu-ray's pictures have no `Duration`, as each is shown until the next frame, and a frame without any `Rects`
+clears the screen.
+
+To make a frame, give the time in microseconds, and when the text starts and ends after that in milliseconds:
+
+```go
+func subtitle(at time.Duration, text string, duration time.Duration) (*frame.SubtitleFrame, error) {
+	sub := ff.NewSubtitle(at.Microseconds())
+	if err := sub.SetText(text, 0, uint32(duration.Milliseconds())); err != nil {
+		return nil, err
+	}
+	return frame.NewSubtitleFrame(0, sub), nil // The writer's stream
+}
+```
+
+`SetText` takes plain text, and `SetASS` an event with styles. A [writer](../writer/README.md#subtitles) encodes
+either. A graph doesn't have subtitles.

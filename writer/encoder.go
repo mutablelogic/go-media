@@ -2,7 +2,10 @@ package writer
 
 import (
 	"errors"
+	"fmt"
 	"io"
+	"math"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -37,6 +40,32 @@ const subtitleBufferSize = 65536
 // built against it here will be mis-timed once muxed.
 var subtitleTimeBase = ff.AVUtil_rational(1, 1000)
 
+// subtitleHeader is the ASS header of subtitles which are encoded, with the default
+// style. It's the one which FFmpeg's decoders make for formats such as SRT.
+const subtitleHeader = `[Script Info]
+ScriptType: v4.00+
+PlayResX: 384
+PlayResY: 288
+ScaledBorderAndShadow: yes
+YCbCr Matrix: None
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,16,&Hffffff,&Hffffff,&H0,&H0,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+`
+
+// assText and plainText escape plain text as that of an ASS event, for the ASS
+// encoders and for others. Backslashes are followed by a word joiner, which isn't
+// visible, as FFmpeg's own decoders do, so they aren't taken as a code. Only ASS has an
+// escape for a brace, which the others would write as it is.
+var (
+	assText   = strings.NewReplacer("\\", "\\\u2060", "{", "\\{{}", "\r\n", "\\N", "\n", "\\N")
+	plainText = strings.NewReplacer("{\\", "{\u2060\\\u2060", "\\N", "\\\u2060N", "\\n", "\\\u2060n", "\r\n", "\\N", "\n", "\\N")
+)
+
 // Encoder is a standalone, muxer-agnostic collection of codec encoders keyed
 // by caller-chosen stream ID. Unlike Writer, it never creates an AVStream or
 // AVFormatContext, so each codec context here has no muxer-owned AVStream to
@@ -45,6 +74,7 @@ var subtitleTimeBase = ff.AVUtil_rational(1, 1000)
 type Encoder struct {
 	sync.RWMutex
 	codecs map[int]*ff.AVCodecContext
+	events map[int]int // The number of subtitles encoded for each stream
 	fn     PacketFn
 }
 
@@ -58,7 +88,7 @@ func NewEncoder(fn PacketFn) (*Encoder, error) {
 	if fn == nil {
 		return nil, gomedia.ErrBadParameter.With("nil callback function")
 	}
-	return &Encoder{codecs: make(map[int]*ff.AVCodecContext), fn: fn}, nil
+	return &Encoder{codecs: make(map[int]*ff.AVCodecContext), events: make(map[int]int), fn: fn}, nil
 }
 
 // Add opens a codec context for streamID from the given profile. Codec-
@@ -102,6 +132,14 @@ func (e *Encoder) Add(streamID int, p profile.Profile, flags ...ff.AVCodecFlag) 
 		ctx.SetTimeBase(*timebase)
 	} else if p.Type() == profile.CodecType(ff.AVMEDIA_TYPE_SUBTITLE) {
 		ctx.SetTimeBase(subtitleTimeBase)
+	}
+
+	// The encoders of text subtitles need a style
+	if p.Type() == profile.CodecType(ff.AVMEDIA_TYPE_SUBTITLE) {
+		if err := ctx.SetSubtitleHeader(subtitleHeader); err != nil {
+			ff.AVCodec_free_context(ctx)
+			return err
+		}
 	}
 
 	// Apply any codec flags before opening the codec context
@@ -330,6 +368,37 @@ func (e *Encoder) drainPackets(ctx *ff.AVCodecContext, streamID int) error {
 // API (one call in, at most one packet out - no send/receive buffering, so
 // unlike encode there is no flush concept and no per-call retry loop).
 func (e *Encoder) encodeSubtitle(ctx *ff.AVCodecContext, streamID int, sub *ff.AVSubtitle) error {
+	// The encoders only take a subtitle which is shown from its own time, so
+	// encode one which is, with the same contents. An end which isn't known is
+	// the largest there is.
+	var duration uint32
+	if start, end := sub.StartDisplayTime(), sub.EndDisplayTime(); end > start && end != math.MaxUint32 {
+		duration = end - start
+	}
+	shown := *sub
+	shown.SetPTS(sub.PTS() + int64(sub.StartDisplayTime())*1000)
+	shown.SetStartDisplayTime(0)
+	shown.SetEndDisplayTime(duration)
+	sub = &shown
+
+	// Plain text is converted to an ASS event, which is all the encoders take
+	e.Lock()
+	event := e.events[streamID]
+	e.events[streamID]++
+	e.Unlock()
+	if rects := sub.Rects(); len(rects) == 1 && rects[0].Type() == ff.SUBTITLE_TEXT {
+		escape := plainText
+		if id := ctx.Codec().ID(); id == ff.AV_CODEC_ID_ASS || id == ff.AV_CODEC_ID_SSA {
+			escape = assText
+		}
+		text := fmt.Sprintf("%d,0,Default,,0,0,0,,%s", event, escape.Replace(rects[0].Text()))
+		sub = ff.NewSubtitle(sub.PTS())
+		defer ff.AVSubtitle_free(sub)
+		if err := sub.SetASS(text, 0, duration); err != nil {
+			return err
+		}
+	}
+
 	buf := make([]byte, subtitleBufferSize)
 	n, err := ff.AVCodec_encode_subtitle(ctx, buf, sub)
 	if err != nil {
@@ -357,9 +426,7 @@ func (e *Encoder) encodeSubtitle(ctx *ff.AVCodecContext, streamID int, sub *ff.A
 	packet.SetPts(sub.PTS() / 1000)
 	packet.SetDts(sub.PTS() / 1000)
 	packet.SetTimeBase(subtitleTimeBase)
-	if duration := int64(sub.EndDisplayTime()) - int64(sub.StartDisplayTime()); duration > 0 {
-		packet.SetDuration(duration)
-	}
+	packet.SetDuration(int64(duration))
 
 	err = e.fn(packet)
 	ff.AVCodec_packet_free(packet)

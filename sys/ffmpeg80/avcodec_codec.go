@@ -2,6 +2,7 @@ package ffmpeg
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"unsafe"
 )
@@ -14,6 +15,7 @@ import (
 #include <libavcodec/avcodec.h>
 #include <libavcodec/codec_desc.h>
 #include <libavutil/opt.h>
+#include <libavutil/mem.h>
 */
 import "C"
 
@@ -509,6 +511,19 @@ func (ctx *AVCodecContext) PktTimeBase() AVRational {
 // decoder. See PktTimeBase.
 func (ctx *AVCodecContext) SetPktTimeBase(time_base AVRational) {
 	ctx.pkt_timebase = C.struct_AVRational(time_base)
+}
+
+// SetSubtitleHeader replaces the ASS header, which has the styles, with a copy. An
+// encoder of text subtitles needs one before it's opened.
+func (ctx *AVCodecContext) SetSubtitleHeader(header string) error {
+	ptr := (*C.uint8_t)(C.av_mallocz(C.size_t(len(header) + 1)))
+	if ptr == nil {
+		return errors.New("failed to allocate subtitle header")
+	}
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(ptr)), len(header)), header)
+	C.av_freep(unsafe.Pointer(&ctx.subtitle_header))
+	ctx.subtitle_header, ctx.subtitle_header_size = ptr, C.int(len(header))
+	return nil
 }
 
 func (ctx *AVCodecContext) SampleFormat() AVSampleFormat {

@@ -57,17 +57,18 @@ func NewSubtitle(pts int64) *AVSubtitle {
 }
 
 // SetText replaces any existing rects with a single SUBTITLE_TEXT rect
-// containing text, displayed from startMs to endMs. Use this for plain-text
-// subtitle codecs (srt, webvtt, mov_text, ...).
+// containing text, displayed from startMs to endMs. FFmpeg's
+// encoders only take SUBTITLE_ASS, which writer.Encoder converts it to.
 func (sub *AVSubtitle) SetText(text string, startMs, endMs uint32) error {
 	return sub.setRect(SUBTITLE_TEXT, text, startMs, endMs)
 }
 
-// SetASS replaces any existing rects with a single SUBTITLE_ASS rect, for
-// the "ass" subtitle codec. dialogue is the event's comma-separated field
-// list as used internally by FFmpeg's ASS handling - everything a
-// "Dialogue:" line carries after the timing fields, e.g.
-// "0,Default,,0,0,0,,Hello world" (Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text).
+// SetASS replaces any existing rects with a single SUBTITLE_ASS rect, as
+// every encoder of text subtitles takes. dialogue is the event's comma-separated field
+// list as used internally by FFmpeg's ASS handling - what a
+// "Dialogue:" line has other than its times, after its number, e.g.
+// "0,0,Default,,0,0,0,,Hello world" (ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text).
+// ReadOrder is the number of the event, from zero.
 func (sub *AVSubtitle) SetASS(dialogue string, startMs, endMs uint32) error {
 	return sub.setRect(SUBTITLE_ASS, dialogue, startMs, endMs)
 }

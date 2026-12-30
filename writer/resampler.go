@@ -263,6 +263,14 @@ func (r *audioResampler) sourceChanged(src *frame.AudioFrame) bool {
 	return !ff.AVUtil_channel_layout_compare(&layout, &stored)
 }
 
+// stamp sets a frame's pts, and its timebase, which is one sample, and counts its
+// n samples
+func (r *audioResampler) stamp(f *frame.AudioFrame, n int) {
+	f.SetPts(r.pts)
+	f.SetTimeBase(ff.AVUtil_rational(1, r.par.SampleRate()))
+	r.pts += int64(n)
+}
+
 // drain empties whatever ctx currently has buffered, without pushing new
 // input - used when switching to a new source mid-stream, so anything still
 // in flight in the outgoing context's resampling delay line is captured
@@ -308,9 +316,7 @@ func (r *audioResampler) process(src *frame.AudioFrame, fn func(*frame.AudioFram
 		// continuity the moment the source switches to one numbering its
 		// samples differently (or not needing conversion, while a previous
 		// source did).
-		n := src.NumSamples()
-		src.SetPts(r.pts)
-		r.pts += int64(n)
+		r.stamp(src, src.NumSamples())
 		return fn(src)
 	}
 
@@ -374,8 +380,7 @@ func (r *audioResampler) processUnbounded(in *ff.AVFrame, fn func(*frame.AudioFr
 		if n == 0 {
 			return nil
 		}
-		r.dest.SetPts(r.pts)
-		r.pts += int64(n)
+		r.stamp(r.dest, n)
 		if err := fn(r.dest); err != nil {
 			return err
 		}
@@ -443,8 +448,7 @@ func (r *audioResampler) processChunked(in *ff.AVFrame, flush bool, fn func(*fra
 
 	// Flush: release the remainder, short of a full chunk.
 	r.dest.SetNumSamples(r.pending)
-	r.dest.SetPts(r.pts)
-	r.pts += int64(r.pending)
+	r.stamp(r.dest, r.pending)
 	err := fn(r.dest)
 	r.pending = 0
 	r.dest.SetNumSamples(r.frameSize)
@@ -472,8 +476,7 @@ func (r *audioResampler) accumulate(n int, fn func(*frame.AudioFrame) error) err
 		off += take
 
 		if r.pending == r.frameSize {
-			r.dest.SetPts(r.pts)
-			r.pts += int64(r.pending)
+			r.stamp(r.dest, r.pending)
 			if err := fn(r.dest); err != nil {
 				return err
 			}
