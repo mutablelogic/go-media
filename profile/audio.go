@@ -3,6 +3,7 @@ package profile
 import (
 	"encoding/json"
 	"errors"
+	"math"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -203,7 +204,7 @@ func (r *AudioProfileMeta) set(name string, value any) error {
 		// Set the option value
 		switch name {
 		case OptionAudioBitrate:
-			r.Bitrate = types.Ptr(value.(uint64))
+			r.Bitrate, err = optionUint(name, value, math.MaxInt64)
 		case OptionAudioProfile:
 			// Codecs that expose "profile" only as their own private string
 			// option (rather than the generic AVCodecParameters.profile
@@ -211,18 +212,21 @@ func (r *AudioProfileMeta) set(name string, value any) error {
 			// those, defer to the codec's own option dict instead of the
 			// dedicated numeric field.
 			if len(r.codec.Profiles()) > 0 {
-				r.Profile = types.Ptr(value.(string))
+				r.Profile, err = optionString(name, value)
 			} else {
 				opts[name] = value
 			}
 		case OptionSampleRate:
-			r.SampleRate = types.Ptr(value.(uint64))
+			r.SampleRate, err = optionUint(name, value, math.MaxInt32)
 		case OptionSampleFormat:
-			r.SampleFormat = types.Ptr(value.(string))
+			r.SampleFormat, err = optionString(name, value)
 		case OptionChannelLayout:
-			r.ChannelLayout = types.Ptr(value.(string))
+			r.ChannelLayout, err = optionString(name, value)
 		default:
 			opts[name] = value
+		}
+		if err != nil {
+			return err
 		}
 	}
 

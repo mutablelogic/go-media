@@ -193,6 +193,36 @@ func optionValueEqual(a, b any) bool {
 	return a == b
 }
 
+// optionUint returns a number of any type as the value of an option which is a
+// whole number, and is from zero to a maximum
+func optionUint(name string, value any, maximum int64) (*uint64, error) {
+	// The largest int64 isn't a float64, which rounds it up to one more
+	v, ok := numericValue(value)
+	if !ok || v < 0 || v >= math.MaxInt64 || v > float64(maximum) || v != math.Trunc(v) {
+		return nil, gomedia.ErrBadParameter.Withf("option %q must be a whole number, up to %d, not %v", name, maximum, value)
+	}
+	return types.Ptr(uint64(v)), nil
+}
+
+// optionFloat returns a number of any type, which is more than zero, as an
+// option's value
+func optionFloat(name string, value any) (*float64, error) {
+	v, ok := numericValue(value)
+	if !ok || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return nil, gomedia.ErrBadParameter.Withf("option %q must be a number more than zero, not %v", name, value)
+	}
+	return types.Ptr(v), nil
+}
+
+// optionString returns text as an option's value
+func optionString(name string, value any) (*string, error) {
+	v, ok := value.(string)
+	if !ok {
+		return nil, gomedia.ErrBadParameter.Withf("option %q must be a string, not %v", name, value)
+	}
+	return types.Ptr(v), nil
+}
+
 func numericValue(value any) (float64, bool) {
 	switch v := value.(type) {
 	case int:

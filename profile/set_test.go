@@ -1,6 +1,7 @@
 package profile_test
 
 import (
+	"math"
 	"testing"
 
 	// Packages
@@ -64,4 +65,58 @@ func TestAudioProfile_SetError(t *testing.T) {
 	require.NoError(t, p.Set(profile.OptionSampleRate, nil))
 	assert.Zero(t, p.Par().SampleRate())
 	assert.Nil(t, p.TimeBase())
+}
+
+// Numbers are of any type, and a value of the wrong type is an error
+func TestProfile_SetTypes(t *testing.T) {
+	video, err := profile.NewVideoProfile("mpeg4")
+	require.NoError(t, err)
+	audio, err := profile.NewAudioProfile("aac")
+	require.NoError(t, err)
+	defer audio.Release()
+
+	for _, value := range []any{64, int32(64), int64(64), uint(64), uint64(64), float32(64), float64(64)} {
+		require.NoError(t, video.Set(profile.OptionWidth, value), "%T", value)
+		assert.Equal(t, 64, video.Par().Width(), "%T", value)
+		require.NoError(t, video.Set(profile.OptionVideoBitrate, value), "%T", value)
+		assert.EqualValues(t, 64, video.Par().BitRate(), "%T", value)
+		require.NoError(t, video.Set(profile.OptionFrameRate, value), "%T", value)
+		assert.Equal(t, ff.AVUtil_rational(1, 64), *video.TimeBase(), "%T", value)
+		require.NoError(t, audio.Set(profile.OptionAudioBitrate, value), "%T", value)
+		assert.EqualValues(t, 64, audio.Par().BitRate(), "%T", value)
+	}
+	require.NoError(t, audio.Set(profile.OptionSampleRate, 48000))
+	assert.Equal(t, 48000, audio.Par().SampleRate())
+
+	for _, value := range []any{-1, 1.5, math.NaN(), math.Inf(1), "64", true, []int{64}} {
+		assert.Error(t, video.Set(profile.OptionWidth, value), "%v", value)
+		assert.Error(t, video.Set(profile.OptionVideoBitrate, value), "%v", value)
+		assert.Error(t, audio.Set(profile.OptionAudioBitrate, value), "%v", value)
+		assert.Error(t, audio.Set(profile.OptionSampleRate, value), "%v", value)
+	}
+
+	// A number which is too large isn't another number
+	for _, value := range []any{uint64(1<<32 + 64), int64(1 << 31), uint64(math.MaxUint64)} {
+		assert.Error(t, video.Set(profile.OptionWidth, value), "%v", value)
+		assert.Error(t, video.Set(profile.OptionHeight, value), "%v", value)
+		assert.Error(t, audio.Set(profile.OptionSampleRate, value), "%v", value)
+	}
+	for _, value := range []any{int64(math.MaxInt64), uint64(1 << 63), uint64(math.MaxUint64)} {
+		assert.Error(t, video.Set(profile.OptionVideoBitrate, value), "%v", value)
+		assert.Error(t, audio.Set(profile.OptionAudioBitrate, value), "%v", value)
+	}
+	for _, value := range []any{-25, 0, -0.5, math.NaN(), math.Inf(1), "25", true} {
+		assert.Error(t, video.Set(profile.OptionFrameRate, value), "%v", value)
+	}
+	assert.Equal(t, ff.AVUtil_rational(1, 64), *video.TimeBase())
+	for _, name := range []string{
+		profile.OptionPixelFormat, profile.OptionSampleAspectRatio, profile.OptionColorSpace, profile.OptionVideoProfile,
+	} {
+		assert.Error(t, video.Set(name, 1000), name)
+	}
+	for _, name := range []string{profile.OptionSampleFormat, profile.OptionChannelLayout, profile.OptionAudioProfile} {
+		assert.Error(t, audio.Set(name, 1000), name)
+	}
+	assert.Equal(t, 64, video.Par().Width())
+	assert.Equal(t, 48000, audio.Par().SampleRate())
 }
