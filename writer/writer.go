@@ -2,6 +2,8 @@ package writer
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +11,9 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -508,6 +512,15 @@ func (writer *Writer) open() (*Writer, error) {
 	// the container, so neither belongs in the metadata dict)
 	var chapters []gomedia.Chapter
 	for _, entry := range writer.metadata {
+		// Ogg has artwork as a tag
+		if entry.Key() == gomedia.MetaArtwork && isOgg(writer.output.Output()) {
+			if err := writer.addOggPicture(entry.Bytes()); err != nil {
+				ff.AVUtil_dict_free(metadata)
+				return nil, errors.Join(err, writer.close())
+			}
+			continue
+		}
+
 		// Add artwork streams
 		if entry.Key() == gomedia.MetaArtwork {
 			// Create stream
@@ -555,6 +568,14 @@ func (writer *Writer) open() (*Writer, error) {
 
 		// Set dictionary entry, replacing one with the same key
 		if err := ff.AVUtil_dict_set(metadata, entry.Key(), entry.Value(), ff.AV_DICT_NONE); err != nil {
+			ff.AVUtil_dict_free(metadata)
+			return nil, errors.Join(err, writer.close())
+		}
+	}
+
+	// A stream which is copied from another format may have tags of its own
+	if isOgg(writer.output.Output()) {
+		if err := writer.setOggTags(metadata); err != nil {
 			ff.AVUtil_dict_free(metadata)
 			return nil, errors.Join(err, writer.close())
 		}
@@ -721,6 +742,9 @@ func (w *Writer) copyStream(id int, source *profile.StreamProfile) error {
 	// The stream owns its tags
 	tags := ff.AVUtil_dict_alloc()
 	for _, tag := range source.Metadata() {
+		if isOgg(format) && slices.Contains(containerTags, strings.ToLower(tag.Key())) {
+			continue
+		}
 		if err := ff.AVUtil_dict_set(tags, tag.Key(), tag.Value(), ff.AV_DICT_NONE); err != nil {
 			ff.AVUtil_dict_free(tags)
 			return err
@@ -771,6 +795,90 @@ func dictFromOpts(raw json.RawMessage) (*ff.AVDictionary, error) {
 	}
 
 	return dict, nil
+}
+
+// oggPicture is the Ogg tag which artwork is in
+const oggPicture = "METADATA_BLOCK_PICTURE"
+
+// isOgg returns whether a format is Ogg, or one of those which are the same with
+// another extension
+func isOgg(format *ff.AVOutputFormat) bool {
+	return slices.Contains([]string{"ogg", "oga", "ogv", "opus", "spx"}, format.Name())
+}
+
+// containerTags are the tags of a stream which other formats write themselves, and
+// which would be the file's in Ogg
+var containerTags = []string{"duration", "encoder", "handler_name", "vendor_id"}
+
+// oggStream returns the stream whose tags are those of an Ogg file, which is its
+// first audio stream, or its first stream when there's none
+func (w *Writer) oggStream() *ff.AVStream {
+	streams := w.output.Streams()
+	if i := slices.IndexFunc(streams, func(s *ff.AVStream) bool {
+		return s.CodecPar().CodecType() == ff.AVMEDIA_TYPE_AUDIO
+	}); i >= 0 {
+		return streams[i]
+	} else if len(streams) > 0 {
+		return streams[0]
+	}
+	return nil
+}
+
+// setOggTags sets the tags of an Ogg file, in place of any the stream has with the
+// same keys, which FFmpeg would otherwise keep
+func (w *Writer) setOggTags(metadata *ff.AVDictionary) error {
+	stream := w.oggStream()
+	if stream == nil {
+		return nil
+	}
+	tags := stream.Metadata()
+	for _, tag := range ff.AVUtil_dict_entries(metadata) {
+		if err := ff.AVUtil_dict_set(tags, tag.Key(), tag.Value(), ff.AV_DICT_NONE); err != nil {
+			return err
+		}
+	}
+	stream.SetMetadata(tags)
+	return nil
+}
+
+// addOggPicture adds artwork to an Ogg file, as a tag of only one stream. FFmpeg
+// gives the file's own tags to every stream, which would repeat it.
+func (w *Writer) addOggPicture(data []byte) error {
+	picture, err := flacPicture(data)
+	if err != nil {
+		return err
+	}
+	stream := w.oggStream()
+	if stream == nil {
+		return gomedia.ErrBadParameter.With("artwork in Ogg needs a stream")
+	}
+	tags := stream.Metadata()
+	if err := ff.AVUtil_dict_set(tags, oggPicture, picture, ff.AV_DICT_MULTIKEY); err != nil {
+		return err
+	}
+	stream.SetMetadata(tags)
+	return nil
+}
+
+// flacPicture returns an image as FLAC's picture block, in base64, which is the
+// value of the tag for a front cover in Ogg
+func flacPicture(data []byte) (string, error) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return "", gomedia.ErrBadParameter.Withf("failed to decode artwork image: %w", err)
+	}
+	const frontCover = 3
+	mimetype := http.DetectContentType(data)
+	block := binary.BigEndian.AppendUint32(nil, frontCover)
+	block = binary.BigEndian.AppendUint32(block, uint32(len(mimetype)))
+	block = append(block, mimetype...)
+
+	// No description, then the size, and the depth and number of colors, which
+	// are zero when they aren't known
+	for _, v := range []int{0, config.Width, config.Height, 0, 0, len(data)} {
+		block = binary.BigEndian.AppendUint32(block, uint32(v))
+	}
+	return base64.StdEncoding.EncodeToString(append(block, data...)), nil
 }
 
 // Detect codec ID from image data using content type detection

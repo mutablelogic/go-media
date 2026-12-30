@@ -156,7 +156,65 @@ func (r *Reader) open() (*Reader, error) {
 	}
 
 	// Return success
+	if err := r.moveTags(); err != nil {
+		return nil, errors.Join(err, r.Close())
+	}
 	return r, nil
+}
+
+// moveTags makes the tags of an Ogg file, which are those of its streams, the
+// file's, as they are for other formats. They're the first audio stream's, or the
+// first stream's when there's none, without its language. A tag of another stream
+// which is the same is removed, and one which isn't is still the stream's.
+func (r *Reader) moveTags() error {
+	if format := r.input.Input(); format == nil || format.Name() != "ogg" {
+		return nil
+	}
+	var from *ff.AVStream
+	for _, stream := range r.input.Streams() {
+		if stream.Disposition().Is(ff.AV_DISPOSITION_ATTACHED_PIC) {
+			continue
+		}
+		audio := stream.CodecPar().CodecType() == ff.AVMEDIA_TYPE_AUDIO
+		if audio || from == nil {
+			from = stream
+		}
+		if audio {
+			break
+		}
+	}
+	if from == nil {
+		return nil
+	}
+
+	tags := r.input.Metadata()
+	for _, tag := range ff.AVUtil_dict_entries(from.Metadata()) {
+		if strings.EqualFold(tag.Key(), "language") {
+			continue
+		}
+		if err := ff.AVUtil_dict_set(tags, tag.Key(), tag.Value(), ff.AV_DICT_NONE); err != nil {
+			return err
+		}
+	}
+	r.input.SetMetadata(tags)
+	moved := make(map[string]string)
+	for _, tag := range ff.AVUtil_dict_entries(tags) {
+		moved[tag.Key()] = tag.Value()
+	}
+	for _, stream := range r.input.Streams() {
+		tags := stream.Metadata()
+		for key, value := range moved {
+			tag := ff.AVUtil_dict_get(tags, key, nil, ff.AV_DICT_NONE)
+			if tag == nil || tag.Value() != value {
+				continue
+			}
+			if _, err := ff.AVUtil_dict_delete(tags, key); err != nil {
+				return err
+			}
+		}
+		stream.SetMetadata(tags)
+	}
+	return nil
 }
 
 // Close the reader
