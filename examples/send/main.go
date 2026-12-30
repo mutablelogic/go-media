@@ -71,6 +71,7 @@ func run() error {
 	// Wait until each packet is due, from when the first one was sent
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
 	var start time.Time
 	var first time.Duration
 	err = r.Decode(ctx, func(p *reader.Packet) error {

@@ -110,7 +110,9 @@ live-overlay out.mp4 avfoundation 1: avfoundation 0:0         # macOS
 ```
 
 - SRT needs FFmpeg built with `libsrt`
-- `receive` ends when nothing arrives for `-timeout`, as UDP has no end
+- `receive` ends when nothing arrives for `-timeout`, as UDP has no end. It carries on when a sender
+  restarts
+- The first Ctrl-C completes the output, and may wait for the input. A second ends the program
 - `send` can't be stopped with Ctrl-C while it connects to a server which doesn't answer
 - `hls` and `live-overlay` use `libx264` too
 

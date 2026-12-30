@@ -44,13 +44,16 @@ func run() error {
 	if flag.NArg() != 2 {
 		return errors.New("usage: hls [-format avfoundation] [-codec libx264] <file or device> <folder>")
 	}
-	r, err := reader.Open(flag.Arg(0), reader.WithInput(*format))
+	r, err := reader.Open(flag.Arg(0), reader.WithInput(*format), reader.WithContinuous())
 	if err != nil {
 		return err
 	}
 	_, video := r.FirstStream(profile.Video)
 	_, audio := r.FirstStream(profile.Audio)
-	file := r.Duration() > 0
+
+	// The duration of some files isn't known, nor that of a live stream
+	remote := strings.Contains(flag.Arg(0), "://") && !strings.HasPrefix(flag.Arg(0), "file://")
+	file := r.Duration() > 0 || (!remote && !r.IsDevice())
 	g := graph.New()
 	defer g.Close()
 	if _, err := g.AddSource("in", r); err != nil {
@@ -112,6 +115,7 @@ func run() error {
 	// Ctrl-C ends the playlist, so players know there's no more
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
 	if err := g.Run(ctx); err != ctx.Err() {
 		return err
 	}

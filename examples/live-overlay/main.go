@@ -77,7 +77,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if _, err := g.AddTarget("out", w, graph.WithProfile(video)); err != nil {
+
+	// The sound ends when the picture does
+	if _, err := g.AddTarget("out", w, graph.WithProfile(video), graph.WithShortest()); err != nil {
 		return errors.Join(err, w.Close())
 	}
 
@@ -94,6 +96,7 @@ func run() error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
 	if *length > 0 {
 		ctx, cancel = context.WithTimeout(ctx, *length)
 		defer cancel()
@@ -110,7 +113,7 @@ func open(format, address string) (*reader.Reader, error) {
 	if format == "-" {
 		format = ""
 	}
-	r, err := reader.Open(address, reader.WithInput(format))
+	r, err := reader.Open(address, reader.WithInput(format), reader.WithContinuous())
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", address, err)
 	}

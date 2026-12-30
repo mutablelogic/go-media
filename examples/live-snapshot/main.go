@@ -39,7 +39,9 @@ func run() error {
 	if flag.NArg() != 2 {
 		return errors.New("usage: live-snapshot [-format avfoundation] [-every 1s] <URL or device> <picture.jpg>")
 	}
-	r, err := reader.Open(flag.Arg(0), reader.WithInput(*format))
+
+	// A sender which restarts has earlier timestamps
+	r, err := reader.Open(flag.Arg(0), reader.WithInput(*format), reader.WithContinuous())
 	if err != nil {
 		return err
 	}
@@ -68,6 +70,7 @@ func run() error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	context.AfterFunc(ctx, cancel) // A second Ctrl-C ends the program
 	if err := g.Run(ctx); err != ctx.Err() {
 		return err
 	}

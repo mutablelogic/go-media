@@ -399,6 +399,72 @@ func Test_HLS(t *testing.T) {
 	assert.Equal(t, 3, strings.Count(string(playlist), "#EXTINF"), string(playlist))
 	assert.Contains(t, string(playlist), "#EXT-X-ENDLIST")
 	check(t, filepath.Join(dir, "index0.ts"), 2*time.Second, "mpeg4", "aac")
+
+	// A file whose duration isn't known isn't live, so it's read at its own speed
+	raw := filepath.Join(t.TempDir(), "sample.h264")
+	run(t, "remux", media+"sample.mp4", raw)
+	r := open(t, raw)
+	assert.Zero(t, r.Duration())
+	require.NoError(t, r.Close())
+	start := time.Now()
+	run(t, "hls", "-codec", "mpeg4", raw, t.TempDir())
+	assert.Greater(t, time.Since(start), 4*time.Second)
+}
+
+// restarted returns the path of an MPEG-TS stream whose sender restarted, so its
+// timestamps go back to the start
+func restarted(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	run(t, "remux", media+"sample.mp4", filepath.Join(dir, "a.ts"))
+	data, err := os.ReadFile(filepath.Join(dir, "a.ts"))
+	require.NoError(t, err)
+	path := filepath.Join(dir, "b.ts")
+	require.NoError(t, os.WriteFile(path, append(slices.Clone(data), data...), 0o600))
+	return path
+}
+
+func Test_Receive_restart(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "a.mp4")
+	run(t, "receive", restarted(t), path)
+	check(t, path, 10600*time.Millisecond, "h264", "aac")
+}
+
+// When a sender goes quiet, the first Ctrl-C waits for it, and the second ends the
+// program
+func Test_LiveSnapshot_interrupt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a program can't be sent an interrupt")
+	}
+	t.Parallel()
+	data, err := os.ReadFile(restarted(t))
+	require.NoError(t, err)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			defer conn.Close()
+			_, _ = conn.Write(data)
+			<-t.Context().Done()
+		}
+	}()
+	path := filepath.Join(t.TempDir(), "picture.jpg")
+	cmd := command(t, "live-snapshot", "tcp://"+listener.Addr().String(), path)
+	require.NoError(t, cmd.Start())
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	require.Eventually(t, func() bool { _, err := os.Stat(path); return err == nil }, 20*time.Second, 50*time.Millisecond)
+	time.Sleep(3 * time.Second) // Until it has read everything
+	require.NoError(t, cmd.Process.Signal(os.Interrupt))
+	time.Sleep(500 * time.Millisecond)
+	_ = cmd.Process.Signal(os.Interrupt)
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Error("it's still running")
+	}
 }
 
 func Test_LiveSpeech(t *testing.T) {
@@ -425,6 +491,14 @@ func Test_LiveOverlay(t *testing.T) {
 	defer r.Close()
 	assert.Len(t, r.Streams(), 2)
 	assert.Greater(t, r.Duration(), time.Second)
+
+	// It ends when the picture behind does, although the camera's sound doesn't
+	path = filepath.Join(t.TempDir(), "short.mp4")
+	run(t, "live-overlay", "-codec", "mpeg4", "-length", "20s", path,
+		"lavfi", "testsrc2=s=1280x720:d=1,realtime", "lavfi", "smptebars=s=640x480,realtime[out0];sine,arealtime[out1]")
+	short := open(t, path)
+	defer short.Close()
+	assert.Less(t, short.Duration(), 3*time.Second)
 }
 
 func Test_SplitSilence(t *testing.T) {

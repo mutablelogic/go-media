@@ -63,6 +63,9 @@ func run() error {
 		option = "timeout" // UDP has its own
 	}
 	input := []reader.Opt{reader.WithInput("", fmt.Sprintf("%s=%d", option, timeout.Microseconds()))}
+
+	// The recording carries on when a sender restarts, with earlier timestamps
+	input = append(input, reader.WithContinuous())
 	if *listen && strings.HasPrefix(flag.Arg(0), "srt:") {
 		input = append(input, reader.WithInput("", "mode=listener"))
 	} else if *listen {
