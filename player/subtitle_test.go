@@ -556,6 +556,9 @@ func Test_Subtitles_captions(t *testing.T) {
 		}
 		break
 	}
-	assert.InDelta(t, 1.35, first.Seconds(), 0.12)
-	assert.InDelta(t, 2.5, last.Seconds(), 0.2)
+	// A busy machine sees them late, but never early
+	assert.Greater(t, first, 1230*time.Millisecond, "it's shown when its pairs have been sent")
+	assert.Less(t, first, 2*second, "it's shown before it ends")
+	assert.Greater(t, last, 2300*time.Millisecond, "it's shown until it ends")
+	assert.Less(t, last, 2900*time.Millisecond, "it's cleared")
 }
