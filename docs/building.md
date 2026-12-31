@@ -102,6 +102,9 @@ make test-examples    # Build the examples, and run those which need no hardware
 make test-linkcheck   # Run a program which is linked with every library
 ```
 
+`make test` leaves out `sys/sdl3`, which needs SDL to be installed: run `go test ./sys/sdl3`. The tests use neither the
+screen nor the speakers. `go build ./...` in this module needs SDL too.
+
 ## Library Images
 
 Each release publishes images of the libraries go-media links with, for amd64 and arm64,
