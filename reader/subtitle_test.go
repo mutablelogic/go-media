@@ -1,7 +1,10 @@
 package reader_test
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	// Packages
@@ -12,7 +15,7 @@ import (
 	require "github.com/stretchr/testify/require"
 )
 
-// A subtitle which can't be decoded is skipped, and the others have their styles
+// Subtitles which can't be decoded are skipped, however many, and the others have their styles
 func Test_Decode_subtitles(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "text.mp4")
 	out, err := ff.AVFormat_alloc_output(path, nil)
@@ -23,7 +26,8 @@ func Test_Decode_subtitles(t *testing.T) {
 	stream.SetTimeBase(ff.AVUtil_rational(1, 1000))
 	require.NoError(t, ff.AVFormat_open_output(out, path))
 	require.NoError(t, ff.AVFormat_write_header(out, nil))
-	for i, data := range []string{"\x00\x03one", "\x00", "\x00\x05three"} {
+	texts := append([]string{"\x00\x03one"}, slices.Repeat([]string{"\x00"}, 150)...)
+	for i, data := range append(texts, "\x00\x05three", "\x00\x03end") {
 		packet := ff.AVCodec_packet_alloc()
 		require.NoError(t, ff.AVCodec_packet_from_data(packet, []byte(data)))
 		packet.SetPts(int64(i) * 1000)
@@ -51,7 +55,42 @@ func Test_Decode_subtitles(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, decoder.Add(0))
 	require.NoError(t, r.Decode(t.Context(), nil, decoder))
-	require.Len(t, got, 2)
+	require.GreaterOrEqual(t, len(got), 2)
 	assert.Contains(t, got[0], "one")
 	assert.Contains(t, got[1], "three")
+}
+
+// A closed caption is shown when the last of its characters has been sent, two of which
+// are with each frame
+func Test_Decode_captions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "text.scc")
+	const data = "Scenarist_SCC V1.0\n\n00:00:01:00\t9420 9420 94ae 94ae 9470 9470 c8e5 ecec ef80 942f 942f\n\n00:00:03:00\t942c 942c\n"
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	const shown, cleared = 1.3, 3.0
+	for _, opts := range [][]string{nil, {"real_time=1"}} {
+		r, err := reader.Open(t.Context(), path)
+		require.NoError(t, err)
+		defer r.Close()
+		found := false
+		decoder, err := reader.NewDecoder(func(f frame.Frame) error {
+			subtitle := f.(*frame.SubtitleFrame)
+			at, ok := subtitle.Time()
+			require.True(t, ok)
+			for _, rect := range subtitle.Rects() {
+				if strings.Contains(rect.Text(), "Hello") {
+					found = true
+					assert.InDelta(t, shown, at.Seconds(), 0.04)
+					if d, ok := subtitle.Duration(); opts == nil {
+						assert.True(t, ok)
+						assert.InDelta(t, cleared, (at + d).Seconds(), 0.04)
+					}
+				}
+			}
+			return nil
+		})
+		require.NoError(t, err)
+		require.NoError(t, decoder.Add(0, opts...))
+		require.NoError(t, r.Decode(t.Context(), nil, decoder))
+		assert.True(t, found, "%v", opts)
+	}
 }

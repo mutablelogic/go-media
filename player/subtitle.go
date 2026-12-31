@@ -35,10 +35,11 @@ type subtitles struct {
 // track is one stream of subtitles
 type track struct {
 	header string        // the styles of its text
-	texts  []text        // which have an end, and can be shown together
+	texts  []numbered    // which have an end, and can be shown together
 	have   map[text]bool // those there are, as they're read again after a seek
 
 	captions []*caption // in order
+	latest   *caption   // the last which was read
 	size     int        // bytes of captions
 }
 
@@ -46,6 +47,12 @@ type track struct {
 type text struct {
 	start, end time.Duration
 	line       string
+}
+
+// numbered is a text with its number, by which libass orders those which overlap
+type numbered struct {
+	text
+	number string
 }
 
 // caption is a subtitle's pictures, or its text when that has no end. It's shown until the
@@ -69,6 +76,9 @@ type bitmap struct {
 
 // NoSubtitles is for SetSubtitles to not show any
 const NoSubtitles = -1
+
+// plainText escapes text which isn't ASS
+var plainText = strings.NewReplacer("\\", "\\\u2060", "{", "\\{{}", "\r\n", "\\N", "\n", "\\N")
 
 const (
 	// The end of a subtitle which is shown until the next one
@@ -201,7 +211,7 @@ func (s *subtitles) add(f *frame.SubtitleFrame, start, pos time.Duration) error 
 	}
 	c := &caption{start: at, end: end}
 	c.width, c.height = f.Size()
-	var lines []string
+	var lines []numbered
 	for _, rect := range f.Rects() {
 		switch rect.Type() {
 		case ff.SUBTITLE_BITMAP:
@@ -211,11 +221,17 @@ func (s *subtitles) add(f *frame.SubtitleFrame, start, pos time.Duration) error 
 				c.rects = append(c.rects, b)
 			}
 		case ff.SUBTITLE_ASS:
-			// Without its number, which starts again after a seek
-			if _, line, ok := strings.Cut(rect.Text(), ","); ok {
-				lines = append(lines, line)
+			if number, line, ok := strings.Cut(rect.Text(), ","); ok {
+				lines = append(lines, numbered{text{at, end, line}, number})
 			}
+		case ff.SUBTITLE_TEXT:
+			lines = append(lines, numbered{text{at, end, "0,Default,,0,0,0,," + plainText.Replace(rect.Text())}, "0"})
 		}
+	}
+
+	if len(lines) > 0 && f.EndDisplayTime() <= f.StartDisplayTime() {
+		// Unlike one which is until the next, it has an end, so it isn't shown
+		return nil
 	}
 
 	s.mu.Lock()
@@ -226,10 +242,10 @@ func (s *subtitles) add(f *frame.SubtitleFrame, start, pos time.Duration) error 
 	}
 	if len(lines) > 0 && end == noEnd {
 		// Closed captions are changed as they're read, so it's the last which counts
-		c.line = lines[len(lines)-1]
+		c.line = lines[len(lines)-1].line
 	} else {
 		for _, line := range lines {
-			t.addText(text{start: at, end: end, line: line})
+			t.addText(line)
 		}
 	}
 	if len(lines) == 0 || end == noEnd || len(t.captions) > 0 {
@@ -239,9 +255,22 @@ func (s *subtitles) add(f *frame.SubtitleFrame, start, pos time.Duration) error 
 	return nil
 }
 
-func (t *track) addText(v text) {
-	if !t.have[v] {
-		t.have[v] = true
+// sought is called when a reader goes elsewhere, having read as far as end. What clears a
+// stream's last caption may not have been read, so that isn't shown after there.
+func (s *subtitles) sought(end time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for stream, t := range s.tracks {
+		if stream >= 0 && t.latest != nil {
+			t.latest.end = min(t.latest.end, max(end, t.latest.start))
+			t.latest = nil
+		}
+	}
+}
+
+func (t *track) addText(v numbered) {
+	if !t.have[v.text] {
+		t.have[v.text] = true
 		t.texts = append(t.texts, v)
 	}
 }
@@ -254,6 +283,7 @@ func (t *track) addCaption(c *caption, pos time.Duration) {
 	} else {
 		t.captions = slices.Insert(t.captions, i, c)
 	}
+	t.latest = c
 	t.size += c.size()
 	for t.size > maxCaptionSize && len(t.captions) > 1 && t.captions[1].start <= pos {
 		t.size -= t.captions[0].size()

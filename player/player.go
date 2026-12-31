@@ -309,8 +309,8 @@ func (p *Player) Subtitles() int {
 }
 
 // LoadSubtitles reads all the subtitles of another reader, such as of an SRT file, and
-// shows them over what's playing, or is played next. Their times are from its start. It
-// returns what SetSubtitles shows them again by. The reader can then be closed.
+// shows them over what's playing, or is played next. Their times are from the start of its
+// video or sound, when it has any, and otherwise from zero. It returns what SetSubtitles shows them again by. The reader can then be closed.
 func (p *Player) LoadSubtitles(ctx context.Context, r *reader.Reader) (int, error) {
 	if r == nil {
 		return NoSubtitles, gomedia.ErrBadParameter.With("the reader is nil")
@@ -319,16 +319,22 @@ func (p *Player) LoadSubtitles(ctx context.Context, r *reader.Reader) (int, erro
 	if !exists {
 		return NoSubtitles, gomedia.ErrNotFound.With("there are no subtitles")
 	}
-	p.mu.Lock()
-	subs := p.subs
-	p.mu.Unlock()
+	var start time.Duration
+	first := true
+	for i, prof := range r.Streams() {
+		if kind := prof.Type(); (kind == profile.Video || kind == profile.Audio) && r.HasStartTime(i) {
+			if at := r.StartTime(i); first || at < start {
+				start, first = at, false
+			}
+		}
+	}
 
-	// It's added to once it's all been read
+	// They're added once they've all been read, to what's playing by then
 	from := newSubtitles()
 	from.play([]int{stream}, NoSubtitles, NoSubtitles, fontsOf(r))
 	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
 		if f, ok := f.(*frame.SubtitleFrame); ok {
-			return from.add(f, 0, 0)
+			return from.add(f, start, 0)
 		}
 		return nil
 	})
@@ -339,8 +345,10 @@ func (p *Player) LoadSubtitles(ctx context.Context, r *reader.Reader) (int, erro
 	} else if err := r.Decode(ctx, nil, decoder); err != nil {
 		return NoSubtitles, err
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	defer p.wake()
-	return subs.load(from, stream), nil
+	return p.subs.load(from, stream), nil
 }
 
 // SetFullscreen makes the window fill the display, or goes back, when the system allows
@@ -743,6 +751,10 @@ func (p *Player) decode(ctx context.Context, r *reader.Reader, u *run) error {
 		err := r.Seek(ctx, by, at)
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if err == nil {
+			u.subs.sought(max(u.pictureEnd, u.soundEnd))
+			u.pictureEnd, u.soundEnd = d, d
 		}
 		// It goes on from where it was when it can't
 		u.sought(d, err == nil)

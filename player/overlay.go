@@ -208,18 +208,21 @@ func (l layout) place(width, height int, box image.Rectangle) sdl.SDL_FRect {
 	width, height = max(width, box.Max.X), max(height, box.Max.Y)
 	x, y := l.video.W/float32(width), l.video.H/float32(height)
 
-	// The black bars of a film may have been cut off, after the subtitles were made
-	top := l.video.Y
+	// The black bars of a film, or beside it, may have been cut off after the subtitles
+	// were made
+	left, top := l.video.X, l.video.Y
 	if height > maxSDHeight && math.Abs(float64(x/y)-1) > 0.01 {
-		y = x
+		x, y = max(x, y), max(x, y)
+		left += (l.video.W - float32(width)*x) / 2
 		top += (l.video.H - float32(height)*y) / 2
 	}
 	dst := sdl.SDL_FRect{
-		X: l.video.X + float32(box.Min.X)*x, Y: top + float32(box.Min.Y)*y,
+		X: left + float32(box.Min.X)*x, Y: top + float32(box.Min.Y)*y,
 		W: float32(box.Dx()) * x, H: float32(box.Dy()) * y,
 	}
 
 	// The window may not have the bars
+	dst.X = max(0, min(dst.X, float32(l.width)-dst.W))
 	dst.Y = max(0, min(dst.Y, float32(l.height)-dst.H))
 	return dst
 }
@@ -261,7 +264,12 @@ func (o *overlay) lines(s *subtitles, t *track) (*lines, error) {
 	}
 	for ; l.added < len(t.texts); l.added++ {
 		v := t.texts[l.added]
-		ass.Ass_process_chunk(l.track, fmt.Sprint(l.added, ",", v.line), v.start, v.end-v.start)
+		number := v.number
+		if l.plain {
+			// The decoder's start again after a seek
+			number = fmt.Sprint(l.added)
+		}
+		ass.Ass_process_chunk(l.track, number+","+v.line, v.start, v.end-v.start)
 	}
 	return l, nil
 }

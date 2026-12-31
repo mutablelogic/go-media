@@ -75,6 +75,10 @@ func (p *Player) AddSubtitles(f *frame.SubtitleFrame, start time.Duration) error
 	return p.subs.add(f, start, 0)
 }
 
+// Sought is when a reader goes elsewhere, and Forget is when what's playing ends
+func (p *Player) Sought(end time.Duration) { p.subs.sought(end) }
+func (p *Player) Forget()                  { p.subs = newSubtitles() }
+
 // Do calls a function on the main thread while it's playing
 func (p *Player) Do(fn func()) {
 	p.mu.Lock()

@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -197,6 +200,7 @@ func Test_Subtitles_pictures(t *testing.T) {
 	}{
 		{"same", 192, 108, 960, 540, image.Rect(300, 450, 660, 500)},
 		{"cut", 192, 80, 960, 400, image.Rect(300, 350, 660, 400)},
+		{"sides cut", 144, 108, 720, 540, image.Rect(180, 450, 540, 500)},
 		{"cut, with bars", 192, 80, 960, 540, image.Rect(300, 450, 660, 500)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -240,12 +244,12 @@ func Test_Subtitles_again(t *testing.T) {
 		defer f.Close()
 		require.NoError(t, p.AddSubtitles(f, 10*second))
 	}
-	add(11*second, "one", 0)
+	add(11*second, "one", math.MaxUint32)
 	require.NoError(t, p.SetSubtitles(3))
 	data, _ := drawn(t, p, 60*second, 640, 360)
 	one := box(data, 640)
 	require.False(t, one.Empty())
-	add(11*second, "one", 0)
+	add(11*second, "one", math.MaxUint32)
 	data, _ = drawn(t, p, 60*second, 640, 360)
 	assert.Equal(t, one, box(data, 640))
 	add(13*second, "", 0)
@@ -253,9 +257,86 @@ func Test_Subtitles_again(t *testing.T) {
 		data, _ := drawn(t, p, pos, 640, 360)
 		assert.Equal(t, shown, !box(data, 640).Empty(), pos)
 	}
-	add(11*second, "one", 0)
+	add(11*second, "one", math.MaxUint32)
 	data, _ = drawn(t, p, 3*second, 640, 360)
 	assert.True(t, box(data, 640).Empty())
+}
+
+// text adds an event to a stream
+func text(t *testing.T, p *player.Player, header, event string, start, end time.Duration) {
+	t.Helper()
+	sub := ff.NewSubtitle(start.Microseconds())
+	ms := uint32(math.MaxUint32)
+	if end != 0 {
+		ms = uint32((end - start).Milliseconds())
+	}
+	require.NoError(t, sub.SetASS(event, 0, ms))
+	f := frame.NewSubtitleFrame(3, sub)
+	defer f.Close()
+	f.SetHeader(header)
+	require.NoError(t, p.AddSubtitles(f, 0))
+}
+
+// Those which have no end are until the next, even when that's read later, and aren't shown
+// past what's been read
+func Test_Subtitles_order(t *testing.T) {
+	p := newPlayer(t)
+	black(t, p, 640, 360)
+	const event = "0,0,Default,,0,0,0,,"
+	shown := func(pos time.Duration) image.Rectangle {
+		data, _ := drawn(t, p, pos, 640, 360)
+		return box(data, 640)
+	}
+	text(t, p, "", event+"a", 10*second, 0)
+	require.NoError(t, p.SetSubtitles(3))
+	short := shown(10 * second)
+	require.False(t, short.Empty())
+	p.Sought(11 * second)
+	assert.True(t, shown(60*second).Empty(), "what's between hasn't been read")
+	assert.False(t, shown(10*second).Empty())
+	text(t, p, "", event+"long line", 65*second, 0)
+	p.Sought(66 * second)
+	text(t, p, "", event+"a", 10*second, 0)
+	text(t, p, "", event+"another line", 12*second, 0)
+	assert.Equal(t, short, shown(11*second))
+	assert.Greater(t, shown(13*second).Dx(), 2*short.Dx())
+
+	// One which ends as it starts isn't shown, and one from before the start is
+	p.Forget()
+	text(t, p, "", event+"never", second, second)
+	assert.Error(t, p.SetSubtitles(3))
+	text(t, p, "", event+"early", -second, 0)
+	require.NoError(t, p.SetSubtitles(3))
+	assert.False(t, shown(second).Empty())
+}
+
+// ASS which overlaps is drawn in the order of the script, not the one it's read in
+func Test_Subtitles_layers(t *testing.T) {
+	p := newPlayer(t)
+	black(t, p, 640, 360)
+	const square = `Top,,0,0,0,,{\an7\pos(0,0)\p1\c&H%s&}m 0 0 l 100 0 100 100 0 100`
+	header := styled[:strings.Index(styled, "Dialogue:")]
+	text(t, p, header, "7,0,"+fmt.Sprintf(square, "0000FF"), 9*second, 20*second)
+	text(t, p, header, "3,0,"+fmt.Sprintf(square, "00FF00"), 10*second, 20*second)
+	require.NoError(t, p.SetSubtitles(3))
+	data, _ := drawn(t, p, 11*second, 640, 360)
+	assert.Equal(t, []byte{255, 0, 0}, data[(50*640+50)*4:][:3])
+}
+
+// Text which isn't ASS is drawn as it is
+func Test_Subtitles_plain(t *testing.T) {
+	p := newPlayer(t)
+	black(t, p, 640, 360)
+	sub := ff.NewSubtitle(0)
+	require.NoError(t, sub.SetText("{one}\ntwo", 0, 1000))
+	f := frame.NewSubtitleFrame(3, sub)
+	defer f.Close()
+	require.NoError(t, p.AddSubtitles(f, 0))
+	require.NoError(t, p.SetSubtitles(3))
+	data, _ := drawn(t, p, 0, 640, 360)
+	b := box(data, 640)
+	assert.Greater(t, b.Dy(), 28, "two lines")
+	assert.Greater(t, b.Dx(), 40, "the braces aren't a style")
 }
 
 // The key shows the last which were shown, and with shift, each in turn
@@ -275,6 +356,12 @@ func Test_Subtitles_key(t *testing.T) {
 	p.Cycle()
 	assert.Equal(t, second, p.Subtitles())
 	assert.Equal(t, []int{player.NoSubtitles, player.NoSubtitles, second, first, second}, told)
+
+	// Those of a video are from when that starts
+	black(t, p, 320, 180)
+	load(t, p, movie(t, 10*time.Second))
+	data, _ := drawn(t, p, time.Second, 320, 180)
+	assert.False(t, box(data, 320).Empty())
 
 	_, err := p.LoadSubtitles(t.Context(), open(t, media+"sample.mp3"))
 	assert.ErrorIs(t, err, gomedia.ErrNotFound)
@@ -416,7 +503,7 @@ func Test_Subtitles_play(t *testing.T) {
 
 // Closed captions, which have no end until there's another, are shown from their start
 func Test_Subtitles_captions(t *testing.T) {
-	// "Hello" is shown at one second, and cleared at two and a half. The last isn't kept.
+	// "Hello" is shown once its eleven pairs have been sent, from one second, and cleared at two and a half. The last isn't kept.
 	captions := write(t, "text.scc", "Scenarist_SCC V1.0\n\n00:00:01:00\t9420 9420 94ae 94ae 9470 9470 c8e5 ecec ef80 942f 942f\n\n00:00:02:15\t942c 942c\n\n00:00:02:25\t942c 942c\n")
 	video := movie(t, 0)
 	path := filepath.Join(t.TempDir(), "captions.mov")
@@ -469,6 +556,6 @@ func Test_Subtitles_captions(t *testing.T) {
 		}
 		break
 	}
-	assert.InDelta(t, 1, first.Seconds(), 0.2)
+	assert.InDelta(t, 1.35, first.Seconds(), 0.12)
 	assert.InDelta(t, 2.5, last.Seconds(), 0.2)
 }

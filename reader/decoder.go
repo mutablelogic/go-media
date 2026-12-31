@@ -280,27 +280,30 @@ func (d *Decoder) decodeFrame(ctx *ff.AVCodecContext, stream int, packet *ff.AVP
 // decodeSubtitle handles the subtitle path: FFmpeg decodes subtitles via a
 // separate, legacy, non-streaming API (one packet in, at most one subtitle
 // out - no buffering, so unlike decodeFrame there is nothing to flush). A
-// packet which can't be decoded is skipped, as decodeFrame does, but for any
-// error, as the codecs don't agree on which is for invalid data.
+// packet which can't be decoded is skipped, however many there are, as the
+// ffmpeg command does, so damaged subtitles don't stop the video.
 func (d *Decoder) decodeSubtitle(ctx *ff.AVCodecContext, stream int, packet *ff.AVPacket) error {
 	if packet == nil {
 		// Subtitles don't support flushing
 		return nil
 	}
 
+	if ctx.CodecID() == ff.AV_CODEC_ID_EIA_608 {
+		return d.decodeCaptions(ctx, stream, packet)
+	}
+	return d.decodeText(ctx, stream, packet)
+}
+
+// decodeText decodes one packet of a subtitle stream
+func (d *Decoder) decodeText(ctx *ff.AVCodecContext, stream int, packet *ff.AVPacket) error {
 	sub, err := ff.AVCodec_decode_subtitle(ctx, packet)
 	if err != nil {
-		if d.skipInvalid(stream) {
-			return nil
-		}
-		return err
+		return nil
 	}
-	d.validPacket(stream)
 	if sub == nil {
 		// No subtitle produced from this packet
 		return nil
 	}
-
 	if ctx.CodecID() == ff.AV_CODEC_ID_EIA_608 && sub.EndDisplayTime() == math.MaxUint32 && packet.Pts() != int64(ff.AV_NOPTS_VALUE) {
 		// With its option real_time, a caption is shown from now, but FFmpeg gives it
 		// the time of the one before
@@ -315,6 +318,56 @@ func (d *Decoder) decodeSubtitle(ctx *ff.AVCodecContext, stream int, packet *ff.
 	err = d.fn(f)
 	f.Close()
 	return err
+}
+
+// decodeCaptions decodes a packet of closed captions, which has pairs of characters, each
+// of which is sent with a frame of video. A caption is shown when the last of its pairs
+// is, which can be a second after the first, but FFmpeg gives them all the time of the
+// first. So they're decoded one at a time, with their own times.
+func (d *Decoder) decodeCaptions(ctx *ff.AVCodecContext, stream int, packet *ff.AVPacket) error {
+	const size = 3 // its field, and then the two characters
+	data := packet.Bytes()
+
+	// A frame has a pair for each of two fields
+	var frames [][]byte
+	var count [2]int
+	for ; len(data) >= size; data = data[size:] {
+		kind := data[0] & 3
+		if kind > 1 {
+			continue // it isn't for this decoder
+		}
+		n := count[kind]
+		count[kind]++
+		if n == len(frames) {
+			frames = append(frames, nil)
+		}
+		frames[n] = append(frames[n], data[:size]...)
+	}
+	if len(frames) < 2 || packet.Pts() == int64(ff.AV_NOPTS_VALUE) {
+		return d.decodeText(ctx, stream, packet)
+	}
+
+	// They're sent before the next packet is
+	total := ff.AVUtil_rational_rescale_q(int64(len(frames)), ff.AVUtil_rational(1001, 30000), ctx.PktTimeBase())
+	if packet.Duration() > 0 {
+		total = min(total, packet.Duration())
+	}
+	part := ff.AVCodec_packet_alloc()
+	if part == nil {
+		return gomedia.ErrInternalError.With("failed to allocate packet")
+	}
+	defer ff.AVCodec_packet_free(part)
+	for i, pairs := range frames {
+		ff.AVCodec_packet_unref(part)
+		if err := ff.AVCodec_packet_from_data(part, pairs); err != nil {
+			return err
+		}
+		part.SetPts(packet.Pts() + total*int64(i)/int64(len(frames)))
+		if err := d.decodeText(ctx, stream, part); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // flush drains any frames buffered by every registered codec, at end of
