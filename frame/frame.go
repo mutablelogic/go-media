@@ -38,7 +38,9 @@ type VideoFrame struct{ mediaFrame }
 // SubtitleFrame is a decoded (or to-be-encoded) subtitle.
 type SubtitleFrame struct {
 	*ff.AVSubtitle
-	stream int
+	stream        int
+	header        string
+	width, height int
 }
 
 var (
@@ -105,6 +107,20 @@ func (f *SubtitleFrame) Stream() int { return f.stream }
 // SetStream reassigns the stream this frame is tagged as belonging to - see
 // mediaFrame.SetStream.
 func (f *SubtitleFrame) SetStream(stream int) { f.stream = stream }
+
+// Header returns the start of an ASS file, which has the styles of the subtitle's text,
+// or is empty when it isn't known, or it's a picture
+func (f *SubtitleFrame) Header() string { return f.header }
+
+// SetHeader sets the header, which a decoder does
+func (f *SubtitleFrame) SetHeader(header string) { f.header = header }
+
+// Size returns the size of the video which the positions of the subtitle's pictures are
+// in, or zeros when it isn't known
+func (f *SubtitleFrame) Size() (width, height int) { return f.width, f.height }
+
+// SetSize sets the size, which a decoder does
+func (f *SubtitleFrame) SetSize(width, height int) { f.width, f.height = width, height }
 
 // Time returns when the subtitle is shown, in its stream's own timestamps, which
 // may not start at zero, and whether it's known

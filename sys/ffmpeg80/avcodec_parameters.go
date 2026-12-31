@@ -415,6 +415,15 @@ func (ctx *AVCodecParameters) SetChromaLocation(location AVChromaLocation) {
 	ctx.chroma_location = C.enum_AVChromaLocation(location)
 }
 
+// ExtraData returns a copy of the extra data, such as a codec's headers or the contents
+// of an attachment, or nil when there is none
+func (ctx *AVCodecParameters) ExtraData() []byte {
+	if ctx.extradata == nil || ctx.extradata_size <= 0 {
+		return nil
+	}
+	return C.GoBytes(unsafe.Pointer(ctx.extradata), ctx.extradata_size)
+}
+
 // SetExtraData replaces the extra data, such as a codec's headers or the contents
 // of an attachment, with a copy
 func (ctx *AVCodecParameters) SetExtraData(data []byte) error {

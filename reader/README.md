@@ -77,6 +77,8 @@ An option can't have a space in it.
 - `Color` is a video stream's color, and its HDR10 metadata, which is also from the first picture when the
   file doesn't say
 - `LookAhead` finds that first picture with a context, for a network which may be slow
+- `Attachments` returns the files which are attached to a Matroska file, such as fonts for its subtitles, which
+  `IsFont` is true for
 - `Metadata()` returns the tags. Artwork and chapters are only returned by name:
 
 ```go

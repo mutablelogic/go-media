@@ -10,6 +10,7 @@
 //   - Space pauses, and goes on
 //   - The left and right arrows go back and forward ten seconds, when playing a reader
 //   - The up and down arrows, or the mouse's wheel, change the volume
+//   - S shows the subtitles, or hides them, and with shift shows the next ones
 //   - F, or a double click, fills the display, and F or Escape goes back
 //   - Q, or closing the window, stops
 package player
@@ -19,6 +20,7 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -27,6 +29,7 @@ import (
 	frame "github.com/mutablelogic/go-media/frame"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	sdl "github.com/mutablelogic/go-media/sys/sdl3"
 )
 
@@ -37,6 +40,7 @@ import (
 type Player struct {
 	screen *screen
 	event  sdl.SDL_EventType // wakes the main thread
+	subsFn func(int)         // called when a key changes the subtitles, or nil
 	silent error             // why there's no sound, which is only an error when there's some to play
 
 	mu       sync.Mutex
@@ -45,6 +49,7 @@ type Player struct {
 	paused   bool
 	volume   float64
 	position time.Duration
+	subs     *subtitles // of what's playing, or is played next
 }
 
 // run is what one call to Run or Play has
@@ -54,6 +59,7 @@ type run struct {
 	speaker   speaker
 	silent    error
 	converter converter
+	subs      *subtitles
 
 	// Frames are added by one goroutine at a time
 	add          sync.Mutex
@@ -67,6 +73,12 @@ type run struct {
 	start    time.Duration // the reader's time of position zero
 	mirrored bool
 	angle    int
+
+	// Its subtitles: the streams which can be shown, the one which is asked for, and the
+	// best one, or NoSubtitles
+	texts          []int
+	text, bestText int
+	fonts          [][]byte
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -79,6 +91,9 @@ const (
 
 	// How often the speakers are given sound
 	feedInterval = 10 * time.Millisecond
+
+	// How often subtitles are drawn at least, as some move
+	subtitleInterval = 40 * time.Millisecond
 )
 
 var (
@@ -125,7 +140,7 @@ func New(opt ...Opt) (*Player, error) {
 	if err := sdl.SDL_Init(sdl.SDL_INIT_VIDEO); err != nil {
 		return nil, err
 	}
-	p := &Player{volume: o.volume, silent: sdl.SDL_Init(sdl.SDL_INIT_AUDIO)}
+	p := &Player{volume: o.volume, subs: newSubtitles(), subsFn: o.subtitles, silent: sdl.SDL_Init(sdl.SDL_INIT_AUDIO)}
 	var err error
 	if p.event, err = sdl.SDL_RegisterEvents(1); err == nil {
 		p.screen, err = newScreen(o.title)
@@ -176,11 +191,12 @@ func (p *Player) Run(ctx context.Context, fn func(context.Context) error) error 
 	if fn == nil {
 		return gomedia.ErrBadParameter.With("the function is nil")
 	}
-	return p.play(ctx, &run{video: -1, audio: -1}, func(ctx context.Context, _ *run) error { return fn(ctx) })
+	return p.play(ctx, &run{video: -1, audio: -1, text: NoSubtitles, bestText: NoSubtitles}, func(ctx context.Context, _ *run) error { return fn(ctx) })
 }
 
 // Play plays a reader from where it is, or streams of it, which are otherwise the best
-// video and audio. It returns as Run does.
+// video and audio. Its subtitles aren't shown at first, unless their stream is given. It
+// returns as Run does.
 func (p *Player) Play(ctx context.Context, r *reader.Reader, streams ...int) error {
 	if r == nil {
 		return gomedia.ErrBadParameter.With("the reader is nil")
@@ -194,7 +210,8 @@ func (p *Player) Play(ctx context.Context, r *reader.Reader, streams ...int) err
 
 // Frame plays a frame, once there's room for it, for a function which Run has called. It's
 // a reader.FrameFn, so is given to a graph or decoder. The frames of one video stream and
-// one audio stream are played, at their own times. The frame can be reused when it returns.
+// one audio stream are played, at their own times, and the subtitles of any stream can be
+// shown. The frame can be reused when it returns.
 func (p *Player) Frame(f frame.Frame) error {
 	u := p.current()
 	if u == nil {
@@ -274,6 +291,66 @@ func (p *Player) Volume() float64 {
 	return p.volume
 }
 
+// SetSubtitles shows the subtitles of a stream of what's playing, or which LoadSubtitles
+// returned, or hides them when it's NoSubtitles
+func (p *Player) SetSubtitles(stream int) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	defer p.wake()
+	return p.subs.choose(stream)
+}
+
+// Subtitles returns the stream whose subtitles are shown, or what LoadSubtitles returned,
+// or NoSubtitles
+func (p *Player) Subtitles() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.subs.chosen()
+}
+
+// LoadSubtitles reads all the subtitles of another reader, such as of an SRT file, and
+// shows them over what's playing, or is played next. Their times are from the start of its
+// video or sound, when it has any, and otherwise from zero. It returns what SetSubtitles shows them again by. The reader can then be closed.
+func (p *Player) LoadSubtitles(ctx context.Context, r *reader.Reader) (int, error) {
+	if r == nil {
+		return NoSubtitles, gomedia.ErrBadParameter.With("the reader is nil")
+	}
+	stream, exists := r.BestStream(profile.Subtitle)
+	if !exists {
+		return NoSubtitles, gomedia.ErrNotFound.With("there are no subtitles")
+	}
+	var start time.Duration
+	first := true
+	for i, prof := range r.Streams() {
+		if kind := prof.Type(); (kind == profile.Video || kind == profile.Audio) && r.HasStartTime(i) {
+			if at := r.StartTime(i); first || at < start {
+				start, first = at, false
+			}
+		}
+	}
+
+	// They're added once they've all been read, to what's playing by then
+	from := newSubtitles()
+	from.play([]int{stream}, NoSubtitles, NoSubtitles, fontsOf(r))
+	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
+		if f, ok := f.(*frame.SubtitleFrame); ok {
+			return from.add(f, start, 0)
+		}
+		return nil
+	})
+	if err != nil {
+		return NoSubtitles, err
+	} else if err := decoder.Add(stream); err != nil {
+		return NoSubtitles, err
+	} else if err := r.Decode(ctx, nil, decoder); err != nil {
+		return NoSubtitles, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	defer p.wake()
+	return p.subs.load(from, stream), nil
+}
+
 // SetFullscreen makes the window fill the display, or goes back, when the system allows
 // it. It can be set before it plays.
 func (p *Player) SetFullscreen(fullscreen bool) {
@@ -338,7 +415,8 @@ func (p *Player) play(ctx context.Context, u *run, fn func(context.Context, *run
 		u.want(u.video >= 0, u.audio >= 0)
 	}
 	u.ctx, u.converter.p010, u.speaker.volume, u.silent = inner, p.screen.p010, float32(p.volume), p.silent
-	p.run = u
+	p.run, u.subs = u, p.subs
+	u.subs.play(u.texts, u.text, u.bestText, u.fonts)
 	p.mu.Unlock()
 	p.screen.clear()
 
@@ -365,7 +443,7 @@ func (p *Player) play(ctx context.Context, u *run, fn func(context.Context, *run
 	p.mu.Unlock()
 	wg.Wait()
 	p.mu.Lock()
-	p.run = nil
+	p.run, p.subs = nil, newSubtitles()
 	p.mu.Unlock()
 	u.speaker.Close()
 	u.converter.Close()
@@ -427,6 +505,17 @@ func (p *Player) loop(ctx context.Context, u *run, added, fed <-chan error) erro
 				return err
 			}
 			redraw = true
+		}
+		if p.screen.shown {
+			// They can change between pictures
+			if changed, err := p.screen.subtitle(u.subs, u.pos(time.Now())); err != nil {
+				return err
+			} else if changed {
+				redraw = true
+			}
+			if u.subs.chosen() != NoSubtitles && !p.Paused() {
+				wait = min(wait, subtitleInterval)
+			}
 		}
 		if redraw {
 			if err := p.screen.draw(); err != nil {
@@ -497,6 +586,8 @@ func (p *Player) handle(u *run, event *sdl.SDL_Event) (stop, draw bool) {
 		switch key {
 		case sdl.SDLK_SPACE:
 			p.Pause(!p.Paused())
+		case 's':
+			p.subtitleKey(mod&sdl.SDL_KMOD_SHIFT != 0)
 		case 'f':
 			p.SetFullscreen(!p.screen.fullscreen())
 		case sdl.SDLK_ESCAPE:
@@ -506,6 +597,21 @@ func (p *Player) handle(u *run, event *sdl.SDL_Event) (stop, draw bool) {
 		}
 	}
 	return false, false
+}
+
+// subtitleKey shows the subtitles or hides them, or shows the next ones
+func (p *Player) subtitleKey(next bool) {
+	p.mu.Lock()
+	subs := p.subs
+	p.mu.Unlock()
+	if next {
+		subs.cycle()
+	} else {
+		subs.toggle()
+	}
+	if p.subsFn != nil {
+		p.subsFn(subs.chosen())
+	}
 }
 
 // skip goes forward or back, but not past the end
@@ -521,7 +627,7 @@ func (p *Player) louder(d float64) {
 
 // newRun returns what's needed to play streams of a reader
 func newRun(r *reader.Reader, streams []int) (*run, error) {
-	u := &run{video: -1, audio: -1, duration: r.Duration()}
+	u := &run{video: -1, audio: -1, text: NoSubtitles, bestText: NoSubtitles, duration: r.Duration()}
 	all := r.Streams()
 	if len(all) == 0 {
 		return nil, gomedia.ErrNotFound.With("the media has no streams, such as when a live stream isn't being sent")
@@ -537,7 +643,7 @@ func newRun(r *reader.Reader, streams []int) (*run, error) {
 			return nil, gomedia.ErrNotFound.With("there's no video or audio which can be played")
 		}
 	}
-	for i, stream := range streams {
+	for _, stream := range streams {
 		prof, exists := all[stream]
 		if !exists {
 			return nil, gomedia.ErrNotFound.Withf("stream %d", stream)
@@ -549,16 +655,42 @@ func newRun(r *reader.Reader, streams []int) (*run, error) {
 		case profile.Video:
 		case profile.Audio:
 			field = &u.audio
+		case profile.Subtitle:
+			field = &u.text
 		default:
-			return nil, gomedia.ErrBadParameter.Withf("stream %d isn't video or audio", stream)
+			return nil, gomedia.ErrBadParameter.Withf("stream %d isn't video, audio or subtitles", stream)
 		}
 		if *field >= 0 {
 			return nil, gomedia.ErrBadParameter.Withf("streams %d and %d have the same type", *field, stream)
 		}
 		*field = stream
+	}
+	if !u.known() {
+		return nil, gomedia.ErrBadParameter.With("subtitles are only played with video or audio")
+	}
+	for i, stream := range u.playing() {
 		if start := r.StartTime(stream); i == 0 || start < u.start {
 			u.start = start
 		}
+	}
+
+	// All the subtitles are decoded, so that they're there when they're shown
+	for i, prof := range all {
+		if prof.Type() == profile.Subtitle && r.CheckDecoder(i) == nil {
+			u.texts = append(u.texts, i)
+		}
+	}
+	if len(u.texts) > 0 {
+		// Those which are forced may only be for what's said in another language
+		full := slices.DeleteFunc(slices.Clone(u.texts), func(i int) bool {
+			s, ok := all[i].(*profile.StreamProfile)
+			return ok && s.Disposition().Is(ff.AV_DISPOSITION_FORCED)
+		})
+		if len(full) == 0 {
+			full = u.texts
+		}
+		u.bestText, _ = r.BestStreamOf(profile.Subtitle, full, u.playing()...)
+		u.fonts = fontsOf(r)
 	}
 	u.seekable = u.duration > 0 && !r.IsDevice()
 	return u, nil
@@ -587,12 +719,18 @@ func (p *Player) decode(ctx context.Context, r *reader.Reader, u *run) error {
 		return err
 	}
 	stream := u.audio
-	for _, s := range []int{u.audio, u.video} {
-		if s >= 0 {
-			stream = s
-			if err := decoder.Add(s); err != nil {
-				return err
-			}
+	if u.video >= 0 {
+		stream = u.video
+	}
+	streams := r.Streams()
+	for _, s := range append(u.playing(), u.texts...) {
+		var opts []string
+		if streams[s].Par().CodecID() == ff.AV_CODEC_ID_EIA_608 {
+			// Otherwise a closed caption is only read when it ends
+			opts = append(opts, "real_time=1")
+		}
+		if err := decoder.Add(s, opts...); err != nil {
+			return err
 		}
 	}
 	for {
@@ -614,9 +752,33 @@ func (p *Player) decode(ctx context.Context, r *reader.Reader, u *run) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if err == nil {
+			u.subs.sought(max(u.pictureEnd, u.soundEnd))
+			u.pictureEnd, u.soundEnd = d, d
+		}
 		// It goes on from where it was when it can't
 		u.sought(d, err == nil)
 	}
+}
+
+// fontsOf returns the fonts which are in a reader, for its subtitles
+func fontsOf(r *reader.Reader) (fonts [][]byte) {
+	for _, attachment := range r.Attachments() {
+		if attachment.IsFont() {
+			fonts = append(fonts, attachment.Data)
+		}
+	}
+	return fonts
+}
+
+// playing returns the video and audio streams which are chosen
+func (u *run) playing() (streams []int) {
+	for _, stream := range []int{u.video, u.audio} {
+		if stream >= 0 {
+			streams = append(streams, stream)
+		}
+	}
+	return streams
 }
 
 // known returns whether the streams are chosen
@@ -642,8 +804,10 @@ func (u *run) frame(f frame.Frame) error {
 			return err
 		}
 		return u.sound(f)
+	case *frame.SubtitleFrame:
+		return u.subs.add(f, u.start, u.pos(time.Now()))
 	default:
-		return gomedia.ErrNotImplemented.Withf("%T isn't video or audio", f)
+		return gomedia.ErrNotImplemented.Withf("%T isn't video, audio or subtitles", f)
 	}
 }
 

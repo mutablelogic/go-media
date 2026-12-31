@@ -252,15 +252,21 @@ func Test_Texture_over(t *testing.T) {
 		defer done()
 		texture, err := SDL_CreateTextureWithProperties(renderer, SDL_TextureProperties{Format: SDL_PIXELFORMAT_RGBA32, Width: 8, Height: 8})
 		require.NoError(t, err)
-		pixels, pitch := rows([]byte{255, 255, 255, 128}, 8*4, 8)
-		require.NoError(t, SDL_UpdateTexture(texture, pixels, pitch))
 		require.NoError(t, SDL_SetRenderDrawColor(renderer, 0, 0, 200, 255))
-		require.NoError(t, SDL_RenderClear(renderer))
-		require.NoError(t, SDL_RenderTexture(renderer, texture, nil, &SDL_FRect{16, 16, 16, 16}))
-		got, err := SDL_RenderReadPixels(renderer, SDL_Rect{8, 24, 16, 1})
-		require.NoError(t, err)
-		assert.InDeltaSlice(t, []byte{0, 0, 200, 255}, got[:4], 2)
-		assert.InDeltaSlice(t, []byte{128, 128, 228, 255}, got[len(got)-4:], 3)
+		for i, white := range []byte{255, 128} {
+			// The second is multiplied by its alpha
+			if i == 1 {
+				require.NoError(t, SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND_PREMULTIPLIED))
+			}
+			pixels, pitch := rows([]byte{white, white, white, 128}, 8*4, 8)
+			require.NoError(t, SDL_UpdateTexture(texture, pixels, pitch))
+			require.NoError(t, SDL_RenderClear(renderer))
+			require.NoError(t, SDL_RenderTexture(renderer, texture, nil, &SDL_FRect{16, 16, 16, 16}))
+			got, err := SDL_RenderReadPixels(renderer, SDL_Rect{8, 24, 16, 1})
+			require.NoError(t, err)
+			assert.InDeltaSlice(t, []byte{0, 0, 200, 255}, got[:4], 2)
+			assert.InDeltaSlice(t, []byte{128, 128, 228, 255}, got[len(got)-4:], 3)
+		}
 	})
 }
 
