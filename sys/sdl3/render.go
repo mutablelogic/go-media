@@ -38,7 +38,18 @@ static SDL_Texture *go_create_texture(SDL_Renderer *renderer, SDL_PixelFormat fo
 
 // go_read_pixels copies what's drawn as RGBA, into w * h * 4 bytes
 static bool go_read_pixels(SDL_Renderer *renderer, const SDL_Rect *rect, void *dst) {
+	// SDL only reads inside the logical presentation, which leaves out its bars
+	int w, h;
+	SDL_RendererLogicalPresentation mode;
+	if (!SDL_GetRenderLogicalPresentation(renderer, &w, &h, &mode) ||
+		!SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED)) {
+		return false;
+	}
 	SDL_Surface *surface = SDL_RenderReadPixels(renderer, rect);
+	if (!SDL_SetRenderLogicalPresentation(renderer, w, h, mode)) {
+		SDL_DestroySurface(surface);
+		return false;
+	}
 	if (!surface) {
 		return false;
 	}
@@ -176,7 +187,8 @@ func SDL_RenderPresent(renderer *SDL_Renderer) error {
 }
 
 // SDL_RenderReadPixels returns what was drawn in part of the output, before it's shown,
-// as rows of red, green, blue and alpha. It's slow.
+// as rows of red, green, blue and alpha. The rectangle is in pixels of the output, which
+// has the bars of a logical presentation too. It's slow.
 func SDL_RenderReadPixels(renderer *SDL_Renderer, rect SDL_Rect) ([]byte, error) {
 	width, height, err := SDL_GetRenderOutputSize(renderer)
 	if err != nil {

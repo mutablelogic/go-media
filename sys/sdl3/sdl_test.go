@@ -2,7 +2,9 @@ package sdl_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"testing"
@@ -274,9 +276,15 @@ func Test_Letterbox(t *testing.T) {
 		require.NoError(t, SDL_SetRenderLogicalPresentation(renderer, 20, 20, SDL_LOGICAL_PRESENTATION_LETTERBOX))
 		require.NoError(t, SDL_RenderClear(renderer))
 		require.NoError(t, SDL_RenderTexture(renderer, texture, nil, nil))
-		require.NoError(t, SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED))
 		got, err := SDL_RenderReadPixels(renderer, SDL_Rect{0, 25, 100, 1})
 		require.NoError(t, err)
+
+		// Reading leaves the letterbox as it was, for what's drawn next
+		require.NoError(t, SDL_RenderClear(renderer))
+		require.NoError(t, SDL_RenderTexture(renderer, texture, nil, nil))
+		again, err := SDL_RenderReadPixels(renderer, SDL_Rect{0, 25, 100, 1})
+		require.NoError(t, err)
+		assert.Equal(t, got, again)
 		for x, want := range map[int]byte{10: 0, 50: 255, 90: 0} {
 			assert.Equal(t, want, got[x*4], x)
 		}
@@ -355,6 +363,62 @@ func Test_Event(t *testing.T) {
 		assert.Zero(t, event.WindowID())
 		key, _, _ := event.Key()
 		assert.Zero(t, key)
+	})
+}
+
+// A wait of any length waits
+func Test_Event_forever(t *testing.T) {
+	kind, err := SDL_RegisterEvents(1)
+	require.NoError(t, err)
+	onMain(t, func(t require.TestingT) {
+		for ok := true; ok; {
+			_, ok = SDL_PollEvent()
+		}
+		go func() {
+			time.Sleep(50 * time.Millisecond)
+			SDL_PushEvent(kind, 1)
+		}()
+		event, ok := SDL_WaitEventTimeout(math.MaxInt64)
+		require.True(t, ok)
+		assert.Equal(t, kind, event.Type())
+	})
+}
+
+// The wheel's direction is that it's turned in, however the system scrolls
+func Test_Event_wheel(t *testing.T) {
+	event := func(flipped uint32) *SDL_Event {
+		var e SDL_Event
+		binary.NativeEndian.PutUint32(e[0:], uint32(SDL_EVENT_MOUSE_WHEEL))
+		binary.NativeEndian.PutUint32(e[16:], 7)
+		binary.NativeEndian.PutUint32(e[24:], math.Float32bits(1))
+		binary.NativeEndian.PutUint32(e[28:], math.Float32bits(-2))
+		binary.NativeEndian.PutUint32(e[32:], flipped)
+		return &e
+	}
+	x, y := event(0).Wheel()
+	assert.Equal(t, []float32{1, -2}, []float32{x, y})
+	x, y = event(1).Wheel()
+	assert.Equal(t, []float32{-1, 2}, []float32{x, y})
+	assert.Equal(t, SDL_WindowID(7), event(0).WindowID())
+}
+
+// An event has its window's id once that has gone
+func Test_Event_destroyed(t *testing.T) {
+	onMain(t, func(t require.TestingT) {
+		window, _, done := open(t, 64, 48)
+		id := SDL_GetWindowID(window)
+		err := SDL_SetWindowSize(window, 100, 80)
+		done()
+		require.NoError(t, err)
+		var resized bool
+		for {
+			event, ok := SDL_WaitEventTimeout(50 * time.Millisecond)
+			if !ok {
+				break
+			}
+			resized = resized || (event.Type() == SDL_EVENT_WINDOW_RESIZED && event.WindowID() == id)
+		}
+		assert.True(t, resized)
 	})
 }
 

@@ -25,8 +25,10 @@ type (
 	SDL_AudioDeviceID C.SDL_AudioDeviceID
 )
 
-// SDL_AudioSpec is the format of samples, whose channels are interleaved in the order
-// which FFmpeg has them, up to 7.1
+// SDL_AudioSpec is the format of samples, whose channels are interleaved. SDL has one
+// layout for each number of channels, with the order which FFmpeg has: mono, stereo, 2.1,
+// quad, 4.1, 5.1, 6.1 and 7.1. Convert others first, such as 5.0 to 5.1, or their center
+// is played by another speaker.
 type SDL_AudioSpec struct {
 	Format   SDL_AudioFormat
 	Channels int

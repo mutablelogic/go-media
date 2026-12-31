@@ -23,6 +23,22 @@ static bool go_push_user_event(Uint32 type, Sint32 code) {
 // Go has a union as bytes, so its fields are from here
 static Uint32 go_event_type(const SDL_Event *e) { return e->type; }
 static SDL_WindowID go_event_window(const SDL_Event *e) {
+	// From the event, as its window may have been destroyed since
+	if (e->type >= SDL_EVENT_WINDOW_FIRST && e->type <= SDL_EVENT_WINDOW_LAST) {
+		return e->window.windowID;
+	}
+	switch (e->type) {
+	case SDL_EVENT_KEY_DOWN:
+	case SDL_EVENT_KEY_UP:
+		return e->key.windowID;
+	case SDL_EVENT_MOUSE_MOTION:
+		return e->motion.windowID;
+	case SDL_EVENT_MOUSE_BUTTON_DOWN:
+	case SDL_EVENT_MOUSE_BUTTON_UP:
+		return e->button.windowID;
+	case SDL_EVENT_MOUSE_WHEEL:
+		return e->wheel.windowID;
+	}
 	SDL_Window *window = SDL_GetWindowFromEvent(e);
 	return window ? SDL_GetWindowID(window) : 0;
 }
@@ -99,9 +115,10 @@ func SDL_PollEvent() (*SDL_Event, bool) {
 }
 
 // SDL_WaitEventTimeout waits for the next event, and returns false when there are none
-// in that time, to the millisecond above
+// in that time, to the millisecond above, and up to twelve days
 func SDL_WaitEventTimeout(timeout time.Duration) (*SDL_Event, bool) {
-	ms := min(max(0, (timeout+time.Millisecond-1)/time.Millisecond), 1<<30)
+	timeout = min(max(0, timeout), (1<<30)*time.Millisecond)
+	ms := (timeout + time.Millisecond - 1) / time.Millisecond
 	var event C.SDL_Event
 	if !bool(C.SDL_WaitEventTimeout(&event, C.Sint32(ms))) {
 		return nil, false
@@ -173,12 +190,16 @@ func (e *SDL_Event) Position() (x, y float32) {
 	return 0, 0
 }
 
-// Wheel returns how far a mouse wheel was turned, to the right and away from the user
+// Wheel returns how far a mouse wheel was turned, to the right and away from the user,
+// which is also so when the system scrolls the other way
 func (e *SDL_Event) Wheel() (x, y float32) {
 	if e.Type() != SDL_EVENT_MOUSE_WHEEL {
 		return 0, 0
 	}
 	w := C.go_event_wheel(e.c())
+	if w.direction == C.SDL_MOUSEWHEEL_FLIPPED {
+		w.x, w.y = -w.x, -w.y
+	}
 	return float32(w.x), float32(w.y)
 }
 
