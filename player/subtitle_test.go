@@ -7,6 +7,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -259,7 +260,8 @@ func Test_Subtitles_again(t *testing.T) {
 
 // The key shows the last which were shown, and with shift, each in turn
 func Test_Subtitles_key(t *testing.T) {
-	p := newPlayer(t)
+	var told []int
+	p := newPlayer(t, player.WithSubtitlesFunc(func(stream int) { told = append(told, stream) }))
 	p.Toggle()
 	assert.Equal(t, player.NoSubtitles, p.Subtitles(), "there are none")
 	first, second := load(t, p, write(t, "1.srt", srt)), load(t, p, write(t, "2.srt", srt))
@@ -272,11 +274,34 @@ func Test_Subtitles_key(t *testing.T) {
 	assert.Equal(t, first, p.Subtitles())
 	p.Cycle()
 	assert.Equal(t, second, p.Subtitles())
+	assert.Equal(t, []int{player.NoSubtitles, player.NoSubtitles, second, first, second}, told)
 
 	_, err := p.LoadSubtitles(t.Context(), open(t, media+"sample.mp3"))
 	assert.ErrorIs(t, err, gomedia.ErrNotFound)
 	_, err = p.LoadSubtitles(t.Context(), nil)
 	assert.Error(t, err)
+}
+
+// forced copies a file, with a stream which is only for what's said in another language, and
+// the default
+func forced(t *testing.T, r *reader.Reader, path string, stream int) *reader.Reader {
+	t.Helper()
+	out, err := ff.AVFormat_create_file(path, nil)
+	require.NoError(t, err)
+	streams := r.Streams()
+	for i := range len(streams) {
+		s := ff.AVFormat_new_stream(out, nil)
+		require.NoError(t, ff.AVCodec_parameters_copy(s.CodecPar(), streams[i].Par()))
+		s.SetTimeBase(*streams[i].TimeBase())
+		if i == stream {
+			s.SetDisposition(ff.AV_DISPOSITION_DEFAULT | ff.AV_DISPOSITION_FORCED)
+		}
+	}
+	require.NoError(t, ff.AVFormat_write_header(out, nil))
+	require.NoError(t, r.Decode(t.Context(), func(p *reader.Packet) error { return ff.AVFormat_interleaved_write_frame(out, p) }, nil))
+	require.NoError(t, ff.AVFormat_write_trailer(out))
+	require.NoError(t, ff.AVFormat_close_writer(out))
+	return open(t, path)
 }
 
 // movie returns a file whose video starts at a time, with two streams of subtitles, each
@@ -320,7 +345,7 @@ func movie(t *testing.T, start time.Duration) *reader.Reader {
 
 // A file's own subtitles are shown while it plays, at their times, and changed
 func Test_Subtitles_play(t *testing.T) {
-	r := movie(t, 10*second)
+	r := forced(t, movie(t, 10*second), filepath.Join(t.TempDir(), "forced.mkv"), 1)
 	var streams []int
 	for i, s := range r.Streams() {
 		if s.Type() == profile.Subtitle {
@@ -328,6 +353,7 @@ func Test_Subtitles_play(t *testing.T) {
 		}
 	}
 	require.Len(t, streams, 2)
+	slices.Sort(streams)
 	video, _ := r.FirstStream(profile.Video)
 	require.InDelta(t, 10, r.StartTime(video).Seconds(), 0.01)
 
@@ -357,6 +383,7 @@ func Test_Subtitles_play(t *testing.T) {
 	p.Pause(true)
 	p.Toggle()
 	require.Eventually(t, shown, 5*second, 5*time.Millisecond, "while it's paused")
+	assert.Equal(t, streams[1], p.Subtitles(), "the first is forced")
 	p.Cycle()
 	require.Eventually(t, shown, 5*second, 5*time.Millisecond)
 	require.NoError(t, p.SetSubtitles(player.NoSubtitles))
@@ -364,6 +391,10 @@ func Test_Subtitles_play(t *testing.T) {
 	require.NoError(t, p.SetSubtitles(streams[0]))
 	require.Eventually(t, shown, 5*second, 5*time.Millisecond)
 	p.Pause(false)
+	for p.Position() < 1350*time.Millisecond {
+		require.True(t, shown(), "it's shown until it ends")
+		time.Sleep(10 * time.Millisecond)
+	}
 	at(1700 * time.Millisecond)
 	assert.False(t, shown(), "it's ended")
 

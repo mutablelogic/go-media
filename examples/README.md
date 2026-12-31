@@ -29,7 +29,7 @@ cat etc/test/sample.mp3 | stdin
 ## Playing
 
 [play](play/main.go) plays a file, URL or device in a window, with the [player](../player/README.md). It needs
-SDL 3, so `make examples` leaves it out:
+SDL 3, so `make examples` leaves it out. S shows the subtitles, and prints which:
 
 ```bash
 go run -tags sdl ./examples/play etc/test/sample.mp4

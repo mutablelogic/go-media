@@ -83,5 +83,5 @@ func (p *Player) Do(fn func()) {
 }
 
 // Toggle and Cycle are what the key does, without and with shift
-func (p *Player) Toggle() { p.subs.toggle() }
-func (p *Player) Cycle()  { p.subs.cycle() }
+func (p *Player) Toggle() { p.subtitleKey(false) }
+func (p *Player) Cycle()  { p.subtitleKey(true) }

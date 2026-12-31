@@ -81,6 +81,9 @@ id, err := p.LoadSubtitles(ctx, srt)
 
 `SetSubtitles(id)` shows them again after others.
 
+The key shows the best stream first, but not one which is only for what's said in another language. `WithSubtitlesFunc`
+sets a function which is told what the key has changed to, such as to print it.
+
 - Text, such as SRT, WebVTT and ASS with its styles, is drawn at the window's resolution
 - Pictures, such as those of a DVD or Blu-ray disc, are drawn where they say
 - Fonts which are attached to a Matroska file are used, and otherwise the system's

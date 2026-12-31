@@ -1,7 +1,7 @@
 //go:build sdl
 
 // play plays a file, URL or device in a window, with SDL 3, so it's only built with the
-// tag "sdl". See the player package for the keys.
+// tag "sdl". See the player package for the keys. It prints which subtitles the key shows.
 //
 //	play [-volume 0.5] [-fullscreen] [-subtitles file.srt] [-filter hflip] <file or url>
 //	play -format avfoundation 0:0
@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 
 	// Packages
 	graph "github.com/mutablelogic/go-media/graph"
@@ -24,6 +25,7 @@ import (
 	player "github.com/mutablelogic/go-media/player"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
 func main() {
@@ -53,7 +55,8 @@ func run() error {
 	}
 	defer r.Close()
 
-	opts := []player.Opt{player.WithTitle(filepath.Base(flag.Arg(0))), player.WithVolume(*volume)}
+	show := func(stream int) { fmt.Println("Subtitles:", describe(r, stream, *subtitles)) }
+	opts := []player.Opt{player.WithTitle(filepath.Base(flag.Arg(0))), player.WithVolume(*volume), player.WithSubtitlesFunc(show)}
 	if *fullscreen {
 		opts = append(opts, player.WithFullscreen())
 	}
@@ -71,6 +74,35 @@ func run() error {
 		return p.Play(ctx, r)
 	}
 	return playFiltered(ctx, p, r, *filter)
+}
+
+// describe returns what's known about subtitles, such as "eng, Full (subrip, stream 2)"
+func describe(r *reader.Reader, stream int, path string) string {
+	if stream == player.NoSubtitles {
+		return "off"
+	} else if stream < 0 {
+		return filepath.Base(path)
+	}
+	s, ok := r.Streams()[stream].(*profile.StreamProfile)
+	if !ok {
+		return fmt.Sprintf("stream %d", stream)
+	}
+	var names, about []string
+	for _, key := range []string{"language", "title"} {
+		for _, meta := range s.Metadata() {
+			if meta.Key() == key && meta.Value() != "" {
+				names = append(names, meta.Value())
+			}
+		}
+	}
+	if codec := s.Codec(); codec != nil {
+		about = append(about, codec.Name)
+	}
+	if s.Disposition().Is(ff.AV_DISPOSITION_FORCED) {
+		about = append(about, "forced")
+	}
+	about = append(about, fmt.Sprintf("stream %d", stream))
+	return strings.TrimSpace(strings.Join(names, ", ") + " (" + strings.Join(about, ", ") + ")")
 }
 
 func loadSubtitles(ctx context.Context, p *player.Player, path string) error {

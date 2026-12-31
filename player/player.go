@@ -20,6 +20,7 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	frame "github.com/mutablelogic/go-media/frame"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	sdl "github.com/mutablelogic/go-media/sys/sdl3"
 )
 
@@ -38,6 +40,7 @@ import (
 type Player struct {
 	screen *screen
 	event  sdl.SDL_EventType // wakes the main thread
+	subsFn func(int)         // called when a key changes the subtitles, or nil
 	silent error             // why there's no sound, which is only an error when there's some to play
 
 	mu       sync.Mutex
@@ -137,7 +140,7 @@ func New(opt ...Opt) (*Player, error) {
 	if err := sdl.SDL_Init(sdl.SDL_INIT_VIDEO); err != nil {
 		return nil, err
 	}
-	p := &Player{volume: o.volume, subs: newSubtitles(), silent: sdl.SDL_Init(sdl.SDL_INIT_AUDIO)}
+	p := &Player{volume: o.volume, subs: newSubtitles(), subsFn: o.subtitles, silent: sdl.SDL_Init(sdl.SDL_INIT_AUDIO)}
 	var err error
 	if p.event, err = sdl.SDL_RegisterEvents(1); err == nil {
 		p.screen, err = newScreen(o.title)
@@ -576,11 +579,7 @@ func (p *Player) handle(u *run, event *sdl.SDL_Event) (stop, draw bool) {
 		case sdl.SDLK_SPACE:
 			p.Pause(!p.Paused())
 		case 's':
-			if mod&sdl.SDL_KMOD_SHIFT != 0 {
-				u.subs.cycle()
-			} else {
-				u.subs.toggle()
-			}
+			p.subtitleKey(mod&sdl.SDL_KMOD_SHIFT != 0)
 		case 'f':
 			p.SetFullscreen(!p.screen.fullscreen())
 		case sdl.SDLK_ESCAPE:
@@ -590,6 +589,21 @@ func (p *Player) handle(u *run, event *sdl.SDL_Event) (stop, draw bool) {
 		}
 	}
 	return false, false
+}
+
+// subtitleKey shows the subtitles or hides them, or shows the next ones
+func (p *Player) subtitleKey(next bool) {
+	p.mu.Lock()
+	subs := p.subs
+	p.mu.Unlock()
+	if next {
+		subs.cycle()
+	} else {
+		subs.toggle()
+	}
+	if p.subsFn != nil {
+		p.subsFn(subs.chosen())
+	}
 }
 
 // skip goes forward or back, but not past the end
@@ -659,7 +673,15 @@ func newRun(r *reader.Reader, streams []int) (*run, error) {
 		}
 	}
 	if len(u.texts) > 0 {
-		u.bestText, _ = r.BestStreamOf(profile.Subtitle, u.texts, u.playing()...)
+		// Those which are forced may only be for what's said in another language
+		full := slices.DeleteFunc(slices.Clone(u.texts), func(i int) bool {
+			s, ok := all[i].(*profile.StreamProfile)
+			return ok && s.Disposition().Is(ff.AV_DISPOSITION_FORCED)
+		})
+		if len(full) == 0 {
+			full = u.texts
+		}
+		u.bestText, _ = r.BestStreamOf(profile.Subtitle, full, u.playing()...)
 		u.fonts = fontsOf(r)
 	}
 	u.seekable = u.duration > 0 && !r.IsDevice()
