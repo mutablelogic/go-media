@@ -33,7 +33,8 @@ func video() (*profile.VideoProfile, error) {
 `Set` sets an option, or removes it when the value is nil. An option which the codec doesn't have, or a
 value which isn't valid, is an error, and leaves the profile as it was. The options are:
 
-- The package's own, such as `OptionSampleRate`, `OptionChannelLayout` or `OptionColorSpace`
+- The package's own, such as `OptionSampleRate`, `OptionChannelLayout` or `OptionColorSpace`. HDR10's
+  metadata is `OptionMasteringDisplay` and `OptionContentLight`, as text in the form which `libx265` takes
 - The codec's, by FFmpeg's names, such as `preset` and `crf` for `libx264`
 
 What a profile needs depends on what it's for:

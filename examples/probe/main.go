@@ -63,6 +63,9 @@ func run() error {
 			if angle := r.Rotation(index); angle != 0 {
 				fmt.Printf(" rotated %d degrees", angle)
 			}
+			if r.Color(index).IsHDR() {
+				fmt.Print(" HDR")
+			}
 		}
 		if a := meta.ProfileMetaAudio; a != nil && a.SampleRate != nil && a.ChannelLayout != nil {
 			fmt.Printf(" %d Hz %s", *a.SampleRate, *a.ChannelLayout)

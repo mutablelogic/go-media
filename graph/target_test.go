@@ -79,7 +79,7 @@ func Test_Target_default(t *testing.T) {
 	assert.Equal(t, "mpeg4", video.Codec)
 	assert.Equal(t, schema.Format{
 		Type: schema.MediaVideo, TimeBase: "1001/30000", Width: 64, Height: 48,
-		PixelFormat: "yuv420p", SampleAspectRatio: "4/3", FrameRate: "30000/1001",
+		PixelFormat: "yuv420p", SampleAspectRatio: "4/3", FrameRate: "30000/1001", ChromaLocation: "left",
 	}, video.Format)
 	audio := got["file:2"]
 	assert.NotEmpty(t, audio.Codec)

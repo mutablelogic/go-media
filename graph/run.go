@@ -120,7 +120,7 @@ func (g *Graph) Run(ctx context.Context) (result error) {
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// lookAhead finds how the video of each source is turned, which may wait for a network,
+// lookAhead finds how the video of each source is turned, and its color, which may wait for a network,
 // so it's without the graph's lock, and Close can cancel it
 func (g *Graph) lookAhead(ctx context.Context, cancel context.CancelFunc) error {
 	g.mu.Lock()
@@ -146,12 +146,18 @@ func (g *Graph) lookAhead(ctx context.Context, cancel context.CancelFunc) error 
 	}()
 	for _, link := range links {
 		n := nodes[link.From.Node]
-		if n == nil || n.reader == nil || n.stored {
+		if n == nil || n.reader == nil {
 			continue
 		}
-		if index, ok := link.From.Index(); !ok {
+		index, ok := link.From.Index()
+		if !ok {
 			continue
-		} else if err := n.reader.LookAhead(ctx, index); ctx.Err() != nil {
+		}
+		stream := n.reader.Streams()[index]
+		if stream == nil || n.stored && !profile.NewColor(stream.Par()).IsHDR() {
+			continue
+		}
+		if err := n.reader.LookAhead(ctx, index); ctx.Err() != nil {
 			stopped = n
 			return ctx.Err()
 		} else if err != nil {

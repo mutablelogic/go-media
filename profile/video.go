@@ -193,7 +193,8 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 			r.FrameRate = nil
 		case OptionSampleAspectRatio:
 			r.SampleAspectRatio = nil
-		case OptionColorSpace, OptionColorRange, OptionColorPrimaries, OptionColorTransfer:
+		case OptionColorSpace, OptionColorRange, OptionColorPrimaries, OptionColorTransfer,
+			OptionChromaLocation, OptionMasteringDisplay, OptionContentLight:
 			*r.Color.option(name) = nil
 		default:
 			delete(opts, name)
@@ -226,7 +227,8 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 			r.FrameRate, err = optionFloat(name, value)
 		case OptionSampleAspectRatio:
 			r.SampleAspectRatio, err = optionString(name, value)
-		case OptionColorSpace, OptionColorRange, OptionColorPrimaries, OptionColorTransfer:
+		case OptionColorSpace, OptionColorRange, OptionColorPrimaries, OptionColorTransfer,
+			OptionChromaLocation, OptionMasteringDisplay, OptionContentLight:
 			*r.Color.option(name), err = optionString(name, value)
 		default:
 			opts[name] = value

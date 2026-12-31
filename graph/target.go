@@ -11,6 +11,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	types "github.com/mutablelogic/go-media/internal/types"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
@@ -369,6 +370,13 @@ func (e *encoding) schema(pad schema.Pad) schema.TargetProfile {
 		}
 		if v := par.ColorTransfer(); v != ff.AVCOL_TRC_UNSPECIFIED {
 			p.Format.ColorTransfer = ff.AVUtil_color_transfer_name(v)
+		}
+		if v := par.ChromaLocation(); v != ff.AVCHROMA_LOC_UNSPECIFIED {
+			p.Format.ChromaLocation = ff.AVUtil_chroma_location_name(v)
+		}
+		if v, ok := e.profile.(*profile.VideoProfile); ok {
+			p.Format.MasteringDisplay = types.Value(v.MasteringDisplay)
+			p.Format.ContentLight = types.Value(v.ContentLight)
 		}
 		if tb != nil {
 			p.Format.FrameRate = rational(ff.AVUtil_rational_invert(*tb))

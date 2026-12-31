@@ -19,6 +19,10 @@ func TestVideoProfile_Color(t *testing.T) {
 	require.NoError(t, p.Set(profile.OptionColorPrimaries, "bt2020"))
 	require.NoError(t, p.Set(profile.OptionColorTransfer, "smpte2084"))
 
+	require.NoError(t, p.Set(profile.OptionChromaLocation, "topleft"))
+	require.NoError(t, p.Set(profile.OptionMasteringDisplay, "L(10000000,50)"))
+	require.NoError(t, p.Set(profile.OptionContentLight, "1000,400"))
+
 	data, err := json.Marshal(p)
 	require.NoError(t, err)
 	var decoded profile.VideoProfile
@@ -30,10 +34,14 @@ func TestVideoProfile_Color(t *testing.T) {
 		assert.Equal(t, ff.AVCOL_RANGE_MPEG, p.Par().ColorRange(), name)
 		assert.Equal(t, ff.AVCOL_PRI_BT2020, p.Par().ColorPrimaries(), name)
 		assert.Equal(t, ff.AVCOL_TRC_SMPTE2084, p.Par().ColorTransfer(), name)
+		assert.Equal(t, "topleft", ff.AVUtil_chroma_location_name(p.Par().ChromaLocation()), name)
+		assert.Equal(t, "L(10000000,50)", *p.MasteringDisplay, name)
+		assert.Equal(t, "1000,400", *p.ContentLight, name)
 	}
 
 	// A name which there isn't changes nothing, and nil removes one
-	for _, name := range []string{profile.OptionColorSpace, profile.OptionColorRange, profile.OptionColorPrimaries, profile.OptionColorTransfer} {
+	for _, name := range []string{profile.OptionColorSpace, profile.OptionColorRange, profile.OptionColorPrimaries, profile.OptionColorTransfer,
+		profile.OptionChromaLocation, profile.OptionMasteringDisplay, profile.OptionContentLight} {
 		assert.Error(t, p.Set(name, "nothing"), name)
 	}
 	assert.Equal(t, ff.AVCOL_SPC_BT2020_NCL, p.Par().ColorSpace())
