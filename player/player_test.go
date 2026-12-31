@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -130,9 +131,16 @@ func Test_Play_errors(t *testing.T) {
 
 // A live stream which isn't being sent has a playlist, but not those which it names
 func Test_Play_offline(t *testing.T) {
-	name := filepath.Join(t.TempDir(), "master.m3u8")
-	require.NoError(t, os.WriteFile(name, []byte("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nmissing.m3u8\n"), 0o600))
-	_, err := play(t, newPlayer(t), open(t, name))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/live.m3u8" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		fmt.Fprint(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\n1.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000\n2.m3u8\n")
+	}))
+	defer server.Close()
+	_, err := play(t, newPlayer(t), open(t, server.URL+"/live.m3u8"))
 	assert.ErrorIs(t, err, gomedia.ErrNotFound)
 	assert.ErrorContains(t, err, "no streams")
 }
