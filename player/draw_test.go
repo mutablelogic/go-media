@@ -1,6 +1,7 @@
 package player_test
 
 import (
+	"context"
 	"encoding/binary"
 	"image"
 	"image/color"
@@ -155,6 +156,44 @@ func Test_Turned(t *testing.T) {
 			x, y := 0.375+float64(i%2)/4, 0.25+float64(i/2)/2
 			same(t, quarters[quarter], at(x, y), 2, "quarter")
 			same(t, color.NRGBA{}, at(float64(i%2)*0.98, y), 0, "bar")
+		}
+	}
+}
+
+// The size and format change while it's playing, and each picture fits the same window
+func Test_Resized(t *testing.T) {
+	p := newPlayer(t)
+	var frames []*frame.VideoFrame
+	for i, size := range [][2]int{{64, 48}, {320, 180}, {33, 17}, {48, 96}, {64, 48}} {
+		for j, pixfmt := range []ff.AVPixelFormat{ff.AV_PIX_FMT_YUV444P, ff.AV_PIX_FMT_YUV420P10LE, ff.AV_PIX_FMT_YUV420P, ff.AV_PIX_FMT_RGB24} {
+			space, levels := ff.AVCOL_SPC_BT709, ff.AVCOL_RANGE_MPEG
+			if pixfmt == ff.AV_PIX_FMT_RGB24 {
+				space, levels = ff.AVCOL_SPC_RGB, ff.AVCOL_RANGE_JPEG
+			}
+			f := convert(t, picture(t, size[0], size[1]), pixfmt, space, levels)
+			f.SetTimeBase(ff.AVUtil_rational(1, 50))
+			f.SetPts(int64(i*4 + j))
+			f.SetDuration(1)
+			frames = append(frames, f)
+		}
+	}
+	require.NoError(t, onMain(func() error {
+		return p.Run(t.Context(), func(context.Context) error {
+			for _, f := range frames {
+				if err := p.Frame(f); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}))
+	for _, f := range frames {
+		at, _ := draw(t, p, f, false, 0, 200, 200)
+		w, h := f.DisplaySize()
+		fit := 1 / float64(max(w, h))
+		for i := range 4 {
+			x, y := 0.5+(float64(i%2)-0.5)*0.5*float64(w)*fit, 0.5+(float64(i/2)-0.5)*0.5*float64(h)*fit
+			same(t, quarters[i], at(x, y), 8, f.PixFmt().String())
 		}
 	}
 }
