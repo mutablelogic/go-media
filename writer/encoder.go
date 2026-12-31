@@ -13,6 +13,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	hdr "github.com/mutablelogic/go-media/internal/hdr"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
@@ -139,6 +140,14 @@ func (e *Encoder) Add(streamID int, p profile.Profile, flags ...ff.AVCodecFlag) 
 	if err := ff.AVCodec_parameters_to_context(ctx, p.Par()); err != nil {
 		ff.AVCodec_free_context(ctx)
 		return err
+	}
+
+	// Which the codec parameters of a profile don't have
+	if v, ok := p.(*profile.VideoProfile); ok {
+		if err := setHDR(ctx, v.Color); err != nil {
+			ff.AVCodec_free_context(ctx)
+			return err
+		}
 	}
 
 	// Set timebase if specified. Subtitle profiles have no natural rate to
@@ -611,4 +620,24 @@ func cueText(text string, escape *strings.Replacer) string {
 		lines = lines[:len(lines)-1]
 	}
 	return strings.Join(lines, "\\N")
+}
+
+// setHDR gives an encoder which isn't open the HDR10 metadata of a profile. It's also
+// written by the container, for one which can.
+func setHDR(ctx *ff.AVCodecContext, color profile.Color) error {
+	if color.MasteringDisplay != nil {
+		if m, err := hdr.ParseMasteringDisplay(*color.MasteringDisplay); err != nil {
+			return err
+		} else if err := ctx.SetMasteringDisplay(m); err != nil {
+			return err
+		}
+	}
+	if color.ContentLight != nil {
+		if m, err := hdr.ParseContentLight(*color.ContentLight); err != nil {
+			return err
+		} else if err := ctx.SetContentLight(m); err != nil {
+			return err
+		}
+	}
+	return nil
 }

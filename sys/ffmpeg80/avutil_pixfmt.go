@@ -24,6 +24,7 @@ type (
 	AVPixFmtDescriptor            C.AVPixFmtDescriptor
 	AVColorSpace                  C.enum_AVColorSpace
 	AVColorRange                  C.enum_AVColorRange
+	AVChromaLocation              C.enum_AVChromaLocation
 	AVColorPrimaries              C.enum_AVColorPrimaries
 	AVColorTransferCharacteristic C.enum_AVColorTransferCharacteristic
 )
@@ -306,21 +307,22 @@ const (
 )
 
 const (
-	AVCOL_SPC_RGB                AVColorSpace = C.AVCOL_SPC_RGB   ///< order of coefficients is actually GBR
-	AVCOL_SPC_BT709              AVColorSpace = C.AVCOL_SPC_BT709 ///< also ITU-R BT1361
-	AVCOL_SPC_UNSPECIFIED        AVColorSpace = C.AVCOL_SPC_UNSPECIFIED
-	AVCOL_SPC_RESERVED           AVColorSpace = C.AVCOL_SPC_RESERVED
-	AVCOL_SPC_FCC                AVColorSpace = C.AVCOL_SPC_FCC
-	AVCOL_SPC_BT470BG            AVColorSpace = C.AVCOL_SPC_BT470BG
-	AVCOL_SPC_SMPTE170M          AVColorSpace = C.AVCOL_SPC_SMPTE170M
-	AVCOL_SPC_SMPTE240M          AVColorSpace = C.AVCOL_SPC_SMPTE240M
-	AVCOL_SPC_YCGCO              AVColorSpace = C.AVCOL_SPC_YCGCO
-	AVCOL_SPC_BT2020_NCL         AVColorSpace = C.AVCOL_SPC_BT2020_NCL
-	AVCOL_SPC_BT2020_CL          AVColorSpace = C.AVCOL_SPC_BT2020_CL
-	AVCOL_SPC_SMPTE2085          AVColorSpace = C.AVCOL_SPC_SMPTE2085
-	AVCOL_SPC_CHROMA_DERIVED_NCL AVColorSpace = C.AVCOL_SPC_CHROMA_DERIVED_NCL
-	AVCOL_SPC_CHROMA_DERIVED_CL  AVColorSpace = C.AVCOL_SPC_CHROMA_DERIVED_CL
-	AVCOL_SPC_ICTCP              AVColorSpace = C.AVCOL_SPC_ICTCP
+	AVCHROMA_LOC_UNSPECIFIED     AVChromaLocation = C.AVCHROMA_LOC_UNSPECIFIED
+	AVCOL_SPC_RGB                AVColorSpace     = C.AVCOL_SPC_RGB   ///< order of coefficients is actually GBR
+	AVCOL_SPC_BT709              AVColorSpace     = C.AVCOL_SPC_BT709 ///< also ITU-R BT1361
+	AVCOL_SPC_UNSPECIFIED        AVColorSpace     = C.AVCOL_SPC_UNSPECIFIED
+	AVCOL_SPC_RESERVED           AVColorSpace     = C.AVCOL_SPC_RESERVED
+	AVCOL_SPC_FCC                AVColorSpace     = C.AVCOL_SPC_FCC
+	AVCOL_SPC_BT470BG            AVColorSpace     = C.AVCOL_SPC_BT470BG
+	AVCOL_SPC_SMPTE170M          AVColorSpace     = C.AVCOL_SPC_SMPTE170M
+	AVCOL_SPC_SMPTE240M          AVColorSpace     = C.AVCOL_SPC_SMPTE240M
+	AVCOL_SPC_YCGCO              AVColorSpace     = C.AVCOL_SPC_YCGCO
+	AVCOL_SPC_BT2020_NCL         AVColorSpace     = C.AVCOL_SPC_BT2020_NCL
+	AVCOL_SPC_BT2020_CL          AVColorSpace     = C.AVCOL_SPC_BT2020_CL
+	AVCOL_SPC_SMPTE2085          AVColorSpace     = C.AVCOL_SPC_SMPTE2085
+	AVCOL_SPC_CHROMA_DERIVED_NCL AVColorSpace     = C.AVCOL_SPC_CHROMA_DERIVED_NCL
+	AVCOL_SPC_CHROMA_DERIVED_CL  AVColorSpace     = C.AVCOL_SPC_CHROMA_DERIVED_CL
+	AVCOL_SPC_ICTCP              AVColorSpace     = C.AVCOL_SPC_ICTCP
 )
 
 const (
@@ -454,6 +456,20 @@ func AVUtil_color_primaries_name(primaries AVColorPrimaries) string {
 // none
 func AVUtil_color_transfer_name(transfer AVColorTransferCharacteristic) string {
 	return C.GoString(C.av_color_transfer_name(C.enum_AVColorTransferCharacteristic(transfer)))
+}
+
+// Return the name of where chroma samples are, such as "topleft", or empty if there's
+// none
+func AVUtil_chroma_location_name(location AVChromaLocation) string {
+	return C.GoString(C.av_chroma_location_name(C.enum_AVChromaLocation(location)))
+}
+
+// Return where chroma samples are with a name, or false if there's none
+func AVUtil_chroma_location_from_name(name string) (AVChromaLocation, bool) {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	v := C.av_chroma_location_from_name(cName)
+	return AVChromaLocation(v), v >= 0
 }
 
 // Return the color space with a name, or false if there's none

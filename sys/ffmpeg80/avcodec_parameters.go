@@ -405,6 +405,16 @@ func (ctx *AVCodecParameters) SetColorTransfer(transfer AVColorTransferCharacter
 	ctx.color_trc = C.enum_AVColorTransferCharacteristic(transfer)
 }
 
+// Video only: where chroma samples are
+func (ctx *AVCodecParameters) ChromaLocation() AVChromaLocation {
+	return AVChromaLocation(ctx.chroma_location)
+}
+
+// Video only: where chroma samples are
+func (ctx *AVCodecParameters) SetChromaLocation(location AVChromaLocation) {
+	ctx.chroma_location = C.enum_AVChromaLocation(location)
+}
+
 // SetExtraData replaces the extra data, such as a codec's headers or the contents
 // of an attachment, with a copy
 func (ctx *AVCodecParameters) SetExtraData(data []byte) error {

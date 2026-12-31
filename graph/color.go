@@ -5,6 +5,7 @@ import (
 
 	// Packages
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	types "github.com/mutablelogic/go-media/internal/types"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
@@ -12,16 +13,18 @@ import (
 ////////////////////////////////////////////////////////////////////////////////
 // TYPES
 
-// sourceColor is the primaries and transfer of a source's frames
+// sourceColor is what a source's frames have of their color which isn't on a filter's
+// link. It's empty for what isn't known.
 type sourceColor struct {
-	primaries ff.AVColorPrimaries
-	transfer  ff.AVColorTransferCharacteristic
+	primaries string
+	transfer  string
+	location  string // Of chroma samples
+	mastering string // The HDR10 metadata, as profile.Color has it
+	light     string
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 // GLOBALS
-
-var unknownColor = sourceColor{ff.AVCOL_PRI_UNSPECIFIED, ff.AVCOL_TRC_UNSPECIFIED}
 
 // combineFilters are the filters whose frames are made from more than one
 // input, or are any of them. Others with more than one, such as "overlay", have
@@ -51,16 +54,29 @@ var colorFilters = map[string][]string{
 	"zscale":         nil,
 }
 
+// lightFilters are the filters which may change how bright their frames are, and don't
+// say so with another transfer, so that the HDR10 metadata isn't of them. FFmpeg
+// removes it from the frames too.
+var lightFilters = []string{"haldclut", "lut", "lut1d", "lut2", "lut3d", "lutrgb", "lutyuv", "negate", "sidedata", "tlut2"}
+
+// locationFilters are the filters which may change where chroma samples are, with the
+// options which do
+var locationFilters = map[string][]string{
+	"scale":     {"in_chroma_loc", "out_chroma_loc"},
+	"scale2ref": {"in_chroma_loc", "out_chroma_loc"},
+	"setparams": {"chroma_location"},
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
 // completeColor sets the color which a video profile doesn't, for a target's
-// pad: its space and range from a buffer sink which is configured, and its
-// primaries and transfer from the source of the frames. FFmpeg has those only
-// on the frames, which an encoder is opened before.
+// pad: its space and range from a buffer sink which is configured, and the rest
+// from the source of the frames. FFmpeg has that only on the frames, which an
+// encoder is opened before.
 func (s *state) completeColor(pad schema.Pad, p *profile.VideoProfile, sink *ff.AVFilterContext) error {
 	set := func(value *string, option, name string) error {
-		if value != nil || name == "" || name == "unknown" || name == "reserved" {
+		if value != nil || name == "" || name == "unknown" || name == "unspecified" || name == "reserved" {
 			return nil
 		}
 		return p.Set(option, name)
@@ -72,51 +88,89 @@ func (s *state) completeColor(pad schema.Pad, p *profile.VideoProfile, sink *ff.
 		return err
 	}
 	color := s.colorSource(pad)
-	if err := set(p.ColorPrimaries, profile.OptionColorPrimaries, ff.AVUtil_color_primaries_name(color.primaries)); err != nil {
+	if err := set(p.ColorPrimaries, profile.OptionColorPrimaries, color.primaries); err != nil {
+		return err
+	} else if err := set(p.ColorTransfer, profile.OptionColorTransfer, color.transfer); err != nil {
 		return err
 	}
-	return set(p.ColorTransfer, profile.OptionColorTransfer, ff.AVUtil_color_transfer_name(color.transfer))
+
+	// It's only for 4:2:0
+	if desc := ff.AVUtil_get_pix_fmt_desc(link.PixelFormat()); desc != nil && desc.Log2ChromaW() == 1 && desc.Log2ChromaH() == 1 {
+		if err := set(p.ChromaLocation, profile.OptionChromaLocation, color.location); err != nil {
+			return err
+		}
+	}
+
+	// It's of the source's brightness, which the profile may say isn't the target's
+	if types.Value(p.ColorTransfer) != color.transfer {
+		return nil
+	} else if err := set(p.MasteringDisplay, profile.OptionMasteringDisplay, color.mastering); err != nil {
+		return err
+	}
+	return set(p.ContentLight, profile.OptionContentLight, color.light)
 }
 
-// colorSource returns the primaries and transfer of a pad's frames, from the
-// sources they're from, which are unspecified when a filter may change them, or
-// combines inputs which aren't the same
+// colorSource returns the color of a pad's frames, from the sources they're from,
+// without what a filter may change, or combines from inputs which aren't the same
 func (s *state) colorSource(pad schema.Pad) sourceColor {
 	index := slices.IndexFunc(s.schema.Links, func(link schema.Link) bool { return link.To == pad })
 	if index < 0 {
-		return unknownColor
+		return sourceColor{}
 	}
 	from := s.schema.Links[index].From
 	n := s.nodes[from.Node]
 	if n.node.Type == schema.NodeSource {
 		output, err := n.output(from)
 		if err != nil || output.Type != schema.MediaVideo {
-			return unknownColor
+			return sourceColor{}
 		}
 		i, _ := output.Pad.Index()
-		if stream := n.reader.Streams()[i]; stream != nil {
-			par := stream.Par()
-			return sourceColor{par.ColorPrimaries(), par.ColorTransfer()}
+		color := n.reader.Color(i)
+		return sourceColor{
+			primaries: types.Value(color.ColorPrimaries),
+			transfer:  types.Value(color.ColorTransfer),
+			location:  types.Value(color.ChromaLocation),
+			mastering: types.Value(color.MasteringDisplay),
+			light:     types.Value(color.ContentLight),
 		}
-		return unknownColor
 	} else if changesColor(*n.node) {
-		return unknownColor
+		return sourceColor{}
 	}
+	color := s.inputColor(n, from)
+	if slices.Contains(lightFilters, n.node.Filter) {
+		color.mastering, color.light = "", ""
+	}
+	if names, exists := locationFilters[n.node.Filter]; exists && setsOption(*n.node, names) {
+		color.location = ""
+	}
+	return color
+}
+
+// inputColor returns the color of the inputs which a filter's output is from
+func (s *state) inputColor(n *Node, from schema.Pad) sourceColor {
 	if !slices.Contains(combineFilters, n.node.Filter) {
 		output, _ := from.Index()
 		return s.colorSource(schema.NewPad(from.Node, colorInput(*n.node, output)))
 	}
 
 	// Every input has to have the same
-	result, first := unknownColor, true
+	var result sourceColor
+	first := true
 	for _, link := range s.schema.Links {
 		if link.To.Node != from.Node {
 			continue
 		}
 		if color := s.colorSource(link.To); first {
 			result, first = color, false
-		} else if color != result {
-			return unknownColor
+		} else if color.primaries != result.primaries || color.transfer != result.transfer {
+			return sourceColor{}
+		} else {
+			if color.mastering != result.mastering || color.light != result.light {
+				result.mastering, result.light = "", ""
+			}
+			if color.location != result.location {
+				result.location = ""
+			}
 		}
 	}
 	return result
@@ -132,6 +186,11 @@ func changesColor(node schema.Node) bool {
 	if !exists || len(names) == 0 {
 		return exists
 	}
+	return setsOption(node, names)
+}
+
+// setsOption returns whether a filter has any of some options, or may have
+func setsOption(node schema.Node, names []string) bool {
 	opts, err := ResolveOptions(node)
 	return err != nil || slices.ContainsFunc(opts, func(opt schema.Option) bool { return slices.Contains(names, opt.Name) })
 }

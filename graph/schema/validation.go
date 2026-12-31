@@ -56,6 +56,9 @@ type Format struct {
 	ColorRange        string    `json:"color_range,omitempty" help:"Color range of video, when it's known." example:"tv"`
 	ColorPrimaries    string    `json:"color_primaries,omitempty" help:"Color primaries of video, for a target, when they're known." example:"bt709"`
 	ColorTransfer     string    `json:"color_transfer,omitempty" help:"Color transfer of video, for a target, when it's known." example:"bt709"`
+	ChromaLocation    string    `json:"chroma_location,omitempty" help:"Where the chroma samples of video are, for a target, when it's known." example:"left"`
+	MasteringDisplay  string    `json:"mastering_display,omitempty" help:"The display which HDR10 video was made on, for a target, when it's known." example:"G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(10000000,50)"`
+	ContentLight      string    `json:"content_light_level,omitempty" help:"The most light of HDR10 video, of a pixel and of a frame on average, for a target, when it's known." example:"1000,400"`
 	SampleRate        int       `json:"sample_rate,omitempty" help:"Samples a second, for audio." example:"48000"`
 	SampleFormat      string    `json:"sample_format,omitempty" help:"Sample format of audio." example:"fltp"`
 	ChannelLayout     string    `json:"channel_layout,omitempty" help:"Channel layout of audio." example:"stereo"`

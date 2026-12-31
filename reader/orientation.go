@@ -10,6 +10,8 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	hdr "github.com/mutablelogic/go-media/internal/hdr"
+	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
@@ -19,7 +21,9 @@ import (
 // picture is what's from a stream's first picture, when it was found
 type picture struct {
 	orientation
-	found bool
+	mastering *string // The HDR10 metadata, as profile.Color has it, or nil
+	light     *string
+	found     bool
 }
 
 // seekPoint is where a stream was seeked to, in its timebase
@@ -69,7 +73,31 @@ func (r *Reader) Mirrored(stream int) bool {
 	return r.orientation(stream).mirrored
 }
 
-// LookAhead decodes a video stream's first picture when Rotation and Mirrored need it,
+// Color returns the color of a video stream, without what isn't known. The HDR10
+// metadata of video whose transfer is HDR is from the container, or else from the first
+// picture, which is looked for as Rotation does.
+func (r *Reader) Color(stream int) profile.Color {
+	if r.input == nil {
+		return profile.Color{}
+	}
+	ctx := r.input.Stream(stream)
+	if ctx == nil || ctx.CodecPar().CodecType() != ff.AVMEDIA_TYPE_VIDEO {
+		return profile.Color{}
+	}
+	color := profile.NewColor(ctx.CodecPar())
+	if r.hasPicture(stream) && lacksHDR(color) {
+		p := r.picture(stream)
+		if color.MasteringDisplay == nil {
+			color.MasteringDisplay = p.mastering
+		}
+		if color.ContentLight == nil {
+			color.ContentLight = p.light
+		}
+	}
+	return color
+}
+
+// LookAhead decodes a video stream's first picture when Rotation, Mirrored or Color need it,
 // and keeps what it reads for Decode. They do so themselves, but it waits for a network
 // until the context is cancelled, and returns its error, after which the reader needs a
 // Seek. It isn't an error when there's no picture.
@@ -80,7 +108,9 @@ func (r *Reader) LookAhead(ctx context.Context, stream int) error {
 		return gomedia.ErrInternalError.With("reader is closed")
 	} else if !r.hasPicture(stream) {
 		return nil
-	} else if _, ok := r.input.Stream(stream).CodecPar().DisplayMatrix(); ok {
+	}
+	par := r.input.Stream(stream).CodecPar()
+	if _, ok := par.DisplayMatrix(); ok && !lacksHDR(profile.NewColor(par)) {
 		return nil
 	}
 	_, err := r.look(ctx, stream, false)
@@ -101,10 +131,20 @@ func (r *Reader) orientation(stream int) orientation {
 	} else if !r.hasPicture(stream) {
 		return orientation{}
 	}
+	return r.picture(stream).orientation
+}
+
+// lacksHDR returns whether video is HDR, without all of its HDR10 metadata
+func lacksHDR(color profile.Color) bool {
+	return color.IsHDR() && (color.MasteringDisplay == nil || color.ContentLight == nil)
+}
+
+// picture returns what's from a stream's first picture, unless it takes too long
+func (r *Reader) picture(stream int) picture {
 	ctx, cancel := context.WithTimeout(context.Background(), maxAheadTime)
 	defer cancel()
 	result, _ := r.look(ctx, stream, true)
-	return result.orientation
+	return result
 }
 
 // hasPicture returns whether a stream is video, and not artwork
@@ -155,8 +195,15 @@ func (r *Reader) seekable() bool {
 func (r *Reader) lookAhead(ctx context.Context, stream int) (result picture) {
 	decoder, err := NewDecoder(func(f frame.Frame) error {
 		result.found = true
-		if matrix, ok := ff.AVUtil_frame_display_matrix(f.(*frame.VideoFrame).AVFrame); ok {
+		raw := f.(*frame.VideoFrame).AVFrame
+		if matrix, ok := ff.AVUtil_frame_display_matrix(raw); ok {
 			result.orientation = newOrientation(matrix)
+		}
+		if text := hdr.FormatMasteringDisplay(ff.AVUtil_frame_mastering_display(raw)); text != "" {
+			result.mastering = &text
+		}
+		if text := hdr.FormatContentLight(ff.AVUtil_frame_content_light(raw)); text != "" {
+			result.light = &text
 		}
 		return io.EOF
 	})

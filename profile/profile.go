@@ -240,7 +240,7 @@ func profileMetaVideoFromPar(par *ff.AVCodecParameters, codec *ff.AVCodec) *Prof
 	if v := par.SampleAspectRatio(); v.Num() > 0 && v.Den() > 0 {
 		meta.SampleAspectRatio = types.Ptr(fmt.Sprintf("%d/%d", v.Num(), v.Den()))
 	}
-	meta.Color = colorFromPar(par)
+	meta.Color = NewColor(par)
 
 	// FrameRate is deliberately left nil: AVCodecParameters has no frame
 	// rate field of its own (it's a stream-level property), and a demuxed
@@ -278,4 +278,9 @@ const (
 	OptionColorRange     = "color_range"
 	OptionColorPrimaries = "color_primaries"
 	OptionColorTransfer  = "color_transfer"
+
+	// Where chroma samples are, and what HDR10 video was made for
+	OptionChromaLocation   = "chroma_location"
+	OptionMasteringDisplay = "mastering_display"
+	OptionContentLight     = "content_light_level"
 )

@@ -100,6 +100,9 @@ as the sound of a recording when its picture ends.
 Frames are converted to a profile's pixel or sample format and its color space and range. They
 aren't converted to its size, frame rate, sample rate or channels, so add a filter for those.
 
+HDR10 metadata goes from the source to the target, unless a filter may change how bright the video is,
+such as `tonemap` or `lut3d`. Dolby Vision and HDR10+ metadata doesn't.
+
 `AddFrameTarget` calls a function with each frame, which is only valid until it returns. Return
 `io.EOF` to stop. What a filter such as `ebur128` or `cropdetect` measures is in the frame's
 `Metadata`:
