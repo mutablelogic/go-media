@@ -2,6 +2,7 @@ package graph
 
 import (
 	"slices"
+	"strconv"
 
 	// Packages
 	schema "github.com/mutablelogic/go-media/graph/schema"
@@ -54,17 +55,44 @@ var colorFilters = map[string][]string{
 	"zscale":         nil,
 }
 
-// lightFilters are the filters which may change how bright their frames are, and don't
-// say so with another transfer, so that the HDR10 metadata isn't of them. FFmpeg
-// removes it from the frames too.
-var lightFilters = []string{"haldclut", "lut", "lut1d", "lut2", "lut3d", "lutrgb", "lutyuv", "negate", "sidedata", "tlut2"}
+// lightFilters are the filters which don't make their frames brighter, so that the
+// HDR10 metadata is still true of them. It's left out after any other, as FFmpeg
+// doesn't say, and a display may clip video which is brighter than its metadata.
+var lightFilters = []string{
+	// The same pictures, or some of them
+	"blackdetect", "blackframe", "copy", "cropdetect", "decimate", "field", "fieldhint", "fieldmatch", "fieldorder",
+	"format", "fps", "framestep", "freezedetect", "freezeframes", "hwdownload", "hwmap", "hwupload", "idet",
+	"interleave", "interlace", "loop", "metadata", "mpdecimate", "noformat", "null", "perms", "pullup", "random",
+	"realtime", "reverse", "scdet", "segment", "select", "sendcmd", "separatefields", "setdar", "setfield",
+	"setparams", "setpts", "setsar", "settb", "showinfo", "shuffleframes", "split", "streamselect", "telecine",
+	"tinterlace", "trim", "vfrdet", "weave", "doubleweave", "zmq",
+	// Turned, moved, or another size
+	"crop", "fillborders", "hflip", "hstack", "pad", "rotate", "scale", "scale2ref", "scroll", "tile", "tpad",
+	"transpose", "untile", "vflip", "vstack", "xstack", "zoompan",
+	// Made from the same pictures
+	"atadenoise", "bwdif", "concat", "deband", "deblock", "delogo", "deshake", "estdif", "fade", "framerate",
+	"gradfun", "hqdn3d", "minterpolate", "nlmeans", "nnedi", "vaguedenoiser", "vidstabdetect", "vidstabtransform",
+	"w3fdif", "xfade", "yadif",
+	// With something drawn on them
+	"ass", "drawbox", "drawgrid", "drawtext", "overlay", "subtitles",
+}
 
 // locationFilters are the filters which may change where chroma samples are, with the
-// options which do
+// options which do, or none when it's always
 var locationFilters = map[string][]string{
-	"scale":     {"in_chroma_loc", "out_chroma_loc"},
-	"scale2ref": {"in_chroma_loc", "out_chroma_loc"},
-	"setparams": {"chroma_location"},
+	"hflip":            nil,
+	"lenscorrection":   nil,
+	"perspective":      nil,
+	"rotate":           nil,
+	"scale":            {"in_chroma_loc", "out_chroma_loc"},
+	"scale2ref":        {"in_chroma_loc", "out_chroma_loc"},
+	"setparams":        {"chroma_location"},
+	"shear":            nil,
+	"transpose":        nil,
+	"v360":             nil,
+	"vflip":            nil,
+	"vidstabtransform": nil,
+	"zoompan":          nil,
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -101,8 +129,9 @@ func (s *state) completeColor(pad schema.Pad, p *profile.VideoProfile, sink *ff.
 		}
 	}
 
-	// It's of the source's brightness, which the profile may say isn't the target's
-	if types.Value(p.ColorTransfer) != color.transfer {
+	// It's of the source's brightness, which the profile may say isn't the target's. It
+	// may also say what the source's is, when that isn't known.
+	if types.Value(p.ColorTransfer) != color.transfer && !(color.transfer == "" && p.IsHDR()) {
 		return nil
 	} else if err := set(p.MasteringDisplay, profile.OptionMasteringDisplay, color.mastering); err != nil {
 		return err
@@ -126,6 +155,9 @@ func (s *state) colorSource(pad schema.Pad) sourceColor {
 		}
 		i, _ := output.Pad.Index()
 		color := n.reader.Color(i)
+		if !n.stored && len(uprightFilters(n.reader.Mirrored(i), n.reader.Rotation(i))) > 0 {
+			color.ChromaLocation = nil
+		}
 		return sourceColor{
 			primaries: types.Value(color.ColorPrimaries),
 			transfer:  types.Value(color.ColorTransfer),
@@ -133,14 +165,14 @@ func (s *state) colorSource(pad schema.Pad) sourceColor {
 			mastering: types.Value(color.MasteringDisplay),
 			light:     types.Value(color.ContentLight),
 		}
-	} else if changesColor(*n.node) {
+	} else if mayChange(*n.node, colorFilters) {
 		return sourceColor{}
 	}
 	color := s.inputColor(n, from)
-	if slices.Contains(lightFilters, n.node.Filter) {
+	if !slices.Contains(lightFilters, n.node.Filter) {
 		color.mastering, color.light = "", ""
 	}
-	if names, exists := locationFilters[n.node.Filter]; exists && setsOption(*n.node, names) {
+	if mayChange(*n.node, locationFilters) {
 		color.location = ""
 	}
 	return color
@@ -150,7 +182,13 @@ func (s *state) colorSource(pad schema.Pad) sourceColor {
 func (s *state) inputColor(n *Node, from schema.Pad) sourceColor {
 	if !slices.Contains(combineFilters, n.node.Filter) {
 		output, _ := from.Index()
-		return s.colorSource(schema.NewPad(from.Node, colorInput(*n.node, output)))
+		result := s.colorSource(schema.NewPad(from.Node, colorInput(*n.node, output)))
+		for _, link := range s.schema.Links {
+			if link.To.Node == from.Node && follows(*n.node, link.To, output) {
+				result.common(s.colorSource(link.To))
+			}
+		}
+		return result
 	}
 
 	// Every input has to have the same
@@ -165,28 +203,61 @@ func (s *state) inputColor(n *Node, from schema.Pad) sourceColor {
 		} else if color.primaries != result.primaries || color.transfer != result.transfer {
 			return sourceColor{}
 		} else {
-			if color.mastering != result.mastering || color.light != result.light {
-				result.mastering, result.light = "", ""
-			}
-			if color.location != result.location {
-				result.location = ""
-			}
+			result.common(color)
 		}
 	}
 	return result
 }
 
+// common removes the HDR10 metadata and chroma location which another doesn't have
+func (c *sourceColor) common(other sourceColor) {
+	if c.mastering != other.mastering || c.light != other.light {
+		c.mastering, c.light = "", ""
+	}
+	if c.location != other.location {
+		c.location = ""
+	}
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
 
-// changesColor returns whether a filter may change the primaries or transfer
-// of its frames
-func changesColor(node schema.Node) bool {
-	names, exists := colorFilters[node.Filter]
-	if !exists || len(names) == 0 {
-		return exists
+// follows returns whether an output of a filter has the frames of an input after, or
+// mixed with, those of another
+func follows(node schema.Node, input schema.Pad, output int) bool {
+	switch node.Filter {
+	case "xfade":
+		return true
+	case "concat":
+		// The inputs are the video, and then the audio, of each segment
+		index, _ := input.Index()
+		segment := max(1, intOption(node, "v", 1)+intOption(node, "a", 0))
+		return index%segment == output
 	}
-	return setsOption(node, names)
+	return false
+}
+
+// intOption returns the value of a filter's option, or another when it isn't set
+func intOption(node schema.Node, name string, value int) int {
+	opts, err := ResolveOptions(node)
+	if err != nil {
+		return value
+	}
+	for _, opt := range opts {
+		if opt.Name == name {
+			if v, err := strconv.Atoi(opt.Value); err == nil {
+				value = v
+			}
+		}
+	}
+	return value
+}
+
+// mayChange returns whether a filter is one of some, and has any of its options, when
+// it only counts with those
+func mayChange(node schema.Node, filters map[string][]string) bool {
+	names, exists := filters[node.Filter]
+	return exists && (len(names) == 0 || setsOption(node, names))
 }
 
 // setsOption returns whether a filter has any of some options, or may have
