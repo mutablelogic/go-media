@@ -67,7 +67,10 @@ func newHWFrames(t *testing.T, device *ff.AVBufferRef, width, height, size int) 
 	ctx.SetSoftwareFormat(ff.AV_PIX_FMT_NV12)
 	ctx.SetSize(width, height)
 	ctx.SetInitialPoolSize(size)
-	require.NoError(t, ff.AVUtil_hwframe_ctx_init(frames))
+	if err := ff.AVUtil_hwframe_ctx_init(frames); err != nil {
+		// Such as Vulkan on a Raspberry Pi, whose device opens
+		t.Skipf("the device can't make frames: %v", err)
+	}
 	return frames
 }
 
