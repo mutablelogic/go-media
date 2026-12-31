@@ -98,6 +98,8 @@ frame, or both. Either function can return `io.EOF` to stop early, which isn't a
 
 - Only streams given to a decoder's `Add` are decoded. Each can have codec options, such as
   `skip_frame=nokey` for keyframes alone
+- Without a function for packets, the other streams of an HLS playlist, such as its other qualities, aren't
+  downloaded. A later call can decode them, but not from some live streams
 - A packet or [frame](../frame/README.md) is only valid until the function returns
 - Cancelling the context stops it, also while it waits for a network stream, after which it can only be
   read again from a `Seek`. An `io.Reader` which is waiting isn't stopped, and nor may a device be
