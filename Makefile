@@ -221,6 +221,29 @@ ffmpeg-configure: mkdir pkconfig-dep ${BUILD_DIR}/${FFMPEG_VERSION} libass ffmpe
 		--prefix="$(shell realpath ${PREFIX})" \
 		--enable-static --pkg-config="${PKG_CONFIG}" --pkg-config-flags="--static" --extra-libs="-lpthread" ${FFMPEG_EXTRA_LDFLAGS} \
 		${FFMPEG_LICENSE_CONFIG} ${FFMPEG_PLATFORM_CONFIG} ${FFMPEG_CONFIG}
+	@$(MAKE) --no-print-directory ffmpeg-hardware
+
+# Print which hardware acceleration FFmpeg is configured with, and which it isn't, as
+# what's needed to build it wasn't found
+ifeq ($(OS),darwin)
+FFMPEG_HARDWARE = videotoolbox
+else ifeq ($(OS),windows)
+FFMPEG_HARDWARE = d3d11va d3d12va mediafoundation nvenc nvdec cuda_llvm amf libvpl vulkan
+else
+FFMPEG_HARDWARE = nvenc nvdec cuda_llvm vaapi libvpl vulkan
+endif
+.PHONY: ffmpeg-hardware
+ffmpeg-hardware:
+	@found=""; missing=""; \
+	for name in ${FFMPEG_HARDWARE}; do \
+		if grep -qi "^#define CONFIG_$$name 1" ${BUILD_DIR}/${FFMPEG_VERSION}/config.h; then \
+			found="$$found $$name"; \
+		else \
+			missing="$$missing $$name"; \
+		fi; \
+	done; \
+	echo "FFmpeg hardware acceleration:$${found:- none}"; \
+	test -z "$$missing" || echo "Not found, so not built:$$missing (see docs/building.md)"
 
 # Build ffmpeg
 .PHONY: ffmpeg-build
@@ -723,6 +746,7 @@ ffmpeg-dep:
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=1.0.0 dav1d && echo "--enable-libdav1d"))
 # Not Vulkan older than FFmpeg 8.1 accepts, such as Ubuntu 24.04's 1.3.275
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=1.3.277 vulkan && echo "--enable-vulkan"))
+	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=2.6 vpl && echo "--enable-libvpl"))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists zvbi-0.2 && echo "--enable-libzvbi"))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists soxr && echo "--enable-libsoxr"))
 # Not with Homebrew's openjpeg, which fails to link statically

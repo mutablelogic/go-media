@@ -52,17 +52,26 @@ dnf install pkg-config cmake nasm curl freetype-devel fribidi-devel harfbuzz-dev
   libde265-devel libaom-devel dav1d-devel
 ```
 
-**Vulkan Hardware Support (Linux):**
+### Hardware Acceleration
 
-```bash
-# Debian/Ubuntu
-apt install libvulkan-dev
+FFmpeg is built with the hardware acceleration whose packages are found. `make` prints which it has, and which it
+hasn't, after it configures FFmpeg, and `make ffmpeg-hardware` prints them again.
 
-# Fedora
-dnf install vulkan-loader-devel
-```
+| Acceleration | Debian/Ubuntu | Fedora | MSYS2 (`mingw-w64-ucrt-x86_64-...`) |
+| --- | --- | --- | --- |
+| NVIDIA (`nvenc`, `nvdec`) | `libffmpeg-nvenc-dev` | `nv-codec-headers` | `ffnvcodec-headers` |
+| NVIDIA's CUDA filters (`cuda_llvm`) | and `clang` | and `clang` | and `clang` |
+| AMD and Intel (`vaapi`) | `libva-dev libdrm-dev` | `libva-devel libdrm-devel` | |
+| Intel (`libvpl`) | `libvpl-dev` | `libvpl-devel` | `libvpl` |
+| Vulkan (`vulkan`) | `libvulkan-dev` | `vulkan-loader-devel` | `vulkan-headers vulkan-loader` |
+| AMD (`amf`) | | | `amf-headers` |
 
-FFmpeg 8.1 needs Vulkan 1.3.277 or later. An older one, such as Ubuntu 24.04's 1.3.275, is compiled out.
+VideoToolbox on macOS, and Direct3D and Media Foundation on Windows, need no packages. FFmpeg 8.1 needs Vulkan 1.3.277
+or later. An older one, such as Ubuntu 24.04's 1.3.275, is compiled out.
+
+A program which is built with VAAPI or `libvpl` needs their libraries to run, even without a GPU: `libva2 libva-drm2
+libdrm2` for VAAPI on Debian. The others are loaded when they're used. Each also needs the GPU's driver, such as
+`mesa-va-drivers` for VAAPI on AMD.
 
 ## Building
 
@@ -120,6 +129,9 @@ FFmpeg only allows in a GPL build):
 | --- | --- |
 | `ghcr.io/mutablelogic/go-media:<version>-<license>-dev` | Debian with the libraries in `/opt/go-media`, their headers and pkg-config files, and the tools to build with them, but no Go |
 | `ghcr.io/mutablelogic/go-media:<version>-<license>-runtime` | Debian slim, with only the packages a program linked with the libraries needs to run |
+
+The libraries have NVIDIA, VAAPI and Vulkan acceleration. The runtime images have no GPU drivers: NVIDIA's
+are from its Container Toolkit, and Mesa's or Intel's, for VAAPI and Vulkan, have to be installed.
 
 The runtime images have the DejaVu font for subtitles, which doesn't have Chinese, Japanese or Korean. Install
 another, such as `fonts-noto-cjk`, to draw those.
