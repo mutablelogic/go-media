@@ -572,14 +572,15 @@ func (p *Player) decode(ctx context.Context, r *reader.Reader, u *run) error {
 		u.mirrored, u.angle = r.Mirrored(u.video), r.Rotation(u.video)
 	}
 
-	// Stop reading for a seek. The one which is there is taken below.
-	pending := func(err error) error {
-		if err == nil && u.seeking() {
+	// Stop reading for a seek, which is taken below
+	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
+		if err := u.frame(f); err != nil {
+			return err
+		} else if u.seeking() {
 			return io.EOF
 		}
-		return err
-	}
-	decoder, err := reader.NewDecoder(func(f frame.Frame) error { return pending(u.frame(f)) })
+		return nil
+	})
 	if err != nil {
 		return err
 	}
@@ -593,7 +594,8 @@ func (p *Player) decode(ctx context.Context, r *reader.Reader, u *run) error {
 		}
 	}
 	for {
-		if err := r.Decode(ctx, func(*reader.Packet) error { return pending(nil) }, decoder); err != nil {
+		// Without a function for packets, a reader can skip the other streams
+		if err := r.Decode(ctx, nil, decoder); err != nil {
 			return err
 		}
 		if !u.seeking() {
