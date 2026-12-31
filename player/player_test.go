@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -125,6 +126,15 @@ func Test_Play_errors(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	assert.ErrorIs(t, onMain(func() error { return p.Play(ctx, r) }), context.Canceled)
+}
+
+// A live stream which isn't being sent has a playlist, but not those which it names
+func Test_Play_offline(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "master.m3u8")
+	require.NoError(t, os.WriteFile(name, []byte("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nmissing.m3u8\n"), 0o600))
+	_, err := play(t, newPlayer(t), open(t, name))
+	assert.ErrorIs(t, err, gomedia.ErrNotFound)
+	assert.ErrorContains(t, err, "no streams")
 }
 
 // Sound without video, and its controls from another goroutine

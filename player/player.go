@@ -521,6 +521,9 @@ func (p *Player) louder(d float64) {
 func newRun(r *reader.Reader, streams []int) (*run, error) {
 	u := &run{video: -1, audio: -1, duration: r.Duration()}
 	all := r.Streams()
+	if len(all) == 0 {
+		return nil, gomedia.ErrNotFound.With("the media has no streams, such as when a live stream isn't being sent")
+	}
 	if len(streams) == 0 {
 		if v, ok := r.BestStream(profile.Video); ok && r.CheckDecoder(v) == nil {
 			streams = append(streams, v)
