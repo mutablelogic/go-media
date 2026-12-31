@@ -490,6 +490,11 @@ func (r *Reader) Seek(stream int, d time.Duration) error {
 		return r.io.readErr(err)
 	}
 	r.interrupted, r.begun, r.sought = false, false, &seekPoint{ctx.Index(), tb}
+
+	// Look again for what wasn't found
+	r.looking.Lock()
+	defer r.looking.Unlock()
+	maps.DeleteFunc(r.pictures, func(_ int, p picture) bool { return !p.found })
 	return nil
 }
 

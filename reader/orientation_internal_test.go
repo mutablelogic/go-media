@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	// Packages
+	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
@@ -65,5 +66,19 @@ func Test_rewind(t *testing.T) {
 			r = other
 			assert.Equal(t, read(), got)
 		})
+	}
+}
+
+// A picture which wasn't found, such as at the end, is looked for again after a seek
+func Test_look_again(t *testing.T) {
+	r, err := Open(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
+	require.NoError(t, err)
+	defer r.Close()
+	stream, _ := r.BestStream(profile.Video)
+	require.NoError(t, r.Decode(t.Context(), func(*Packet) error { return nil }, nil))
+	for _, found := range []bool{false, true} {
+		assert.Zero(t, r.Rotation(stream))
+		assert.Equal(t, found, r.pictures[stream].found)
+		require.NoError(t, r.Seek(stream, 0))
 	}
 }
