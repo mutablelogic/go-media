@@ -152,7 +152,7 @@ are too early. Times are in the stream's own timestamps, which may not start at 
 ```go
 func seek(ctx context.Context, r *reader.Reader, stream int, at time.Duration, fn reader.FrameFn) error {
 	at += r.StartTime(stream)
-	if err := r.Seek(stream, at); err != nil {
+	if err := r.Seek(ctx, stream, at); err != nil {
 		return err
 	}
 	decoder, err := reader.NewDecoder(func(f frame.Frame) error {

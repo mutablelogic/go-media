@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,7 +145,7 @@ func Test_Decode_stalled(t *testing.T) {
 			close(stalled)
 			_, err = read(t.Context(), r)
 			assert.ErrorIs(t, err, gomedia.ErrBadParameter)
-			require.NoError(t, r.Seek(0, r.StartTime(0)))
+			require.NoError(t, r.Seek(t.Context(), 0, r.StartTime(0)))
 			got, err = read(t.Context(), r)
 			assert.NoError(t, err)
 			assert.Len(t, got, len(want))
@@ -185,7 +186,7 @@ func Test_Decode_resume(t *testing.T) {
 	defer r.Close()
 	all, err := count(t, r, t.Context())
 	require.NoError(t, err)
-	require.NoError(t, r.Seek(0, 0))
+	require.NoError(t, r.Seek(t.Context(), 0, 0))
 
 	first := 0
 	ctx, cancel := context.WithCancel(t.Context())
@@ -199,4 +200,37 @@ func Test_Decode_resume(t *testing.T) {
 	rest, err := count(t, r, t.Context())
 	assert.NoError(t, err)
 	assert.Equal(t, all, first+rest)
+}
+
+// A seek which reads to find the time is stopped when it's cancelled, and can be repeated
+func Test_Seek_stalled(t *testing.T) {
+	data := convert(t, filepath.Join("..", "etc", "test", "sample.mp4"), "mpegts")
+	var stalled atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if stalled.Load() {
+			<-r.Context().Done()
+			return
+		}
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+	}))
+	defer server.Close()
+	r, err := reader.Open(t.Context(), server.URL, reader.WithInput("", "probesize=100000", "short_seek_size=1000"))
+	require.NoError(t, err)
+	defer r.Close()
+
+	stalled.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	assert.Equal(t, context.DeadlineExceeded, r.Seek(ctx, 0, r.StartTime(0)+r.Duration()/2))
+	assert.Less(t, time.Since(start), 5*time.Second)
+	assert.Equal(t, context.DeadlineExceeded, r.Seek(ctx, 0, 0))
+
+	stalled.Store(false)
+	_, err = count(t, r, t.Context())
+	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+	require.NoError(t, r.Seek(t.Context(), 0, r.StartTime(0)+r.Duration()/2))
+	n, err := count(t, r, t.Context())
+	assert.NoError(t, err)
+	assert.NotZero(t, n)
 }

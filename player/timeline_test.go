@@ -429,3 +429,19 @@ func Test_Stop(t *testing.T) {
 	s.stop()
 	assert.Equal(t, maxPictures, <-added)
 }
+
+// A seek which is asked for just as the last is added isn't the end
+func Test_Seek_ending(t *testing.T) {
+	tl := newTimeline(func() {}, false)
+	tl.want(true, true)
+	tl.seek(5 * time.Second)
+	tl.end()
+	d, ok := tl.waitSeek()
+	assert.True(t, ok)
+	tl.sought(d, true)
+	_, _, finished := tl.next(time.Now())
+	assert.False(t, finished)
+	tl.end()
+	_, _, finished = tl.next(time.Now())
+	assert.True(t, finished)
+}

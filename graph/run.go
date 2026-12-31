@@ -239,7 +239,10 @@ func (r *run) open(ctx context.Context) error {
 		s := newSource(r.build, n, shared)
 		if len(s.pads) == 0 {
 			continue
-		} else if err := s.rewind(); err != nil {
+		} else if err := s.rewind(ctx); err != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return cerr
+			}
 			return nodeError(n.node.Name, err)
 		}
 		r.sources = append(r.sources, s)

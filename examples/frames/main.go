@@ -71,7 +71,7 @@ func save(ctx context.Context, r *reader.Reader, stream int, at time.Duration, p
 	// Timestamps may not start at zero. Seeking goes to the keyframe before
 	// the time, as decoding starts from one
 	at += r.StartTime(stream)
-	if err := r.Seek(stream, at); err != nil {
+	if err := r.Seek(ctx, stream, at); err != nil {
 		return false, err
 	}
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,8 +16,10 @@ import (
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
 	player "github.com/mutablelogic/go-media/player"
+	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
 	sdl "github.com/mutablelogic/go-media/sys/sdl3"
+	writer "github.com/mutablelogic/go-media/writer"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
 )
@@ -33,6 +36,7 @@ var calls = make(chan func())
 func TestMain(m *testing.M) {
 	for name, value := range map[string]string{
 		sdl.SDL_HINT_VIDEO_DRIVER: "dummy", sdl.SDL_HINT_AUDIO_DRIVER: "dummy", sdl.SDL_HINT_RENDER_DRIVER: "software",
+		sdl.SDL_HINT_NO_SIGNAL_HANDLERS: "1",
 	} {
 		if err := os.Setenv(name, value); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -236,4 +240,70 @@ func Test_Play_rotated(t *testing.T) {
 		_, err := play(t, p, open(t, media+name))
 		assert.NoError(t, err, name)
 	}
+}
+
+// Closing the window is one event, so what's played next isn't stopped too
+func Test_Close_window(t *testing.T) {
+	newPlayer(t)
+	assert.Equal(t, "0", sdl.SDL_GetHint(sdl.SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE))
+}
+
+// The last video's picture isn't left when there's only sound
+func Test_Play_next(t *testing.T) {
+	p := newPlayer(t)
+	black := func() bool {
+		var data []byte
+		require.NoError(t, onMain(func() (err error) { data, err = p.Pixels(); return err }))
+		require.NotEmpty(t, data)
+		for i, v := range data {
+			if i%4 != 3 && v != 0 {
+				return false
+			}
+		}
+		return true
+	}
+	_, err := play(t, p, open(t, media+"sample.jpg"))
+	require.NoError(t, err)
+	assert.False(t, black())
+	r := open(t, media+"sample.mp3")
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	assert.ErrorIs(t, onMain(func() error { return p.Play(ctx, r) }), context.DeadlineExceeded)
+	assert.True(t, black())
+}
+
+// Sound which is before the first picture can be gone back to
+func Test_Seek_sound(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "late.mkv")
+	w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"))
+	require.NoError(t, err)
+	video, err := profile.NewVideoProfile("mpeg4")
+	require.NoError(t, err)
+	audio, err := profile.NewAudioProfile("aac")
+	require.NoError(t, err)
+	g := graph.New()
+	_, err = g.AddTarget("out", w, graph.WithProfile(video), graph.WithProfile(audio))
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("testsrc2=d=3:s=160x90,format=yuv420p,setpts=PTS+2/TB[out:0];sine=d=5[out:1]"))
+	require.NoError(t, g.Run(t.Context()))
+	require.NoError(t, g.Close())
+
+	r := open(t, path)
+	stream, ok := r.FirstStream(profile.Video)
+	require.True(t, ok)
+	require.InDelta(t, 2, r.StartTime(stream).Seconds(), 0.1)
+	p := newPlayer(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- onMain(func() error { return p.Play(ctx, r) }) }()
+	require.Eventually(t, func() bool { return p.Position() > 100*time.Millisecond }, 5*time.Second, 5*time.Millisecond)
+	require.NoError(t, p.Seek(3*time.Second))
+	require.Eventually(t, func() bool { return p.Position() > 3100*time.Millisecond }, 5*time.Second, 5*time.Millisecond)
+	require.NoError(t, p.Seek(0))
+	var at time.Duration
+	require.Eventually(t, func() bool { at = p.Position(); return at > 0 }, 5*time.Second, 5*time.Millisecond)
+	assert.Less(t, at, time.Second)
+	cancel()
+	assert.ErrorIs(t, <-done, context.Canceled)
 }

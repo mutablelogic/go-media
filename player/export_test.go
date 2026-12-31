@@ -26,12 +26,17 @@ func (p *Player) Draw(f *frame.VideoFrame, mirrored bool, angle, width, height i
 	} else if err := p.screen.render(); err != nil {
 		return nil, "", err
 	}
+	data, err := p.Pixels()
+	return data, sdl.SDL_GetPixelFormatName(s.props.Format), err
+}
+
+// Pixels returns what's in the window as RGBA
+func (p *Player) Pixels() ([]byte, error) {
 	w, h, err := sdl.SDL_GetRenderOutputSize(p.screen.renderer)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	data, err := sdl.SDL_RenderReadPixels(p.screen.renderer, sdl.SDL_Rect{W: w, H: h})
-	return data, sdl.SDL_GetPixelFormatName(s.props.Format), err
+	return sdl.SDL_RenderReadPixels(p.screen.renderer, sdl.SDL_Rect{W: w, H: h})
 }
 
 // Convert returns a frame's samples as they're given to speakers with some channels

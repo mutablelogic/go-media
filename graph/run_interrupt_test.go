@@ -145,7 +145,7 @@ func pausedSource(t *testing.T) (*graph.Graph, *pausetest.Server) {
 		return nil
 	}, nil))
 	server.Pause()
-	require.NoError(t, r.Seek(video, 0))
+	require.NoError(t, r.Seek(t.Context(), video, 0))
 	g := graph.New()
 	t.Cleanup(func() { g.Close() })
 	_, err = g.AddSource("in", r)

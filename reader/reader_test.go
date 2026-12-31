@@ -318,7 +318,7 @@ func TestReader_Seek_AfterClose(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	if err := r.Seek(0, 0*time.Second); err == nil {
+	if err := r.Seek(t.Context(), 0, 0*time.Second); err == nil {
 		t.Fatal("Seek after Close: expected error")
 	}
 }
@@ -330,7 +330,7 @@ func TestReader_Seek(t *testing.T) {
 	}
 	defer r.Close()
 
-	if err := r.Seek(0, 500*time.Millisecond); err != nil {
+	if err := r.Seek(t.Context(), 0, 500*time.Millisecond); err != nil {
 		t.Fatalf("Seek: %v", err)
 	}
 }
@@ -342,7 +342,7 @@ func TestReader_Seek_InvalidStream(t *testing.T) {
 	}
 	defer r.Close()
 
-	if err := r.Seek(99, 0*time.Second); err == nil {
+	if err := r.Seek(t.Context(), 99, 0*time.Second); err == nil {
 		t.Fatal("Seek: expected error for invalid stream index")
 	}
 }

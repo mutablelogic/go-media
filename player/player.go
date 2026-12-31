@@ -117,10 +117,12 @@ func New(opt ...Opt) (*Player, error) {
 		return nil, gomedia.ErrBadParameter.With("there's already a player")
 	}
 
-	// Signals are for the program, rather than closing the window
-	if err := sdl.SDL_SetHint(sdl.SDL_HINT_NO_SIGNAL_HANDLERS, "1"); err != nil {
-		return nil, err
-	} else if err := sdl.SDL_Init(sdl.SDL_INIT_VIDEO); err != nil {
+	// Signals are for the program, rather than closing the window, which is one event, or
+	// the other would stop what's played next. It's an error when the environment has these,
+	// which is then used.
+	_ = sdl.SDL_SetHint(sdl.SDL_HINT_NO_SIGNAL_HANDLERS, "1")
+	_ = sdl.SDL_SetHint(sdl.SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0")
+	if err := sdl.SDL_Init(sdl.SDL_INIT_VIDEO); err != nil {
 		return nil, err
 	}
 	p := &Player{volume: o.volume, silent: sdl.SDL_Init(sdl.SDL_INIT_AUDIO)}
@@ -376,7 +378,7 @@ func (p *Player) play(ctx context.Context, u *run, fn func(context.Context, *run
 // loop shows pictures and handles events, until everything's played, it's cancelled, or
 // the window is closed
 func (p *Player) loop(ctx context.Context, u *run, added, fed <-chan error) error {
-	redraw := false
+	redraw := p.screen.shown // Without the last picture
 	for {
 		// Events
 		for {
@@ -598,15 +600,22 @@ func (p *Player) decode(ctx context.Context, r *reader.Reader, u *run) error {
 		if err := r.Decode(ctx, nil, decoder); err != nil {
 			return err
 		}
-		if !u.seeking() {
-			u.end()
-		}
+		u.end()
 		d, ok := u.waitSeek()
 		if !ok {
 			return nil
 		}
+		// Seeking by the video goes to its first picture, which may be after some sound
+		at, by := d+u.start, stream
+		if u.audio >= 0 && at < r.StartTime(stream) {
+			by = u.audio
+		}
+		err := r.Seek(ctx, by, at)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		// It goes on from where it was when it can't
-		u.sought(d, r.Seek(stream, d+u.start) == nil)
+		u.sought(d, err == nil)
 	}
 }
 

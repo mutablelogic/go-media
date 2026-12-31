@@ -126,11 +126,11 @@ func (t *timeline) want(video, audio bool) {
 	t.known, t.wantVideo, t.wantAudio = true, video, audio
 }
 
-// end says that no more is added, unless there's a seek
+// end says that no more is added, unless there's a seek, or is one to do
 func (t *timeline) end() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.ended = true
+	t.ended = t.target == nil
 	t.wake()
 }
 

@@ -38,10 +38,11 @@ const (
 
 // Hints, which are set before SDL_Init
 const (
-	SDL_HINT_VIDEO_DRIVER       = C.SDL_HINT_VIDEO_DRIVER       // Such as "dummy", which needs no screen
-	SDL_HINT_AUDIO_DRIVER       = C.SDL_HINT_AUDIO_DRIVER       // Such as "dummy", which needs no speakers
-	SDL_HINT_RENDER_DRIVER      = C.SDL_HINT_RENDER_DRIVER      // Such as "software"
-	SDL_HINT_NO_SIGNAL_HANDLERS = C.SDL_HINT_NO_SIGNAL_HANDLERS // "1" leaves an interrupt to the program, which otherwise is SDL_EVENT_QUIT
+	SDL_HINT_VIDEO_DRIVER              = C.SDL_HINT_VIDEO_DRIVER              // Such as "dummy", which needs no screen
+	SDL_HINT_AUDIO_DRIVER              = C.SDL_HINT_AUDIO_DRIVER              // Such as "dummy", which needs no speakers
+	SDL_HINT_RENDER_DRIVER             = C.SDL_HINT_RENDER_DRIVER             // Such as "software"
+	SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE = C.SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE // "0" leaves out SDL_EVENT_QUIT when the last window is asked to close
+	SDL_HINT_NO_SIGNAL_HANDLERS        = C.SDL_HINT_NO_SIGNAL_HANDLERS        // "1" leaves an interrupt to the program, which otherwise is SDL_EVENT_QUIT
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -79,6 +80,13 @@ func SDL_SetHint(name, value string) error {
 	defer C.free(unsafe.Pointer(cName))
 	defer C.free(unsafe.Pointer(cValue))
 	return try(func() bool { return bool(C.SDL_SetHint(cName, cValue)) })
+}
+
+// SDL_GetHint returns a hint, or "" when it isn't set
+func SDL_GetHint(name string) string {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	return C.GoString(C.SDL_GetHint(cName))
 }
 
 // SDL_GetVersion returns the version of the library which is linked

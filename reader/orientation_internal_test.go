@@ -79,6 +79,6 @@ func Test_look_again(t *testing.T) {
 	for _, found := range []bool{false, true} {
 		assert.Zero(t, r.Rotation(stream))
 		assert.Equal(t, found, r.pictures[stream].found)
-		require.NoError(t, r.Seek(stream, 0))
+		require.NoError(t, r.Seek(t.Context(), stream, 0))
 	}
 }

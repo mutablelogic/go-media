@@ -56,7 +56,7 @@ func first(t *testing.T, r *reader.Reader) (at time.Duration, err error) {
 // FFmpeg doesn't have. It may read as far as one which is after it, instead of asking.
 func farAway(t *testing.T, r *reader.Reader) {
 	t.Helper()
-	require.NoError(t, r.Seek(0, 9*time.Second))
+	require.NoError(t, r.Seek(t.Context(), 0, 9*time.Second))
 	_, err := first(t, r)
 	require.NoError(t, err)
 }
@@ -72,7 +72,7 @@ func Test_Rotation_paused(t *testing.T) {
 		defer r.Close()
 		farAway(t, r)
 		server.Pause()
-		require.NoError(t, r.Seek(0, want))
+		require.NoError(t, r.Seek(t.Context(), 0, want))
 		start := time.Now()
 		assert.Zero(t, r.Rotation(0))
 		assert.False(t, r.Mirrored(0))
@@ -92,7 +92,7 @@ func Test_LookAhead_paused(t *testing.T) {
 	defer r.Close()
 	farAway(t, r)
 	server.Pause()
-	require.NoError(t, r.Seek(0, 6*time.Second))
+	require.NoError(t, r.Seek(t.Context(), 0, 6*time.Second))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() {
@@ -103,7 +103,7 @@ func Test_LookAhead_paused(t *testing.T) {
 	_, err = first(t, r)
 	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
 
-	require.NoError(t, r.Seek(0, 6*time.Second))
+	require.NoError(t, r.Seek(t.Context(), 0, 6*time.Second))
 	require.NoError(t, r.LookAhead(t.Context(), 0))
 	at, err := first(t, r)
 	require.NoError(t, err)

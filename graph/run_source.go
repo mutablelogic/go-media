@@ -143,11 +143,11 @@ func (c *clock) wait(ctx context.Context) bool {
 // rewind seeks to the start of a source which a run has read. A live
 // source which didn't end goes on from where it is, as does one which can't
 // seek.
-func (s *source) rewind() error {
+func (s *source) rewind(ctx context.Context) error {
 	if !s.node.ran || (s.node.live && !s.node.ended) {
 		return nil
 	}
-	if err := reported(func() error { return s.node.reader.Seek(s.first, s.start) }); err != nil && s.node.ended {
+	if err := reported(func() error { return s.node.reader.Seek(ctx, s.first, s.start) }); err != nil && s.node.ended {
 		return fmt.Errorf("the source ended when the graph ran, and can't be read from its start: %w", err)
 	}
 	return nil
