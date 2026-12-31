@@ -171,7 +171,7 @@ func (t *Thumbnailer) Analyse(ctx context.Context) (*Analysis, error) {
 	result := &Analysis{Mode: t.mode, Duration: t.reader.Duration()}
 
 	// Start from the beginning, as Frame can have moved the reader
-	if err := t.seek(0); err != nil {
+	if err := t.seek(ctx, 0); err != nil {
 		return nil, err
 	}
 
@@ -280,7 +280,7 @@ func (t *Thumbnailer) chooseMode(ctx context.Context, duration time.Duration) (M
 	}, nil); err != nil {
 		return ModeAuto, err
 	}
-	if err := t.seek(0); err != nil {
+	if err := t.seek(ctx, 0); err != nil {
 		return ModeAuto, err
 	}
 
@@ -320,7 +320,7 @@ func (t *Thumbnailer) sampleKeyframes(ctx context.Context, duration time.Duratio
 	if err != nil {
 		return nil, err
 	}
-	if err := t.seek(0); err != nil {
+	if err := t.seek(ctx, 0); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(result, func(a, b Sample) int { return cmp.Compare(a.Time, b.Time) })
@@ -338,7 +338,7 @@ func (t *Thumbnailer) seekKeyframes(ctx context.Context, duration time.Duration)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := t.seek(at); err != nil {
+		if err := t.seek(ctx, at); err != nil {
 			return nil, err
 		}
 		if err := t.decode(ctx, measureWidth, 0, "skip_frame=nokey", false, func(ts time.Duration, ok bool, img *image.YCbCr) error {
@@ -354,7 +354,7 @@ func (t *Thumbnailer) seekKeyframes(ctx context.Context, duration time.Duration)
 			return nil, err
 		}
 	}
-	if err := t.seek(0); err != nil {
+	if err := t.seek(ctx, 0); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -396,7 +396,7 @@ func (t *Thumbnailer) sampleSeek(ctx context.Context, duration time.Duration) ([
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := t.seek(at); err != nil {
+		if err := t.seek(ctx, at); err != nil {
 			return nil, err
 		}
 		if err := t.decode(ctx, measureWidth, 0, "", false, func(ts time.Duration, ok bool, img *image.YCbCr) error {
@@ -422,7 +422,7 @@ func (t *Thumbnailer) frameAt(ctx context.Context, at time.Duration) (image.Imag
 	if t.reader == nil {
 		return nil, gomedia.ErrInternalError.With("thumbnailer is closed")
 	}
-	if err := t.seek(at); err != nil {
+	if err := t.seek(ctx, at); err != nil {
 		return nil, err
 	}
 	var result image.Image
@@ -547,8 +547,8 @@ func (t *Thumbnailer) time(ts int64) (time.Duration, bool) {
 }
 
 // seek seeks the reader to a time from the stream's first frame
-func (t *Thumbnailer) seek(at time.Duration) error {
-	return t.reader.Seek(t.stream, t.start+at)
+func (t *Thumbnailer) seek(ctx context.Context, at time.Duration) error {
+	return t.reader.Seek(ctx, t.stream, t.start+at)
 }
 
 // size returns a size, of the video upright, keeping its displayed aspect

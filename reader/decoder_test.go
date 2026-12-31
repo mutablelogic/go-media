@@ -165,7 +165,7 @@ func TestReader_Decode_FrameFn_EOF_Flush(t *testing.T) {
 	if err := r.Decode(context.Background(), nil, d); err != nil {
 		t.Fatalf("Decode: %v", err)
 	}
-	if err := r.Seek(0, 0); err != nil {
+	if err := r.Seek(t.Context(), 0, 0); err != nil {
 		t.Fatalf("Seek: %v", err)
 	}
 	d, err = reader.NewDecoder(func(frame.Frame) error {

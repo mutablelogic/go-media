@@ -26,6 +26,16 @@ pcm etc/test/sample.mp3 > audio.pcm
 cat etc/test/sample.mp3 | stdin
 ```
 
+## Playing
+
+[play](play/main.go) plays a file, URL or device in a window, with the [player](../player/README.md). It needs
+SDL 3, so `make examples` leaves it out:
+
+```bash
+go run -tags sdl ./examples/play etc/test/sample.mp4
+go run -tags sdl ./examples/play -filter hflip etc/test/sample.mp4
+```
+
 ## Writing
 
 | Example | What it does |

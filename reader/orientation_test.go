@@ -82,9 +82,9 @@ func Test_Rotation_ahead(t *testing.T) {
 
 	// At the end, and after a seek
 	assert.Zero(t, r.Rotation(0))
-	require.NoError(t, r.Seek(0, 0))
+	require.NoError(t, r.Seek(t.Context(), 0, 0))
 	other := openFile(t, path)
-	require.NoError(t, other.Seek(0, 0))
+	require.NoError(t, other.Seek(t.Context(), 0, 0))
 	assert.Equal(t, packets(t, other), packets(t, r))
 
 	// In the middle, where it's also stopped before what was read ahead is

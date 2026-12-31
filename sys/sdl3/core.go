@@ -22,7 +22,10 @@ import "C"
 // TYPES
 
 // SDL_InitFlags are the parts of SDL to start
-type SDL_InitFlags C.SDL_InitFlags
+type (
+	SDL_InitFlags C.SDL_InitFlags
+	SDL_ThreadID  C.SDL_ThreadID
+)
 
 ////////////////////////////////////////////////////////////////////////////////
 // GLOBALS
@@ -35,9 +38,11 @@ const (
 
 // Hints, which are set before SDL_Init
 const (
-	SDL_HINT_VIDEO_DRIVER  = C.SDL_HINT_VIDEO_DRIVER  // Such as "dummy", which needs no screen
-	SDL_HINT_AUDIO_DRIVER  = C.SDL_HINT_AUDIO_DRIVER  // Such as "dummy", which needs no speakers
-	SDL_HINT_RENDER_DRIVER = C.SDL_HINT_RENDER_DRIVER // Such as "software"
+	SDL_HINT_VIDEO_DRIVER              = C.SDL_HINT_VIDEO_DRIVER              // Such as "dummy", which needs no screen
+	SDL_HINT_AUDIO_DRIVER              = C.SDL_HINT_AUDIO_DRIVER              // Such as "dummy", which needs no speakers
+	SDL_HINT_RENDER_DRIVER             = C.SDL_HINT_RENDER_DRIVER             // Such as "software"
+	SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE = C.SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE // "0" leaves out SDL_EVENT_QUIT when the last window is asked to close
+	SDL_HINT_NO_SIGNAL_HANDLERS        = C.SDL_HINT_NO_SIGNAL_HANDLERS        // "1" leaves an interrupt to the program, which otherwise is SDL_EVENT_QUIT
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -63,12 +68,25 @@ func SDL_IsMainThread() bool {
 	return bool(C.SDL_IsMainThread())
 }
 
+// SDL_GetCurrentThreadID returns the id of the thread which it's called on, which can be
+// before SDL_Init. A goroutine moves between threads, unless it's locked to one.
+func SDL_GetCurrentThreadID() SDL_ThreadID {
+	return SDL_ThreadID(C.SDL_GetCurrentThreadID())
+}
+
 // SDL_SetHint sets a hint, which an environment variable with its name comes before
 func SDL_SetHint(name, value string) error {
 	cName, cValue := C.CString(name), C.CString(value)
 	defer C.free(unsafe.Pointer(cName))
 	defer C.free(unsafe.Pointer(cValue))
 	return try(func() bool { return bool(C.SDL_SetHint(cName, cValue)) })
+}
+
+// SDL_GetHint returns a hint, or "" when it isn't set
+func SDL_GetHint(name string) string {
+	cName := C.CString(name)
+	defer C.free(unsafe.Pointer(cName))
+	return C.GoString(C.SDL_GetHint(cName))
 }
 
 // SDL_GetVersion returns the version of the library which is linked

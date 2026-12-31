@@ -467,29 +467,41 @@ func deviceFrameRate(guess, timebase, asked ff.AVRational) ff.AVRational {
 }
 
 // Seek to a specific time in the media stream, in the stream's own
-// timestamps (see StartTime)
-func (r *Reader) Seek(stream int, d time.Duration) error {
-	if r.input == nil {
+// timestamps (see StartTime).
+//
+// The context's error is returned when it's cancelled first, as some formats read to find
+// the time, such as from a network, and the reader then needs another Seek. As for Decode,
+// one from NewReader waits for its io.Reader.
+func (r *Reader) Seek(ctx context.Context, stream int, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	} else if r.input == nil {
 		return gomedia.ErrInternalError.With("reader is closed")
 	}
-	ctx := r.input.Stream(stream)
-	if ctx == nil {
+	s := r.input.Stream(stream)
+	if s == nil {
 		return gomedia.ErrBadParameter.With("stream not found")
 	}
 	// Rescale from nanoseconds (time.Duration's unit) to the stream's own
 	// timebase using exact integer arithmetic, rather than a float64
 	// division which would lose precision for large durations.
-	tb := ff.AVUtil_rational_rescale_q(int64(d), ff.AVUtil_rational(1, int(time.Second)), ctx.TimeBase())
+	tb := ff.AVUtil_rational_rescale_q(int64(d), ff.AVUtil_rational(1, int(time.Second)), s.TimeBase())
 	// At the moment, it seeks to the previous keyframe
 	r.dropAhead()
 	if r.interrupted {
 		r.input.ClearError()
 	}
-	if err := ff.AVFormat_seek_frame(r.input, ctx.Index(), tb, ff.AVSEEK_FLAG_BACKWARD); err != nil {
+	defer r.watch(ctx)()
+	err := ff.AVFormat_seek_frame(r.input, s.Index(), tb, ff.AVSEEK_FLAG_BACKWARD)
+	if r.wait != nil && r.wait.IsSet() {
+		// It may have stopped anywhere, or say that it found the time
+		r.begun, r.interrupted = true, true
+		return ctx.Err()
+	} else if err != nil {
 		r.begun = true
 		return r.io.readErr(err)
 	}
-	r.interrupted, r.begun, r.sought = false, false, &seekPoint{ctx.Index(), tb}
+	r.interrupted, r.begun, r.sought = false, false, &seekPoint{s.Index(), tb}
 
 	// Look again for what wasn't found
 	r.looking.Lock()

@@ -820,3 +820,21 @@ func Test_ContactSheet(t *testing.T) {
 	run(t, "contact-sheet", "-n", "4", "-columns", "2", "-width", "160", media+"sample.mp4", path)
 	size(t, path, 8+2*(160+8), 8+2*(90+20+8))
 }
+
+// It needs SDL, so it's only built when that's installed
+func Test_play(t *testing.T) {
+	if err := exec.Command("pkg-config", "--exists", "sdl3").Run(); err != nil {
+		t.Skip("SDL 3 isn't installed")
+	}
+	if output, err := exec.Command("go", "build", "-tags=sdl", "-ldflags=-s -w", "-o", bin+string(filepath.Separator), "./play").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	t.Setenv("SDL_VIDEO_DRIVER", "dummy")
+	t.Setenv("SDL_AUDIO_DRIVER", "dummy")
+	t.Setenv("SDL_RENDER_DRIVER", "software")
+	start := time.Now()
+	run(t, "play", "-volume", "0.5", media+"rotated.mp4")
+	run(t, "play", "-filter", "hflip", media+"sample.mp4")
+	assert.Greater(t, time.Since(start), 5*time.Second)
+	assert.ErrorContains(t, fails(t, "play", "-volume", "2", media+"rotated.mp4"), "volume")
+}
