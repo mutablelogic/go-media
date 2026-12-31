@@ -93,3 +93,32 @@ func Test_Run_cancel_stalled(t *testing.T) {
 		assert.InDelta(t, 5.5, track.last(), 0.5)
 	}
 }
+
+// panics is an output which panics
+type panics struct{}
+
+func (panics) Write([]byte) (int, error) {
+	panic("the output panics")
+}
+
+// It can be closed after a writer panics while it's opened
+func Test_Close_panic(t *testing.T) {
+	g := graph.New()
+	w, err := writer.NewWriter(panics{}, profile.OutputWithName("wav"))
+	require.NoError(t, err)
+	_, err = g.AddTarget("out", w)
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("sine=duration=1[out:0]"))
+	assert.Panics(t, func() { _ = g.Run(t.Context()) })
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		defer func() { _ = recover() }() // As the output does so again
+		_ = g.Close()
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close doesn't return")
+	}
+}
