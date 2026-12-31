@@ -191,11 +191,16 @@ func (ctx *AVCodecContext) SetHWFramesContext(frames *AVBufferRef) error {
 }
 
 // SetHWFormat sets the hardware pixel format which a decoder should decode to, before
-// it's opened: see AVCodec_get_hw_config. When the decoder can't, it's an error if the
-// format is required, or otherwise it decodes in software. AV_PIX_FMT_NONE leaves the
-// choice to FFmpeg. It uses the codec's opaque field.
-func (ctx *AVCodecContext) SetHWFormat(format AVPixelFormat, required bool) {
+// it's opened: see AVCodec_get_hw_config. When the decoder can't, it decodes in software,
+// unless the format is required. Then it's an error here for a decoder which never
+// decodes to the format, such as libdav1d, or otherwise when it decodes.
+// AV_PIX_FMT_NONE leaves the choice to FFmpeg. It uses the codec's opaque field.
+func (ctx *AVCodecContext) SetHWFormat(format AVPixelFormat, required bool) error {
+	if required && format != AV_PIX_FMT_NONE && !hwHasFormat(ctx.Codec(), format) {
+		return AVError(-C.int(syscall.ENOSYS))
+	}
 	C.go_hw_set_format((*C.AVCodecContext)(ctx), C.enum_AVPixelFormat(format), boolToInt(required))
+	return nil
 }
 
 // SoftwarePixFmt returns the format of the data in a decoder's frames, when they're on
@@ -212,6 +217,20 @@ func (ctx *AVCodecContext) SetExtraHWFrames(frames int) {
 
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// hwHasFormat returns whether a codec has a way to use hardware with a pixel format
+func hwHasFormat(codec *AVCodec, format AVPixelFormat) bool {
+	if codec == nil {
+		return false
+	}
+	for i := 0; ; i++ {
+		if config := AVCodec_get_hw_config(codec, i); config == nil {
+			return false
+		} else if config.PixFmt() == format {
+			return true
+		}
+	}
+}
 
 // hwSetRef replaces a reference with a new one to a buffer, or with none
 func hwSetRef(dst **C.AVBufferRef, src *AVBufferRef) error {

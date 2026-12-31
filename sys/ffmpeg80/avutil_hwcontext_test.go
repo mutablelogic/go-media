@@ -47,7 +47,7 @@ func eachDevice(t *testing.T, fn func(*testing.T, ff.AVHWDeviceType, *ff.AVBuffe
 }
 
 // newHWFrames returns a pool of NV12 frames, or skips the test when the device has none
-func newHWFrames(t *testing.T, device *ff.AVBufferRef, width, height int) *ff.AVBufferRef {
+func newHWFrames(t *testing.T, device *ff.AVBufferRef, width, height, size int) *ff.AVBufferRef {
 	t.Helper()
 	constraints := ff.AVUtil_hwdevice_get_hwframe_constraints(device)
 	if constraints == nil {
@@ -66,7 +66,7 @@ func newHWFrames(t *testing.T, device *ff.AVBufferRef, width, height int) *ff.AV
 	ctx.SetFormat(constraints.Formats()[0])
 	ctx.SetSoftwareFormat(ff.AV_PIX_FMT_NV12)
 	ctx.SetSize(width, height)
-	ctx.SetInitialPoolSize(4)
+	ctx.SetInitialPoolSize(size)
 	require.NoError(t, ff.AVUtil_hwframe_ctx_init(frames))
 	return frames
 }
@@ -206,7 +206,7 @@ func Test_hwconfig(t *testing.T) {
 func Test_hwformat_fallback(t *testing.T) {
 	var frames int
 	assert.NoError(t, decodeSample(t, 5, func(_ *ff.AVCodec, ctx *ff.AVCodecContext) {
-		ctx.SetHWFormat(ff.AV_PIX_FMT_CUDA, false)
+		assert.NoError(t, ctx.SetHWFormat(ff.AV_PIX_FMT_CUDA, false))
 	}, func(_ *ff.AVCodecContext, frame *ff.AVFrame) {
 		assert.False(t, ff.AVUtil_pix_fmt_is_hwaccel(frame.PixFmt()))
 		assert.Nil(t, frame.HWFramesContext())
@@ -215,9 +215,20 @@ func Test_hwformat_fallback(t *testing.T) {
 	assert.Equal(t, 5, frames)
 }
 
+// It's an error for a decoder which can't decode to any hardware format, or when
+// decoding, for one which can but has no device
 func Test_hwformat_required(t *testing.T) {
-	assert.Error(t, decodeSample(t, 5, func(_ *ff.AVCodec, ctx *ff.AVCodecContext) {
-		ctx.SetHWFormat(ff.AV_PIX_FMT_CUDA, true)
+	ctx := ff.AVCodec_alloc_context(ff.AVCodec_find_decoder(ff.AV_CODEC_ID_PNG))
+	defer ff.AVCodec_free_context(ctx)
+	assert.NoError(t, ctx.SetHWFormat(ff.AV_PIX_FMT_CUDA, false))
+	assert.Error(t, ctx.SetHWFormat(ff.AV_PIX_FMT_CUDA, true))
+
+	assert.Error(t, decodeSample(t, 5, func(codec *ff.AVCodec, ctx *ff.AVCodecContext) {
+		config := ff.AVCodec_get_hw_config(codec, 0)
+		if config == nil {
+			t.Skipf("%v has no hardware formats", codec.Name())
+		}
+		assert.NoError(t, ctx.SetHWFormat(config.PixFmt(), true))
 	}, func(_ *ff.AVCodecContext, frame *ff.AVFrame) {
 		t.Error("a frame was decoded in software")
 	}))
@@ -225,9 +236,11 @@ func Test_hwformat_required(t *testing.T) {
 
 func Test_hwformat_reset(t *testing.T) {
 	var frames int
-	assert.NoError(t, decodeSample(t, 1, func(_ *ff.AVCodec, ctx *ff.AVCodecContext) {
-		ctx.SetHWFormat(ff.AV_PIX_FMT_CUDA, true)
-		ctx.SetHWFormat(ff.AV_PIX_FMT_NONE, false)
+	assert.NoError(t, decodeSample(t, 1, func(codec *ff.AVCodec, ctx *ff.AVCodecContext) {
+		if config := ff.AVCodec_get_hw_config(codec, 0); config != nil {
+			assert.NoError(t, ctx.SetHWFormat(config.PixFmt(), true))
+		}
+		assert.NoError(t, ctx.SetHWFormat(ff.AV_PIX_FMT_NONE, false))
 	}, func(*ff.AVCodecContext, *ff.AVFrame) { frames++ }))
 	assert.Equal(t, 1, frames)
 }
@@ -272,7 +285,7 @@ func Test_hwdevice_create(t *testing.T) {
 
 func Test_hwframe_transfer(t *testing.T) {
 	eachDevice(t, func(t *testing.T, typ ff.AVHWDeviceType, device *ff.AVBufferRef) {
-		frames := newHWFrames(t, device, 320, 240)
+		frames := newHWFrames(t, device, 320, 240, 4)
 		ctx := ff.AVUtil_hwframe_ctx(frames)
 		assert.Equal(t, typ, ff.AVUtil_hwdevice_ctx(ctx.Device()).Type())
 		assert.Equal(t, ff.AV_PIX_FMT_NV12, ctx.SoftwareFormat())
@@ -316,7 +329,7 @@ func Test_hwframe_transfer(t *testing.T) {
 
 func Test_hwframe_filter(t *testing.T) {
 	eachDevice(t, func(t *testing.T, typ ff.AVHWDeviceType, device *ff.AVBufferRef) {
-		newHWFrames(t, device, 320, 240)
+		newHWFrames(t, device, 320, 240, 4)
 		graph := newFilterGraph(t)
 		source := initFilter(t, graph, "buffer", "in", "video_size=320x240:pix_fmt=nv12:time_base=1/25")
 		upload := allocFilter(t, graph, "hwupload", "up")
@@ -357,7 +370,7 @@ func Test_hwdecode(t *testing.T) {
 				}
 			}
 			require.NoError(t, ctx.SetHWDeviceContext(device))
-			ctx.SetHWFormat(format, false)
+			require.NoError(t, ctx.SetHWFormat(format, false))
 			ctx.SetExtraHWFrames(2)
 		}, func(ctx *ff.AVCodecContext, frame *ff.AVFrame) {
 			if frame.PixFmt() != format {
@@ -380,7 +393,7 @@ func Test_hwdecode(t *testing.T) {
 // An encoder which takes frames which are on its device
 func Test_hwencode(t *testing.T) {
 	eachDevice(t, func(t *testing.T, typ ff.AVHWDeviceType, device *ff.AVBufferRef) {
-		frames := newHWFrames(t, device, 640, 480)
+		frames := newHWFrames(t, device, 640, 480, 20)
 		format := ff.AVUtil_hwframe_ctx(frames).Format()
 
 		var codec *ff.AVCodec
@@ -428,6 +441,7 @@ func Test_hwencode(t *testing.T) {
 			require.NoError(t, ff.AVUtil_hwframe_transfer_data(hw, src))
 			hw.SetPts(int64(i))
 			require.NoError(t, ff.AVCodec_send_frame(ctx, hw))
+			ff.AVUtil_frame_unref(hw) // Some devices have a fixed number of frames
 			require.ErrorIs(t, receive(), syscall.EAGAIN)
 		}
 		require.NoError(t, ff.AVCodec_send_frame(ctx, nil))
