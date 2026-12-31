@@ -133,6 +133,20 @@ jobs:
         shell: msys2 {0}
         run: make test
 
+      # SDL is only for the player's bindings, and is installed here, after the
+      # libraries, so it isn't in Homebrew's fingerprint. Ubuntu's is tested in
+      # the packages job, as the runner's version may not have it
+      - name: Test SDL (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl3 && go test ./sys/sdl3
+
+      - name: Test SDL (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-sdl3
+          go test ./sys/sdl3
+
   # With the FFmpeg which Linux distributions have, linked dynamically, and
   # installed as the README says: version 8 on Ubuntu and Fedora, and 9 on Arch.
   # The segmenter isn't tested, as they don't have libfvad. Fedora's FFmpeg is
@@ -149,14 +163,14 @@ jobs:
             install: >-
               apt-get update && apt-get install -y ca-certificates build-essential pkg-config
               libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev
-              libswresample-dev libswscale-dev
+              libswresample-dev libswscale-dev libsdl3-dev
           - image: fedora:44
-            install: dnf install -y tar gzip gcc pkg-config ffmpeg-free-devel
+            install: dnf install -y tar gzip gcc pkg-config ffmpeg-free-devel SDL3-devel
             args: -run ^$
           - image: archlinux:latest
-            install: pacman -Syu --noconfirm gcc pkgconf ffmpeg
+            install: pacman -Syu --noconfirm gcc pkgconf ffmpeg sdl3
     steps:
-      - name: Install FFmpeg
+      - name: Install FFmpeg and SDL
         run: ${{ matrix.install }}
 
       - name: Checkout
@@ -173,3 +187,4 @@ jobs:
         run: |
           pkg-config --modversion libavcodec
           go test ${{ matrix.args }} . ./log ./sys/ffmpeg80 ./profile ./reader ./writer ./frame ./thumbnailer ./graph/...
+          go test ./sys/sdl3
