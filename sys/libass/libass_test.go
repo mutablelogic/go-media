@@ -3,6 +3,7 @@ package libass_test
 import (
 	"image"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -180,6 +181,24 @@ func Test_Fonts(t *testing.T) {
 	img, _ = libass.Ass_render_frame(renderer, track, time.Second)
 	_, red = drawn(img)
 	assert.NotZero(t, red)
+}
+
+// Libraries are used at once, each by one goroutine
+func Test_Libraries(t *testing.T) {
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			for range 200 {
+				library, n := libass.Ass_library_init(), 0
+				libass.Ass_set_message_cb(library, func(int, string) { n++ })
+				renderer := libass.Ass_renderer_init(library)
+				assert.NotZero(t, n)
+				libass.Ass_renderer_done(renderer)
+				libass.Ass_library_done(library)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func Test_Messages(t *testing.T) {

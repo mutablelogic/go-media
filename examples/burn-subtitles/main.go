@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"time"
 
 	// Packages
 	file "github.com/mutablelogic/go-media/examples/internal/file"
@@ -34,7 +35,7 @@ func main() {
 
 func run() error {
 	path := flag.String("file", "", "file with the subtitles, which is otherwise the video")
-	stream := flag.Uint("stream", 0, "which of its text subtitles, from zero")
+	stream := flag.Uint("stream", 0, "which of its subtitle streams, from zero, which has to be text")
 	style := flag.String("style", "", "changes to the ASS style, such as FontName=Arial,FontSize=30")
 	codec := flag.String("codec", "libx264", "video codec")
 	flag.Parse()
@@ -43,9 +44,6 @@ func run() error {
 	}
 	if err := file.Same(flag.Arg(1), flag.Arg(0), *path); err != nil {
 		return err
-	}
-	if *path == "" {
-		*path = flag.Arg(0)
 	}
 	if _, err := graph.Filter("subtitles"); err != nil {
 		return fmt.Errorf("FFmpeg isn't built with libass: %w", err)
@@ -64,7 +62,14 @@ func run() error {
 		return err
 	}
 
-	// The filter opens the file itself. Added with its options, a path doesn't need escaping
+	// The filter opens the file itself, and has its times, which a video may not start at
+	// zero in. Those of another file are from the start of the video.
+	var start time.Duration
+	if *path == "" {
+		*path, start = flag.Arg(0), startTime(r)
+	}
+
+	// Added with its options, a path doesn't need escaping
 	opts := []schema.Option{schema.Opt("filename", *path), schema.Opt("stream_index", fmt.Sprint(*stream))}
 	if *style != "" {
 		opts = append(opts, schema.Opt("force_style", *style))
@@ -72,7 +77,7 @@ func run() error {
 	if _, err := g.AddFilter("text", "subtitles", opts...); err != nil {
 		return err
 	}
-	links := "[in:v]null[text:0];[text:0]format=yuv420p[out:0]"
+	links := fmt.Sprintf("[in:v]setpts=PTS+%[1]f/TB[text:0];[text:0]setpts=PTS-%[1]f/TB,format=yuv420p[out:0]", start.Seconds())
 	if _, exists := r.FirstStream(profile.Audio); exists {
 		links += ";[in:a][out:1]"
 	}
@@ -80,6 +85,17 @@ func run() error {
 		return err
 	}
 	return g.Run(ctx)
+}
+
+// startTime returns the time in the file which is zero in the graph: when the first of the
+// streams it uses starts
+func startTime(r *reader.Reader) (start time.Duration) {
+	video, _ := r.BestStream(profile.Video)
+	start = r.StartTime(video)
+	if audio, exists := r.BestStream(profile.Audio, video); exists {
+		start = min(start, r.StartTime(audio))
+	}
+	return start
 }
 
 // source adds a file to the graph, which closes it

@@ -81,8 +81,9 @@ func Ass_library_init() *ASS_Library {
 
 // Ass_library_done frees a library, after its renderers and tracks
 func Ass_library_done(library *ASS_Library) {
+	// Before it's freed, as another may then have the same address
+	Ass_set_message_cb(library, nil)
 	C.ass_library_done((*C.ASS_Library)(library))
-	releaseMessages(library)
 }
 
 // Ass_add_font adds a font, such as one which is attached to a Matroska file. Renderers use

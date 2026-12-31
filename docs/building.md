@@ -121,6 +121,9 @@ FFmpeg only allows in a GPL build):
 | `ghcr.io/mutablelogic/go-media:<version>-<license>-dev` | Debian with the libraries in `/opt/go-media`, their headers and pkg-config files, and the tools to build with them, but no Go |
 | `ghcr.io/mutablelogic/go-media:<version>-<license>-runtime` | Debian slim, with only the packages a program linked with the libraries needs to run |
 
+The runtime images have the DejaVu font for subtitles, which doesn't have Chinese, Japanese or Korean. Install
+another, such as `fonts-noto-cjk`, to draw those.
+
 The runtime images are built again each week, for Debian's security updates. A project builds
 with its own version of Go on the dev image, and runs on the runtime image:
 
