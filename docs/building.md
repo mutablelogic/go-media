@@ -1,7 +1,7 @@
 # Building the Libraries
 
-`make` builds FFmpeg, Chromaprint, libexif, LibRaw, libheif and libfvad from source, for when they
-can't be installed: see the [README](../README.md#using-it). Each release also has them built already, as
+`make` builds FFmpeg, libass, Chromaprint, libexif, LibRaw, libheif and libfvad from source, for when
+they can't be installed: see the [README](../README.md#using-it). Each release also has them built already, as
 [images](#library-images) and [archives](#library-archives).
 
 ## Requirements
@@ -9,7 +9,8 @@ can't be installed: see the [README](../README.md#using-it). Each release also h
 You'll need a C/C++ toolchain, `pkg-config`, `cmake` and `nasm`, plus the codec libraries you want support for -
 FFmpeg's own configure step and libheif's CMake step both auto-detect optional codecs via
 `pkg-config`, so anything not installed is simply compiled out rather than causing a build
-failure. The exception is libplacebo, FFmpeg's GPU video rendering filter, which is only
+failure. libass, which draws subtitles, needs FreeType, FriBidi and HarfBuzz, and fontconfig on Linux.
+libplacebo, FFmpeg's GPU video rendering filter, is only
 enabled with `make FFMPEG_LIBPLACEBO=1`, as the libplacebo which Debian trixie and Ubuntu 25.10
 have doesn't build with FFmpeg 8. dav1d, the AV1 decoder, is only enabled from version 1.0.0,
 which FFmpeg 8 needs, so an older one, such as Ubuntu 22.04's, is compiled out.
@@ -18,7 +19,7 @@ which FFmpeg 8 needs, so an older one, such as Ubuntu 22.04's, is compiled out.
 
 ```bash
 # Basic dependencies (required)
-brew install pkg-config cmake nasm curl freetype lame opus libvorbis libvpx x264 x265 zvbi
+brew install pkg-config cmake nasm curl freetype fribidi harfbuzz libunibreak lame opus libvorbis libvpx x264 x265 zvbi
 
 # Recommended, for HEIF/AVIF decoding (libde265, aom, dav1d)
 brew install libde265 aom dav1d jpeg
@@ -35,7 +36,7 @@ brew install homebrew-ffmpeg/ffmpeg/ffmpeg \
 
 ```bash
 apt install pkg-config cmake nasm curl build-essential \
-  libfreetype-dev libmp3lame-dev libopus-dev libvorbis-dev libvpx-dev \
+  libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev libunibreak-dev libmp3lame-dev libopus-dev libvorbis-dev libvpx-dev \
   libx264-dev libx265-dev libnuma-dev libzvbi-dev \
   libde265-dev libaom-dev aom-tools libdav1d-dev
 ```
@@ -45,7 +46,8 @@ On Ubuntu 26.04, `libaom-dev` needs `aom-tools` too, or libheif's configure stop
 **Fedora:**
 
 ```bash
-dnf install pkg-config cmake nasm curl freetype-devel lame-devel opus-devel \
+dnf install pkg-config cmake nasm curl freetype-devel fribidi-devel harfbuzz-devel \
+  fontconfig-devel libunibreak-devel lame-devel opus-devel \
   libvorbis-devel libvpx-devel x264-devel x265-devel numactl-devel zvbi-devel \
   libde265-devel libaom-devel dav1d-devel
 ```
@@ -70,8 +72,8 @@ cd go-media
 make
 ```
 
-The static libraries and their pkg-config files are installed in `build/install`. `make ffmpeg` builds only
-FFmpeg, and there's a target for each of the others: `chromaprint`, `libexif`, `libraw`, `libheif` and
+The static libraries and their pkg-config files are installed in `build/install`. `make ffmpeg` builds
+FFmpeg, with libass, and there's a target for each of the others: `libass`, `chromaprint`, `libexif`, `libraw`, `libheif` and
 `libfvad`. To build with them, in this module or your own:
 
 ```bash
@@ -81,7 +83,7 @@ go build ./...
 ```
 
 Go's build cache doesn't notice when the libraries change, such as from Homebrew's FFmpeg to this one, so run
-`go clean -cache` after changing them.
+`go clean -cache` after changing them. `make`'s own targets do notice.
 
 FFmpeg is built under the GPL by default. `make FFMPEG_LICENSE=lgpl` builds it under the LGPL, without x264
 and x265: see [Licenses](licenses.md).
@@ -96,6 +98,7 @@ make test-exif        # sys/libexif
 make test-raw         # sys/libraw
 make test-heif        # sys/libheif
 make test-libfvad     # sys/libfvad, segmenter
+make test-libass      # sys/libass
 make test-musan       # Classify the MUSAN corpus with the segmenter (downloads 11GB)
 make test-profile     # the go-media package, profile/...
 make test-examples    # Build the examples, and run those which need no hardware
@@ -156,7 +159,7 @@ with their headers, pkg-config files and stamps:
 | --- | --- | --- |
 | `go-media-<version>-<license>-linux-amd64.tar.gz`, `...-linux-arm64.tar.gz` | Debian trixie, from the dev image | The Debian packages in `debian-packages.txt` |
 | `go-media-<version>-<license>-darwin-arm64.tar.gz` | macOS with Homebrew | The Homebrew formulae in `Brewfile` |
-| `go-media-<version>-<license>-windows-amd64.zip` | MSYS2's UCRT64 | UCRT64's toolchain, `libde265`, `aom` and `dav1d` |
+| `go-media-<version>-<license>-windows-amd64.zip` | MSYS2's UCRT64 | UCRT64's toolchain, `libde265`, `aom`, `dav1d`, `freetype`, `fribidi`, `harfbuzz` and `libunibreak` |
 
 Unpack one into `build/install`, so `make` doesn't build the libraries again, or anywhere else,
 as the pkg-config files are relative to where they are. Then install what they link with, and

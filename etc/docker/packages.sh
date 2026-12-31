@@ -8,9 +8,9 @@
 # The libraries are static, so only the libraries they link with are needed
 # to run. An lgpl build only has decoders and libraries which FFmpeg allows
 # in an LGPL build: libheif's HEVC and AV1 decoders, which FFmpeg also uses,
-# the compression and XML libraries, and OpenSSL, for HTTPS. A gpl build
-# also has the encoders and other libraries FFmpeg is built with, including
-# x264 and x265, which make it GPL.
+# the compression and XML libraries, OpenSSL, for HTTPS, and what libass draws
+# subtitles with. A gpl build also has the encoders and other libraries FFmpeg
+# is built with, including x264 and x265, which make it GPL.
 set -e
 
 usage() {
@@ -27,8 +27,9 @@ dev)
 	# detects content types with, such as Go's mime package, are there too
 	common="ca-certificates build-essential cmake nasm curl pkg-config \
 		libde265-dev libaom-dev libdav1d-dev libxml2-dev liblzma-dev zlib1g-dev libssl-dev libzstd-dev \
+		libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev libunibreak-dev \
 		media-types shared-mime-info"
-	gpl="libfreetype-dev libmp3lame-dev libopus-dev libvorbis-dev libvpx-dev \
+	gpl="libmp3lame-dev libopus-dev libvorbis-dev libvpx-dev \
 		libx264-dev libx265-dev libnuma-dev libzvbi-dev libvulkan-dev"
 	;;
 runtime)
@@ -36,8 +37,9 @@ runtime)
 	# types of files by their extensions, which a program detects content
 	# types with, such as Go's mime package
 	common="ca-certificates libde265-0 libaom3 libdav1d7 libxml2 liblzma5 zlib1g \
-		libssl3t64 libzstd1 libstdc++6 libgomp1 media-types shared-mime-info"
-	gpl="libfreetype6 libmp3lame0 libopus0 libvorbis0a libvorbisenc2 libvpx9 \
+		libssl3t64 libzstd1 libstdc++6 libgomp1 libfreetype6 libfribidi0 libharfbuzz0b \
+		libfontconfig1 fonts-dejavu-core libunibreak6 media-types shared-mime-info"
+	gpl="libmp3lame0 libopus0 libvorbis0a libvorbisenc2 libvpx9 \
 		libx264-164 libx265-215 libnuma1 libzvbi0 libvulkan1"
 	;;
 *)

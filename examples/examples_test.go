@@ -474,6 +474,25 @@ func Test_Watermark(t *testing.T) {
 	assert.InDelta(t, width, height, 4)
 }
 
+// Subtitles are drawn at their times, from a file, whose name FFmpeg's syntax would need to
+// escape, and from the video's own stream
+func Test_BurnSubtitles(t *testing.T) {
+	if _, err := graph.Filter("subtitles"); err != nil {
+		t.Skip("FFmpeg isn't built with libass")
+	}
+	dir := t.TempDir()
+	in, out, text := filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mkv"), filepath.Join(dir, "it's [a], text.srt")
+	video(t, in, "color=black:size=1024x576:duration=2")
+	for at, shown := range map[string]bool{"00:00:00,500 --> 00:00:01,500": true, "00:00:01,500 --> 00:00:01,900": false} {
+		require.NoError(t, os.WriteFile(text, []byte("1\n"+at+"\nHello\n"), 0o644))
+		run(t, "burn-subtitles", "-codec", "mpeg4", "-file", text, in, out)
+		check(t, out, 2*time.Second, "mpeg4")
+		width, height := bright(t, out)
+		assert.Equal(t, shown, width > 50 && height > 15, "%s: %dx%d", at, width, height)
+	}
+	assert.Error(t, command(t, "burn-subtitles", "-codec", "mpeg4", in, out).Run(), "it has no subtitles")
+}
+
 func Test_TestCard(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "card.mp4")
 	assert.ErrorContains(t, fails(t, "test-card", "-codec", "mpeg4", "-length", "0", path), "usage")

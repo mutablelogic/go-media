@@ -1,7 +1,7 @@
 # go-media's Linux images, built with --target:
 #
-#   dev      The libraries go-media links with (FFmpeg, Chromaprint, libexif,
-#            LibRaw, libheif and libfvad), built as static libraries in
+#   dev      The libraries go-media links with (FFmpeg, libass, Chromaprint,
+#            libexif, LibRaw, libheif and libfvad), built as static libraries in
 #            /opt/go-media with their headers and pkg-config files, and the
 #            tools and headers to build with them. It has no Go, so a project
 #            uses its own version of Go to build on it.
@@ -47,7 +47,7 @@ RUN set -x && apt-get update -y \
 WORKDIR /usr/src/go-media
 COPY Makefile ./
 RUN set -x \
-    && make GO=true PREFIX=/opt/go-media FFMPEG_LICENSE=${LICENSE} ffmpeg chromaprint libexif libraw libheif libfvad \
+    && make GO=true PREFIX=/opt/go-media FFMPEG_LICENSE=${LICENSE} libass ffmpeg chromaprint libexif libraw libheif libfvad \
     && cd / && rm -rf /usr/src/go-media
 COPY LICENSE NOTICE etc/licenses/GPL-3.0.txt /opt/go-media/share/doc/go-media/
 
@@ -57,7 +57,7 @@ ENV FFMPEG_LICENSE=${LICENSE}
 ENV PKG_CONFIG_PATH=/opt/go-media/lib/pkgconfig
 ENV CGO_LDFLAGS_ALLOW="-(W|D|l:).*"
 ENV CGO_LDFLAGS="-lstdc++"
-RUN pkg-config --exists libavcodec libavformat libswresample libswscale libchromaprint libexif libraw libheif libfvad
+RUN pkg-config --exists libass libavcodec libavformat libswresample libswscale libchromaprint libexif libraw libheif libfvad
 
 WORKDIR /
 LABEL org.opencontainers.image.source=${SOURCE}

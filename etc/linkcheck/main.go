@@ -10,6 +10,7 @@ import (
 	// Packages
 	chromaprint "github.com/mutablelogic/go-media/sys/chromaprint"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
+	libass "github.com/mutablelogic/go-media/sys/libass"
 	libexif "github.com/mutablelogic/go-media/sys/libexif"
 	libfvad "github.com/mutablelogic/go-media/sys/libfvad"
 	libheif "github.com/mutablelogic/go-media/sys/libheif"
@@ -27,6 +28,9 @@ func main() {
 	fmt.Println("chromaprint", chromaprint.Version())
 	fmt.Println("libheif", libheif.Libheif_get_version())
 	fmt.Println("libraw", libraw.Libraw_version())
+
+	major, minor, micro := libass.Ass_library_version()
+	fmt.Printf("libass %d.%d.%d\n", major, minor, micro)
 
 	// These don't have a version
 	content := libexif.Exif_content_new()

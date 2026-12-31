@@ -4,7 +4,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/mutablelogic/go-media.svg)](https://pkg.go.dev/github.com/mutablelogic/go-media)
 
 A Go library for audio and video: bindings for FFmpeg, Chromaprint, libexif, libheif, LibRaw,
-libfvad and SDL, with higher-level packages for reading, decoding, filtering, encoding and
+libfvad, libass and SDL, with higher-level packages for reading, decoding, filtering, encoding and
 remultiplexing, for segmenting and classifying audio, and for the scenes and thumbnails of a
 video.
 
@@ -114,6 +114,7 @@ packages on, rather than for using directly: the packages above are built on `sy
 | [sys/libheif](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/libheif) | [libheif](https://github.com/strukturag/libheif) | HEIF and AVIF images |
 | [sys/libraw](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/libraw) | [LibRaw](https://www.libraw.org/) | RAW images from cameras |
 | [sys/libfvad](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/libfvad) | [libfvad](https://github.com/dpirch/libfvad) | Detecting speech |
+| [sys/libass](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/libass) | [libass](https://github.com/libass/libass) | Drawing subtitles |
 | [sys/sdl3](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/sdl3) | [SDL 3](https://www.libsdl.org/) | Windows, drawing video, and playing sound |
 
 Each only needs its own library, other than Chromaprint, which needs FFmpeg too. With Homebrew's LibRaw, set

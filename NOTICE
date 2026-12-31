@@ -274,3 +274,33 @@ The complete libfvad source code is available at:
 - <https://github.com/dpirch/libfvad/tree/532ab666c20d3cfda38bca63abbb0f152706c369>
 - Or in the build/libfvad-532ab666c20d3cfda38bca63abbb0f152706c369/ directory
   after running `make`
+
+--------------------------------------------------------------------------------
+
+This software also links to libass (<https://github.com/libass/libass>), which
+is licensed under the ISC License.
+
+libass Copyright Notice:
+  Copyright (C) 2006-2016 libass contributors
+
+  Permission to use, copy, modify, and/or distribute this software for any
+  purpose with or without fee is hereby granted, provided that the above
+  copyright notice and this permission notice appear in all copies.
+
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+  WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+  ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+  ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+  OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+The complete libass source code is available at:
+
+- <https://github.com/libass/libass/releases/tag/0.17.5>
+- Or in the build/libass-0.17.5/ directory after running `make`
+
+libass links with FriBidi (<https://github.com/fribidi/fribidi>), which is
+licensed under the GNU Lesser General Public License (LGPL) version 2.1 or
+later, and with FreeType, HarfBuzz and libunibreak, which are installed
+separately, as is fontconfig on Linux.
