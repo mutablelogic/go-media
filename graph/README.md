@@ -197,4 +197,4 @@ if err := g.Run(ctx); err != ctx.Err() {
 - A photo, or video whose rotation is only in its frames, isn't turned upright when it's from an input
   which can't seek, such as a pipe
 - Frames are decoded, filtered and encoded by the CPU
-- Which filters there are depends on how FFmpeg was built: `drawtext` needs freetype, for example
+- Which filters there are depends on how FFmpeg was built: `drawtext` needs FreeType, and `subtitles` needs libass, for example

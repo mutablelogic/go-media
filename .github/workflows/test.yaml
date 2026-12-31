@@ -46,14 +46,14 @@ jobs:
       # aomdec and aomenc, or libheif's configure stops
       - name: Install build tools (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt -y update && sudo apt -y install nasm cmake libde265-dev libaom-dev aom-tools libdav1d-dev libxml2-dev liblzma-dev
+        run: sudo apt -y update && sudo apt -y install nasm cmake libde265-dev libaom-dev aom-tools libdav1d-dev libxml2-dev liblzma-dev libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev libunibreak-dev
 
       - name: Install build tools (macOS)
         if: runner.os == 'macOS'
         # libde265/aom/dav1d give libheif an actual decoder to test against -
         # without one, every heif test fails with "Decoder plugin generated
         # an error: Unspecified". Mirrors the Linux apt list.
-        run: brew install pkg-config nasm cmake libde265 aom dav1d
+        run: brew install pkg-config nasm cmake libde265 aom dav1d freetype fribidi harfbuzz libunibreak
 
       # The installed libraries, with their stamps, which are all the tests
       # need, so a restored cache isn't configured or built again (see STAMP
@@ -105,16 +105,20 @@ jobs:
             mingw-w64-ucrt-x86_64-libde265
             mingw-w64-ucrt-x86_64-aom
             mingw-w64-ucrt-x86_64-dav1d
+            mingw-w64-ucrt-x86_64-freetype
+            mingw-w64-ucrt-x86_64-fribidi
+            mingw-w64-ucrt-x86_64-harfbuzz
+            mingw-w64-ucrt-x86_64-libunibreak
 
       - name: Build libraries (Unix)
         if: runner.os != 'Windows'
         shell: bash
-        run: make ffmpeg chromaprint libexif libraw libheif libfvad
+        run: make libass ffmpeg chromaprint libexif libraw libheif libfvad
 
       - name: Build libraries (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: make ffmpeg chromaprint libexif libraw libheif libfvad
+        run: make libass ffmpeg chromaprint libexif libraw libheif libfvad
 
       - name: Save libraries
         if: steps.libraries.outputs.cache-hit != 'true'
@@ -171,14 +175,14 @@ jobs:
             install: >-
               apt-get update && apt-get install -y ca-certificates build-essential pkg-config
               libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev
-              libswresample-dev libswscale-dev libsdl3-dev
+              libswresample-dev libswscale-dev libsdl3-dev libass-dev fonts-dejavu-core
           - image: fedora:44
-            install: dnf install -y tar gzip gcc pkg-config ffmpeg-free-devel SDL3-devel
+            install: dnf install -y tar gzip gcc pkg-config ffmpeg-free-devel SDL3-devel libass-devel dejavu-sans-fonts
             args: -run ^$
           - image: archlinux:latest
-            install: pacman -Syu --noconfirm gcc pkgconf ffmpeg sdl3
+            install: pacman -Syu --noconfirm gcc pkgconf ffmpeg sdl3 libass ttf-dejavu
     steps:
-      - name: Install FFmpeg and SDL
+      - name: Install FFmpeg, SDL and libass
         run: ${{ matrix.install }}
 
       - name: Checkout
@@ -196,5 +200,5 @@ jobs:
           pkg-config --modversion libavcodec
           go test ${{ matrix.args }} . ./log ./sys/ffmpeg80 ./profile ./reader ./writer ./frame ./thumbnailer ./graph/...
           go test ${{ matrix.args }} ./player
-          go test ./sys/sdl3
+          go test ./sys/sdl3 ./sys/libass
           go vet -tags sdl ./examples/play

@@ -24,6 +24,7 @@ PREFIX ?= ${BUILD_DIR}/install
 FFMPEG_VERSION ?= ffmpeg-8.1.4
 SYS_VERSION ?= ffmpeg80
 CHROMAPRINT_VERSION ?= chromaprint-1.6.2
+LIBASS_VERSION ?= 0.17.5
 LIBEXIF_VERSION ?= 0.6.26
 LIBRAW_VERSION ?= 0.22.3
 LIBHEIF_VERSION ?= 1.23.7
@@ -37,6 +38,7 @@ LIBFVAD_VERSION ?= 532ab666c20d3cfda38bca63abbb0f152706c369
 STAMP = ${PREFIX}/.stamp
 FFMPEG_STAMP = ${STAMP}-ffmpeg-$(FFMPEG_VERSION:ffmpeg-%=%)$(if $(filter lgpl,$(FFMPEG_LICENSE)),-lgpl)
 CHROMAPRINT_STAMP = ${STAMP}-chromaprint-$(CHROMAPRINT_VERSION:chromaprint-%=%)
+LIBASS_STAMP = ${STAMP}-libass-${LIBASS_VERSION}
 LIBRAW_STAMP = ${STAMP}-libraw-${LIBRAW_VERSION}
 LIBEXIF_STAMP = ${STAMP}-libexif-${LIBEXIF_VERSION}
 LIBHEIF_STAMP = ${STAMP}-libheif-${LIBHEIF_VERSION}
@@ -60,6 +62,10 @@ OS ?= $(shell uname | tr A-Z a-z | sed -E 's/^(msys|mingw|cygwin).*/windows/')
 endif
 VERSION ?= $(shell git describe --tags --always | sed 's/^v//')
 
+# Go's build cache keeps the flags which a package was linked with, and doesn't
+# notice when the libraries' pkg-config files change, but does for this
+CGO_LIBRARIES = -DGO_MEDIA_LIBRARIES=$(shell cat ${PREFIX}/lib/pkgconfig/*.pc 2>/dev/null | cksum | cut -d' ' -f1)
+
 # CGO configuration - set CGO vars for C++ libraries
 ifeq ($(OS),darwin)
 # Homebrew dependencies whose lib or include dirs aren't found otherwise. Use
@@ -70,10 +76,10 @@ BREW_PREFIX = $(if $(BREW),$(shell $(BREW) --prefix 2>/dev/null))
 brew_dirs = $(if $(BREW),$(wildcard $(foreach f,$(1),$(shell $(BREW) --prefix $(f) 2>/dev/null)/$(2))))
 EXTRA_LIB_DIRS=$(call brew_dirs,gettext libpng lame,lib)
 EXTRA_INCLUDE_DIRS=$(call brew_dirs,lame librsvg,include)
-CGO_ENV=PKG_CONFIG_PATH="$(shell realpath ${PREFIX})/lib/pkgconfig" CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++ -Wl,-no_warn_duplicate_libraries $(foreach d,${EXTRA_LIB_DIRS},-L${d})"
+CGO_ENV=CGO_CPPFLAGS="${CGO_LIBRARIES} $$CGO_CPPFLAGS" PKG_CONFIG_PATH="$(shell realpath ${PREFIX})/lib/pkgconfig" CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++ -Wl,-no_warn_duplicate_libraries $(foreach d,${EXTRA_LIB_DIRS},-L${d})"
 FFMPEG_EXTRA_LDFLAGS=--extra-ldflags="$(foreach d,${EXTRA_LIB_DIRS},-L${d})" --extra-cflags="$(foreach d,${EXTRA_INCLUDE_DIRS},-I${d})"
 else
-CGO_ENV=PKG_CONFIG_PATH="$(shell realpath ${PREFIX})/lib/pkgconfig" CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
+CGO_ENV=CGO_CPPFLAGS="${CGO_LIBRARIES} $$CGO_CPPFLAGS" PKG_CONFIG_PATH="$(shell realpath ${PREFIX})/lib/pkgconfig" CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
 FFMPEG_EXTRA_LDFLAGS=
 endif
 
@@ -118,7 +124,7 @@ gpl_library = $(if $(filter gpl,$(FFMPEG_LICENSE)),$(1))
 # TARGETS
 
 # The libraries which the Go packages link with
-LIBRARIES = ffmpeg chromaprint libexif libraw libheif libfvad
+LIBRARIES = libass ffmpeg chromaprint libexif libraw libheif libfvad
 
 .PHONY: all
 all: libraries
@@ -144,6 +150,47 @@ examples: libraries go-dep
 	@${CGO_ENV} ${GO} build -o ${BUILD_DIR}/examples/ ./examples/...
 
 ###############################################################################
+# LIBASS
+
+# Download libass sources
+${BUILD_DIR}/libass-${LIBASS_VERSION}:
+	@if [ ! -d "$(BUILD_DIR)/libass-$(LIBASS_VERSION)" ]; then \
+		echo "Downloading libass-$(LIBASS_VERSION)"; \
+		$(CURL) $(CURL_RETRY_FLAGS) -o $(BUILD_DIR)/libass-$(LIBASS_VERSION).tar.gz https://github.com/libass/libass/releases/download/$(LIBASS_VERSION)/libass-$(LIBASS_VERSION).tar.gz && \
+		tar -xzf $(BUILD_DIR)/libass-$(LIBASS_VERSION).tar.gz -C $(BUILD_DIR); \
+	fi
+
+# Configure libass, which needs FreeType, FriBidi and HarfBuzz. The system's fonts
+# are from fontconfig on Linux, Core Text on macOS and DirectWrite on Windows, and
+# it's an error when there's none. libunibreak, to wrap lines as Unicode does, is
+# used when it's found
+.PHONY: libass-configure
+libass-configure: mkdir pkconfig-dep ${BUILD_DIR}/libass-${LIBASS_VERSION}
+	@echo "Configuring libass-${LIBASS_VERSION} => ${PREFIX}"
+	@cd ${BUILD_DIR}/libass-${LIBASS_VERSION} && ./configure \
+		--prefix="$(shell realpath ${PREFIX})" \
+		--enable-static --disable-shared
+
+# Build libass
+.PHONY: libass-build
+libass-build: libass-configure
+	@echo "Building libass-${LIBASS_VERSION} with ${JOBS} jobs"
+	@cd $(BUILD_DIR)/libass-$(LIBASS_VERSION) && make -j$(JOBS)
+
+# Install libass
+.PHONY: libass-install
+libass-install: libass-build
+	@echo "Installing libass-${LIBASS_VERSION} => ${PREFIX}"
+	@cd $(BUILD_DIR)/libass-$(LIBASS_VERSION) && make install
+
+# Install libass, unless it's installed already
+.PHONY: libass
+libass: ${LIBASS_STAMP}
+${LIBASS_STAMP}:
+	@$(MAKE) --no-print-directory libass-install
+	$(call stamp,libass)
+
+###############################################################################
 # FFMPEG
 
 # Download ffmpeg sources, from ffmpeg.org, or when it can't be reached,
@@ -164,11 +211,12 @@ ${BUILD_DIR}/${FFMPEG_VERSION}:
 		rm -f "$(BUILD_DIR)/ffmpeg.tar.gz"; \
 	fi
 
-# Configure ffmpeg
+# Configure ffmpeg, which finds libass where it's installed
 .PHONY: ffmpeg-configure
-ffmpeg-configure: mkdir pkconfig-dep ${BUILD_DIR}/${FFMPEG_VERSION} ffmpeg-dep
+ffmpeg-configure: mkdir pkconfig-dep ${BUILD_DIR}/${FFMPEG_VERSION} libass ffmpeg-dep
 	@echo "Configuring ${FFMPEG_VERSION} => ${PREFIX}"	
-	@cd ${BUILD_DIR}/${FFMPEG_VERSION} && ./configure \
+	@cd ${BUILD_DIR}/${FFMPEG_VERSION} && \
+		PKG_CONFIG_PATH="$(shell realpath ${PREFIX})/lib/pkgconfig$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}" ./configure \
 		--disable-doc --disable-programs \
 		--prefix="$(shell realpath ${PREFIX})" \
 		--enable-static --pkg-config="${PKG_CONFIG}" --pkg-config-flags="--static" --extra-libs="-lpthread" ${FFMPEG_EXTRA_LDFLAGS} \
@@ -186,10 +234,11 @@ ffmpeg-install: ffmpeg-build
 	@echo "Installing ${FFMPEG_VERSION} => ${PREFIX}"
 	@cd $(BUILD_DIR)/$(FFMPEG_VERSION) && make install
 
-# Install ffmpeg, unless it's installed already
+# Install ffmpeg, unless it's installed already, and again when libass, which
+# it's built with, is installed after it
 .PHONY: ffmpeg
 ffmpeg: ${FFMPEG_STAMP}
-${FFMPEG_STAMP}:
+${FFMPEG_STAMP}: ${LIBASS_STAMP}
 	@$(MAKE) --no-print-directory ffmpeg-install
 	$(call stamp,ffmpeg)
 
@@ -482,7 +531,7 @@ musan: ${MUSAN_STAMP}
 # TESTS
 
 .PHONY: test
-test: libraries test-ffmpeg test-chromaprint test-exif test-raw test-heif test-libfvad test-profile test-examples test-linkcheck
+test: libraries test-ffmpeg test-chromaprint test-exif test-raw test-heif test-libfvad test-libass test-profile test-examples test-linkcheck
 
 .PHONY: test-chromaprint
 test-chromaprint: chromaprint
@@ -495,6 +544,11 @@ test-libfvad: ffmpeg libfvad
 	@echo ... test sys/libfvad segmenter
 	@${CGO_ENV} ${GO} test ${ARGS} ./sys/libfvad
 	@${CGO_ENV} ${GO} test ${ARGS} ./segmenter/...
+
+.PHONY: test-libass
+test-libass: libass
+	@echo ... test sys/libass
+	@${CGO_ENV} ${GO} test ${ARGS} ./sys/libass
 
 .PHONY: test-musan
 # Classify the MUSAN corpus, writing the stats of each segment to a CSV file
@@ -570,7 +624,7 @@ libraries-archive: libraries
 	$(if $(VERSION),,$(error The version is empty, as there's no git: set VERSION))
 	@echo "Packaging ${PREFIX} => ${LIBRARIES_ARCHIVE}"
 	@rm -rf "${LIBRARIES_DIR}" "${LIBRARIES_ARCHIVE}" && install -d "${LIBRARIES_DIR}"
-	@cp -R "${PREFIX}/." "${LIBRARIES_DIR}/"
+	@cp -Rp "${PREFIX}/." "${LIBRARIES_DIR}/"
 	@rm -rf "${LIBRARIES_DIR}/bin" "${LIBRARIES_DIR}/share/ffmpeg" "${LIBRARIES_DIR}"/lib/*.la
 	@prefix="$$(realpath "${PREFIX}")"; windows="$$(cygpath -m "$$prefix" 2>/dev/null || true)"; \
 	for f in "${LIBRARIES_DIR}"/lib/pkgconfig/*.pc; do \
@@ -653,7 +707,7 @@ clean: go-tidy
 # Check for FFmpeg dependencies
 .PHONY: ffmpeg-dep
 ffmpeg-dep:
-	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists libass && echo "--enable-libass"))
+	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) --enable-libass)
 	$(if $(FFMPEG_NONFREE),$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists fdk-aac && echo "--enable-libfdk-aac")))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists lame && echo "--enable-libmp3lame"))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists freetype2 && echo "--enable-libfreetype"))

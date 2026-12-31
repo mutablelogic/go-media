@@ -12,6 +12,7 @@ dynamically with libraries that are installed separately has those of the build 
 | [LibRaw](https://www.libraw.org/) | LGPL 2.1 or CDDL 1.0, with bundled code under BSD and MIT licenses |
 | [Chromaprint](https://acoustid.org/chromaprint) | LGPL 2.1, as it includes parts of FFmpeg; its own code is MIT |
 | [libfvad](https://github.com/dpirch/libfvad) | BSD 3-clause, with an additional grant of patent rights from Google |
+| [libass](https://github.com/libass/libass) | ISC. It links with [FriBidi](https://github.com/fribidi/fribidi), which is LGPL 2.1 or later, FreeType, HarfBuzz and libunibreak |
 | [SDL 3](https://www.libsdl.org/) | zlib; `make` doesn't build it |
 
 ## FFmpeg as built by the Makefile

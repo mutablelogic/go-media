@@ -135,6 +135,7 @@ These use the [graph](../graph/README.md) package, as do several of the others:
 | [scale](scale/main.go) | Fits a video in a size, building the graph a node at a time |
 | [picture-in-picture](picture-in-picture/main.go) | Puts one video in the corner of another |
 | [watermark](watermark/main.go) | Puts a logo or text over a video |
+| [burn-subtitles](burn-subtitles/main.go) | Draws subtitles on a video, from its own stream or a file |
 | [concat](concat/main.go) | Joins videos of different sizes, with or without sound |
 | [mix](mix/main.go) | Puts a voice over music, which is quieter while there's speech |
 | [loudness](loudness/main.go) | Measures sound, and normalises it, passing it to a function |
@@ -146,6 +147,7 @@ These use the [graph](../graph/README.md) package, as do several of the others:
 scale -width 640 -height 640 etc/test/sample.mp4 square.mp4
 picture-in-picture etc/test/sample.mp4 etc/test/rotated.mp4 corner.mp4
 watermark -logo etc/test/sample.png etc/test/sample.mp4 logo.mp4
+burn-subtitles -file subtitles.srt etc/test/sample.mp4 subtitled.mp4
 concat joined.mp4 etc/test/sample.mp4 etc/test/rotated.mp4
 mix etc/test/jfk.wav etc/test/sample.mp3 mixed.m4a
 loudness etc/test/sample.mp3
@@ -154,7 +156,7 @@ test-card -length 5s card.mp4
 graph-json -check examples/graph-json/sound.json in=etc/test/jfk.wav out=louder.m4a
 ```
 
-Those which write video use `libx264` too.
+Those which write video use `libx264` too. `burn-subtitles` needs FFmpeg built with libass.
 
 ## Discovery and Devices
 

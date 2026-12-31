@@ -32,6 +32,7 @@ import (
 	schema "github.com/mutablelogic/go-media/graph/schema"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	writer "github.com/mutablelogic/go-media/writer"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
@@ -472,6 +473,62 @@ func Test_Watermark(t *testing.T) {
 	width, height := bright(t, path)
 	assert.InDelta(t, 1024/6, width, 4)
 	assert.InDelta(t, width, height, 4)
+}
+
+// subtitled copies a video, with a subtitle at half a second, and times from a start
+func subtitled(t *testing.T, from, to string, start time.Duration) {
+	t.Helper()
+	r, err := reader.Open(t.Context(), from)
+	require.NoError(t, err)
+	defer r.Close()
+	p, err := profile.NewSubtitleProfile("srt")
+	require.NoError(t, err)
+	w, err := writer.Create(t.Context(), to, profile.OutputWithName("matroska"), writer.WithProfile(0, r.Streams()[0]), writer.WithProfile(1, p))
+	require.NoError(t, err)
+	sub := ff.NewSubtitle((start + 500*time.Millisecond).Microseconds())
+	require.NoError(t, sub.SetText("Hello", 0, 1000))
+	f := frame.NewSubtitleFrame(1, sub)
+	defer f.Close()
+	require.NoError(t, w.Encode(f))
+	shift := int64(start.Seconds() / r.Streams()[0].TimeBase().Float(1))
+	require.NoError(t, r.Decode(t.Context(), func(p *reader.Packet) error {
+		p.SetPts(p.Pts() + shift)
+		p.SetDts(p.Dts() + shift)
+		return w.WritePacket(p)
+	}, nil))
+	require.NoError(t, w.Close())
+	check, err := reader.Open(t.Context(), to)
+	require.NoError(t, err)
+	defer check.Close()
+	require.Equal(t, start, check.StartTime(0))
+}
+
+// Subtitles are drawn at their times, from a file, whose name FFmpeg's syntax would need to
+// escape, and from the video's own stream
+func Test_BurnSubtitles(t *testing.T) {
+	if _, err := graph.Filter("subtitles"); err != nil {
+		t.Skip("FFmpeg isn't built with libass")
+	}
+	dir := t.TempDir()
+	in, out, text := filepath.Join(dir, "in.mkv"), filepath.Join(dir, "out.mkv"), filepath.Join(dir, "it's [a], text.srt")
+	video(t, in, "color=black:size=1024x576:duration=2")
+	for at, shown := range map[string]bool{"00:00:00,500 --> 00:00:01,500": true, "00:00:01,500 --> 00:00:01,900": false} {
+		require.NoError(t, os.WriteFile(text, []byte("1\n"+at+"\nHello\n"), 0o644))
+		run(t, "burn-subtitles", "-codec", "mpeg4", "-file", text, in, out)
+		check(t, out, 2*time.Second, "mpeg4")
+		width, height := bright(t, out)
+		assert.Equal(t, shown, width > 50 && height > 15, "%s: %dx%d", at, width, height)
+	}
+	assert.Error(t, command(t, "burn-subtitles", "-codec", "mpeg4", in, out).Run(), "it has no subtitles")
+
+	// The video's own, whose times start at zero, or not
+	for _, start := range []time.Duration{0, 10 * time.Second} {
+		own := filepath.Join(dir, "own.mkv")
+		subtitled(t, in, own, start)
+		run(t, "burn-subtitles", "-codec", "mpeg4", own, out)
+		width, height := bright(t, out)
+		assert.True(t, width > 50 && height > 15, "%v: %dx%d", start, width, height)
+	}
 }
 
 func Test_TestCard(t *testing.T) {

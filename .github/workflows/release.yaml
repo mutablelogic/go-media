@@ -257,6 +257,10 @@ jobs:
             mingw-w64-ucrt-x86_64-libde265
             mingw-w64-ucrt-x86_64-aom
             mingw-w64-ucrt-x86_64-dav1d
+            mingw-w64-ucrt-x86_64-freetype
+            mingw-w64-ucrt-x86_64-fribidi
+            mingw-w64-ucrt-x86_64-harfbuzz
+            mingw-w64-ucrt-x86_64-libunibreak
 
       - name: Build linkcheck.exe
         shell: msys2 {0}
@@ -337,6 +341,10 @@ jobs:
             mingw-w64-ucrt-x86_64-libde265
             mingw-w64-ucrt-x86_64-aom
             mingw-w64-ucrt-x86_64-dav1d
+            mingw-w64-ucrt-x86_64-freetype
+            mingw-w64-ucrt-x86_64-fribidi
+            mingw-w64-ucrt-x86_64-harfbuzz
+            mingw-w64-ucrt-x86_64-libunibreak
 
       # The version is from git, as the Makefile's is, as MSYS2's shell has
       # no git
@@ -386,7 +394,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install build tools
-        run: brew install pkg-config nasm cmake libde265 aom dav1d
+        run: brew install pkg-config nasm cmake libde265 aom dav1d freetype fribidi harfbuzz libunibreak
 
       # The libraries' pkg-config files name the Homebrew formulae they were
       # built with, so libraries built with other versions aren't reused
