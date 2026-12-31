@@ -133,19 +133,27 @@ jobs:
         shell: msys2 {0}
         run: make test
 
-      # SDL is only for the player's bindings, and is installed here, after the
+      # SDL is only for the player and its bindings, and is installed here, after the
       # libraries, so it isn't in Homebrew's fingerprint. Ubuntu's is tested in
       # the packages job, as the runner's version may not have it
       - name: Test SDL (macOS)
         if: runner.os == 'macOS'
-        run: brew install sdl3 && go test ./sys/sdl3
+        run: |
+          brew install sdl3
+          export PKG_CONFIG_PATH="$PWD/build/install/lib/pkgconfig" CGO_LDFLAGS_ALLOW="-(W|D|l:).*"
+          export CGO_LDFLAGS="-lstdc++ -L$(brew --prefix gettext)/lib -L$(brew --prefix libpng)/lib -L$(brew --prefix lame)/lib"
+          go test ./sys/sdl3 ./player
+          go vet -tags sdl ./examples/play
 
       - name: Test SDL (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
           pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-sdl3
-          go test ./sys/sdl3
+          export PKG_CONFIG_PATH="$PWD/build/install/lib/pkgconfig" CGO_LDFLAGS_ALLOW="-(W|D|l:).*"
+          export CGO_LDFLAGS="-lstdc++"
+          go test ./sys/sdl3 ./player
+          go vet -tags sdl ./examples/play
 
   # With the FFmpeg which Linux distributions have, linked dynamically, and
   # installed as the README says: version 8 on Ubuntu and Fedora, and 9 on Arch.
@@ -187,4 +195,6 @@ jobs:
         run: |
           pkg-config --modversion libavcodec
           go test ${{ matrix.args }} . ./log ./sys/ffmpeg80 ./profile ./reader ./writer ./frame ./thumbnailer ./graph/...
+          go test ${{ matrix.args }} ./player
           go test ./sys/sdl3
+          go vet -tags sdl ./examples/play

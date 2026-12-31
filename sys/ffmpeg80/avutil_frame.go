@@ -332,6 +332,30 @@ func (ctx *AVFrame) SetColorRange(color_range AVColorRange) {
 	ctx.color_range = C.enum_AVColorRange(color_range)
 }
 
+func (ctx *AVFrame) ColorPrimaries() AVColorPrimaries {
+	return AVColorPrimaries(ctx.color_primaries)
+}
+
+func (ctx *AVFrame) SetColorPrimaries(primaries AVColorPrimaries) {
+	ctx.color_primaries = C.enum_AVColorPrimaries(primaries)
+}
+
+func (ctx *AVFrame) ColorTransfer() AVColorTransferCharacteristic {
+	return AVColorTransferCharacteristic(ctx.color_trc)
+}
+
+func (ctx *AVFrame) SetColorTransfer(transfer AVColorTransferCharacteristic) {
+	ctx.color_trc = C.enum_AVColorTransferCharacteristic(transfer)
+}
+
+func (ctx *AVFrame) ChromaLocation() AVChromaLocation {
+	return AVChromaLocation(ctx.chroma_location)
+}
+
+func (ctx *AVFrame) SetChromaLocation(location AVChromaLocation) {
+	ctx.chroma_location = C.enum_AVChromaLocation(location)
+}
+
 // Metadata returns the frame's tags, such as those which filters set, which are
 // only valid while the frame has them
 func (ctx *AVFrame) Metadata() *AVDictionary {

@@ -69,6 +69,7 @@ The [examples](examples/README.md) are small programs, each with one job, and th
 | [profile](profile/README.md) | How a stream is encoded, output formats, and lists of the codecs, formats and devices there are |
 | [graph](graph/README.md) | Passes media through FFmpeg's filters, such as to scale, overlay, mix or join it |
 | [segmenter](segmenter/README.md) | Cuts audio at silence or near given times, and classifies it as speech, music, silence or noise |
+| [player](player/README.md) | Plays video and audio in a window, with SDL 3 |
 | [thumbnailer](https://pkg.go.dev/github.com/mutablelogic/go-media/thumbnailer) | Finds the scenes of a video, and its best thumbnails |
 
 This prints the streams of a file:
@@ -118,7 +119,7 @@ packages on, rather than for using directly: the packages above are built on `sy
 Each only needs its own library, other than Chromaprint, which needs FFmpeg too. With Homebrew's LibRaw, set
 `CGO_LDFLAGS_ALLOW="-Xpreprocessor"`.
 
-`make` doesn't build SDL. Install it with `brew install sdl3`, `apt install libsdl3-dev`, `dnf install SDL3-devel` or
+`make` doesn't build SDL, which `player` needs too. Install it with `brew install sdl3`, `apt install libsdl3-dev`, `dnf install SDL3-devel` or
 `pacman -S sdl3`.
 
 ## License

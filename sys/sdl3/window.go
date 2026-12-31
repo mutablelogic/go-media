@@ -178,3 +178,13 @@ func SDL_DisableScreenSaver() error {
 func SDL_EnableScreenSaver() error {
 	return try(func() bool { return bool(C.SDL_EnableScreenSaver()) })
 }
+
+// SDL_ShowCursor shows the mouse's cursor over the program's windows
+func SDL_ShowCursor() error {
+	return try(func() bool { return bool(C.SDL_ShowCursor()) })
+}
+
+// SDL_HideCursor hides the mouse's cursor over the program's windows
+func SDL_HideCursor() error {
+	return try(func() bool { return bool(C.SDL_HideCursor()) })
+}

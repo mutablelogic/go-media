@@ -74,6 +74,7 @@ type (
 
 	SDL_RendererLogicalPresentation C.SDL_RendererLogicalPresentation
 	SDL_ScaleMode                   C.SDL_ScaleMode
+	SDL_FlipMode                    C.SDL_FlipMode
 )
 
 // SDL_FRect is a rectangle, in the units which are drawn in
@@ -103,6 +104,10 @@ const (
 
 	SDL_SCALEMODE_NEAREST SDL_ScaleMode = C.SDL_SCALEMODE_NEAREST
 	SDL_SCALEMODE_LINEAR  SDL_ScaleMode = C.SDL_SCALEMODE_LINEAR // The default
+
+	SDL_FLIP_NONE       SDL_FlipMode = C.SDL_FLIP_NONE
+	SDL_FLIP_HORIZONTAL SDL_FlipMode = C.SDL_FLIP_HORIZONTAL // Left to right
+	SDL_FLIP_VERTICAL   SDL_FlipMode = C.SDL_FLIP_VERTICAL
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -169,15 +174,18 @@ func SDL_RenderClear(renderer *SDL_Renderer) error {
 // SDL_RenderTexture draws part of a texture to a rectangle, or all of it, or to all of
 // the output, when they're nil
 func SDL_RenderTexture(renderer *SDL_Renderer, texture *SDL_Texture, src, dst *SDL_FRect) error {
-	var s, d *C.SDL_FRect
-	if src != nil {
-		s = &C.SDL_FRect{C.float(src.X), C.float(src.Y), C.float(src.W), C.float(src.H)}
-	}
-	if dst != nil {
-		d = &C.SDL_FRect{C.float(dst.X), C.float(dst.Y), C.float(dst.W), C.float(dst.H)}
-	}
+	s, d := src.c(), dst.c()
 	return try(func() bool {
 		return bool(C.SDL_RenderTexture((*C.SDL_Renderer)(renderer), (*C.SDL_Texture)(texture), s, d))
+	})
+}
+
+// SDL_RenderTextureRotated draws as SDL_RenderTexture does, flipped, and then with the
+// rectangle turned around its center, by an angle in degrees clockwise
+func SDL_RenderTextureRotated(renderer *SDL_Renderer, texture *SDL_Texture, src, dst *SDL_FRect, angle float64, flip SDL_FlipMode) error {
+	s, d := src.c(), dst.c()
+	return try(func() bool {
+		return bool(C.SDL_RenderTextureRotated((*C.SDL_Renderer)(renderer), (*C.SDL_Texture)(texture), s, d, C.double(angle), nil, C.SDL_FlipMode(flip)))
 	})
 }
 
@@ -313,4 +321,14 @@ func SDL_UpdateNVTexture(texture *SDL_Texture, y []byte, yPitch int, uv []byte, 
 	return try(func() bool {
 		return bool(C.SDL_UpdateNVTexture((*C.SDL_Texture)(texture), nil, (*C.Uint8)(&y[0]), C.int(yPitch), (*C.Uint8)(&uv[0]), C.int(uvPitch)))
 	})
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+func (r *SDL_FRect) c() *C.SDL_FRect {
+	if r == nil {
+		return nil
+	}
+	return &C.SDL_FRect{C.float(r.X), C.float(r.Y), C.float(r.W), C.float(r.H)}
 }

@@ -308,8 +308,11 @@ const (
 
 const (
 	AVCHROMA_LOC_UNSPECIFIED     AVChromaLocation = C.AVCHROMA_LOC_UNSPECIFIED
-	AVCOL_SPC_RGB                AVColorSpace     = C.AVCOL_SPC_RGB   ///< order of coefficients is actually GBR
-	AVCOL_SPC_BT709              AVColorSpace     = C.AVCOL_SPC_BT709 ///< also ITU-R BT1361
+	AVCHROMA_LOC_LEFT            AVChromaLocation = C.AVCHROMA_LOC_LEFT    ///< MPEG-2/4 4:2:0, H.264 default for 4:2:0
+	AVCHROMA_LOC_CENTER          AVChromaLocation = C.AVCHROMA_LOC_CENTER  ///< MPEG-1 4:2:0, JPEG 4:2:0, H.263 4:2:0
+	AVCHROMA_LOC_TOPLEFT         AVChromaLocation = C.AVCHROMA_LOC_TOPLEFT ///< ITU-R 601, SMPTE 274M 296M S314M(DV 4:1:1), mpeg2 4:2:2
+	AVCOL_SPC_RGB                AVColorSpace     = C.AVCOL_SPC_RGB        ///< order of coefficients is actually GBR
+	AVCOL_SPC_BT709              AVColorSpace     = C.AVCOL_SPC_BT709      ///< also ITU-R BT1361
 	AVCOL_SPC_UNSPECIFIED        AVColorSpace     = C.AVCOL_SPC_UNSPECIFIED
 	AVCOL_SPC_RESERVED           AVColorSpace     = C.AVCOL_SPC_RESERVED
 	AVCOL_SPC_FCC                AVColorSpace     = C.AVCOL_SPC_FCC
@@ -632,4 +635,9 @@ func (desc *AVPixFmtDescriptor) Log2ChromaW() int {
 // Return log2_chroma_h
 func (desc *AVPixFmtDescriptor) Log2ChromaH() int {
 	return int(desc.log2_chroma_h)
+}
+
+// Depth returns the number of bits of the first component, such as Y
+func (desc *AVPixFmtDescriptor) Depth() int {
+	return int(desc.comp[0].depth)
 }
