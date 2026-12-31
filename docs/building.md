@@ -108,6 +108,77 @@ make test-linkcheck   # Run a program which is linked with every library
 `make test` leaves out `sys/sdl3` and `player`, which need SDL to be installed: run `go test ./sys/sdl3 ./player`. The
 tests use neither the screen nor the speakers. `go build ./...` in this module needs SDL too.
 
+## Single Binary
+
+A program which is built with `make`'s libraries has FFmpeg and the others in it, but still loads the codecs and font
+libraries from the system. For a program which needs nothing installed, build those as static libraries first, with
+[vcpkg](https://github.com/microsoft/vcpkg). This is for every package except `player`, as SDL is left out.
+
+The binary is about 80MB to 100MB, and is under the GPL v3 when it has x264 and x265. See [Licenses](licenses.md)
+before distributing it.
+
+**macOS:**
+
+```bash
+brew install pkg-config cmake nasm
+git clone https://github.com/microsoft/vcpkg && ./vcpkg/bootstrap-vcpkg.sh
+./vcpkg/vcpkg install --x-install-root="$PWD/static" --triplet arm64-osx \
+  freetype fribidi "harfbuzz[core,freetype]" libunibreak openssl libxml2 \
+  aom dav1d libde265 libvorbis libvpx mp3lame opus x264 x265
+
+# Only find vcpkg's libraries. LAME has no pkg-config file, so it's enabled by name
+CODECS="$PWD/static/arm64-osx"
+export PKG_CONFIG_LIBDIR="$CODECS/lib/pkgconfig"
+export FFMPEG_CONFIG="--enable-libmp3lame --extra-cflags=-I$CODECS/include --extra-ldflags=-L$CODECS/lib"
+git clone https://github.com/mutablelogic/go-media && make -C go-media BREW=
+
+export PKG_CONFIG_PATH="$PWD/go-media/build/install/lib/pkgconfig"
+export CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
+cd <your module>
+go clean -cache
+go build -o app ./cmd/app
+otool -L app    # Only lists /usr/lib and /System/Library
+```
+
+The program needs a macOS at least as new as the one it's built on.
+
+**Linux:** build on Alpine, whose C library can be linked statically:
+
+```dockerfile
+FROM golang:1.27-alpine AS builder
+RUN apk add --no-cache autoconf autoconf-archive automake bash build-base cmake coreutils curl git \
+    libtool linux-headers meson nasm ninja-build perl pkgconf python3 tar unzip zip
+
+# Codecs and font libraries. vcpkg needs ninja-build, rather than Alpine's default Ninja
+ENV PATH=/usr/lib/ninja-build/bin:$PATH VCPKG_FORCE_SYSTEM_BINARIES=1
+RUN git clone --depth 1 https://github.com/microsoft/vcpkg /opt/vcpkg && /opt/vcpkg/bootstrap-vcpkg.sh
+RUN /opt/vcpkg/vcpkg install --x-install-root=/opt/static \
+    freetype fribidi "harfbuzz[core,freetype]" fontconfig libunibreak openssl libxml2 \
+    aom dav1d libde265 libvorbis libvpx mp3lame opus x264 x265 && ln -s /opt/static/*-linux /opt/codecs
+ENV PKG_CONFIG_LIBDIR=/opt/codecs/lib/pkgconfig
+
+# FFmpeg and the other libraries
+RUN git clone --depth 1 --branch v1.12.2 https://github.com/mutablelogic/go-media /opt/go-media
+RUN FFMPEG_CONFIG="--enable-libmp3lame --extra-cflags=-I/opt/codecs/include --extra-ldflags=-L/opt/codecs/lib" \
+    make -C /opt/go-media
+
+ENV PKG_CONFIG_PATH=/opt/go-media/build/install/lib/pkgconfig
+ENV CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
+WORKDIR /usr/src/app
+COPY . .
+RUN go build -ldflags '-linkmode external -extldflags "-static"' -o /app ./cmd/app
+
+FROM scratch
+COPY --from=builder /app /app
+ENTRYPOINT [ "/app" ]
+```
+
+The program runs on any Linux distribution of the same architecture. Fonts aren't in it: subtitles are drawn with the
+system's, and aren't drawn, without an error, when there are none. In an empty image, add a font, and a
+`fonts.conf` which has its folder in `<dir>`, named by `FONTCONFIG_FILE`.
+
+**Windows:** this hasn't been tried. vcpkg's triplet for cgo's compiler is `x64-mingw-static`.
+
 ## Library Images
 
 Each release publishes images of the libraries go-media links with, for amd64 and arm64,
