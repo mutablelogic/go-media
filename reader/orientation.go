@@ -8,12 +8,25 @@ import (
 	"time"
 
 	// Packages
+	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
 // TYPES
+
+// picture is what's from a stream's first picture, when it was found
+type picture struct {
+	orientation
+	found bool
+}
+
+// seekPoint is where a stream was seeked to, in its timebase
+type seekPoint struct {
+	stream int
+	ts     int64
+}
 
 // orientation is how a stored picture becomes the one which is displayed
 type orientation struct {
@@ -27,10 +40,11 @@ type orientation struct {
 const (
 	// maxAhead is how many packets are read to find a stream's first picture
 	maxAhead = 1000
-
-	// maxAheadTime is how long reading them can take, such as from a network
-	maxAheadTime = 5 * time.Second
 )
+
+// maxAheadTime is how long reading them can take, such as from a network, without a
+// context
+var maxAheadTime = 5 * time.Second
 
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC METHODS
@@ -42,8 +56,8 @@ const (
 // It's from the container, such as for a video from a phone, or else from the first
 // picture, such as a photo's EXIF orientation. That one is decoded the first time,
 // and what's read is kept for Decode. It isn't when the input can't seek, such as a
-// device or a live stream, or while Decode is reading. It gives up on a network which
-// sends nothing for five seconds, and Decode may then need a Seek first.
+// device or a live stream, or while Decode is reading. It gives up on a network after
+// five seconds, and Decode may then need a Seek first: see LookAhead.
 func (r *Reader) Rotation(stream int) int {
 	return r.orientation(stream).rotation
 }
@@ -55,6 +69,24 @@ func (r *Reader) Mirrored(stream int) bool {
 	return r.orientation(stream).mirrored
 }
 
+// LookAhead decodes a video stream's first picture when Rotation and Mirrored need it,
+// and keeps what it reads for Decode. They do so themselves, but it waits for a network
+// until the context is cancelled, and returns its error, after which the reader needs a
+// Seek. It isn't an error when there's no picture.
+func (r *Reader) LookAhead(ctx context.Context, stream int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	} else if r.input == nil {
+		return gomedia.ErrInternalError.With("reader is closed")
+	} else if !r.hasPicture(stream) {
+		return nil
+	} else if _, ok := r.input.Stream(stream).CodecPar().DisplayMatrix(); ok {
+		return nil
+	}
+	_, err := r.look(ctx, stream, false)
+	return err
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
@@ -62,35 +94,51 @@ func (r *Reader) orientation(stream int) orientation {
 	if r.input == nil {
 		return orientation{}
 	}
-	ctx := r.input.Stream(stream)
-	if ctx == nil || ctx.CodecPar().CodecType() != ff.AVMEDIA_TYPE_VIDEO {
+	if ctx := r.input.Stream(stream); ctx == nil {
 		return orientation{}
 	} else if matrix, ok := ctx.CodecPar().DisplayMatrix(); ok {
 		return newOrientation(matrix)
-	} else if ctx.Disposition().Is(ff.AV_DISPOSITION_ATTACHED_PIC) {
+	} else if !r.hasPicture(stream) {
 		return orientation{}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), maxAheadTime)
+	defer cancel()
+	result, _ := r.look(ctx, stream, true)
+	return result.orientation
+}
 
-	// It's from the first picture, which is only looked for once
-	r.oriented.Lock()
-	defer r.oriented.Unlock()
-	if result, exists := r.orientations[stream]; exists {
-		return result
+// hasPicture returns whether a stream is video, and not artwork
+func (r *Reader) hasPicture(stream int) bool {
+	ctx := r.input.Stream(stream)
+	return ctx != nil && ctx.CodecPar().CodecType() == ff.AVMEDIA_TYPE_VIDEO && !ctx.Disposition().Is(ff.AV_DISPOSITION_ATTACHED_PIC)
+}
+
+// look returns what's from a stream's first picture, which is only looked for once,
+// or the context's error when it's cancelled first. When it's the reader's own context,
+// that there's none is remembered too, and it goes back to where it was.
+func (r *Reader) look(ctx context.Context, stream int, own bool) (picture, error) {
+	r.looking.Lock()
+	defer r.looking.Unlock()
+	if result, exists := r.pictures[stream]; exists && (result.found || own) {
+		return result, nil
 	} else if !r.TryLock() {
-		return orientation{}
+		return picture{}, nil
 	}
 	defer r.Unlock()
 	if r.input == nil || r.interrupted || !r.seekable() {
-		return orientation{}
+		return picture{}, nil
 	}
-	result, ok := r.lookAhead(stream)
-	if ok {
-		if r.orientations == nil {
-			r.orientations = make(map[int]orientation)
-		}
-		r.orientations[stream] = result
+	result := r.lookAhead(ctx, stream)
+	if r.interrupted && !own {
+		return result, ctx.Err()
+	} else if r.interrupted && !r.begun {
+		r.rewind(stream)
 	}
-	return result
+	if r.pictures == nil {
+		r.pictures = make(map[int]picture)
+	}
+	r.pictures[stream] = result
+	return result, nil
 }
 
 // seekable returns whether the input can go back to its start, so that it isn't live
@@ -102,31 +150,28 @@ func (r *Reader) seekable() bool {
 	return !r.IsDevice() && r.input.Seekable()
 }
 
-// lookAhead decodes a stream's next keyframe, and returns its orientation, or false
-// when there isn't one. The packets which are read are kept, to be read again.
-func (r *Reader) lookAhead(stream int) (result orientation, found bool) {
+// lookAhead decodes a stream's next keyframe, and returns what's from it. The
+// packets which are read are kept, to be read again.
+func (r *Reader) lookAhead(ctx context.Context, stream int) (result picture) {
 	decoder, err := NewDecoder(func(f frame.Frame) error {
-		found = true
+		result.found = true
 		if matrix, ok := ff.AVUtil_frame_display_matrix(f.(*frame.VideoFrame).AVFrame); ok {
-			result = newOrientation(matrix)
+			result.orientation = newOrientation(matrix)
 		}
 		return io.EOF
 	})
 	if err != nil {
-		return result, false
+		return result
 	}
 	defer decoder.close()
 	if err := decoder.Add(stream); err != nil {
-		return result, false
+		return result
 	} else if err := decoder.open(r.input); err != nil {
-		return result, false
+		return result
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), maxAheadTime)
-	defer cancel()
-	stop := r.watch(ctx)
-	defer stop()
-	for i := 0; i < maxAhead && !found; i++ {
+	defer r.watch(ctx)()
+	for i := 0; i < maxAhead && !result.found; i++ {
 		if i == len(r.ahead) {
 			packet := ff.AVCodec_packet_alloc()
 			if packet == nil {
@@ -153,22 +198,20 @@ func (r *Reader) lookAhead(stream int) (result orientation, found bool) {
 		}
 		ff.AVCodec_flush_buffers(decoder.codecs[stream])
 	}
-	if r.interrupted && !r.begun {
-		// Go back, as nothing has been read from it
-		stop()
-		ctx, cancel := context.WithTimeout(context.Background(), maxAheadTime)
-		defer cancel()
-		defer r.watch(ctx)()
-		r.rewind(stream)
-	}
-	return result, found
+	return result
 }
 
-// rewind goes back to the start after a read was stopped, or leaves the reader needing
-// a Seek when it can't, such as when that waits too
+// rewind goes back to the last Seek, or the start, after a read was stopped, or leaves
+// the reader needing a Seek when it can't, such as when that waits too
 func (r *Reader) rewind(stream int) {
+	ctx, cancel := context.WithTimeout(context.Background(), maxAheadTime)
+	defer cancel()
+	defer r.watch(ctx)()
+
 	ts, flags := int64(0), ff.AVSEEK_FLAG_BACKWARD
-	if name := r.input.Input().Name(); name == "mpegts" || name == "mpeg" {
+	if r.sought != nil {
+		stream, ts = r.sought.stream, r.sought.ts
+	} else if name := r.input.Input().Name(); name == "mpegts" || name == "mpeg" {
 		// They have no index, and seeking by time may miss the first keyframe
 		flags = ff.AVSEEK_FLAG_BYTE
 	} else if start := r.input.StartTime(); start > 0 {

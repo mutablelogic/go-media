@@ -34,13 +34,14 @@ type Reader struct {
 	input       *ff.AVFormatContext
 	avio        *ff.AVIOContextEx
 	io          *io_callback         // Reads the io.Reader, when it's NewReader's, or nil
-	begun       bool                 // Whether anything has been read, or it was moved by Seek
+	begun       bool                 // Whether anything has been read, since the last Seek
+	sought      *seekPoint           // Where that went, or nil
 	interrupted bool                 // A read was stopped while it waited, so the next needs a seek
 	ahead       []*ff.AVPacket       // Read already, for the next reads
 	wait        *interrupt.Interrupt // Stops a read which is waiting, or nil when it's NewReader's
 
-	oriented     sync.Mutex          // Taken before the reader's own
-	orientations map[int]orientation // Of the streams whose first picture was decoded
+	looking  sync.Mutex      // Taken before the reader's own
+	pictures map[int]picture // Of the streams whose first picture was looked for
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -480,15 +481,15 @@ func (r *Reader) Seek(stream int, d time.Duration) error {
 	// division which would lose precision for large durations.
 	tb := ff.AVUtil_rational_rescale_q(int64(d), ff.AVUtil_rational(1, int(time.Second)), ctx.TimeBase())
 	// At the moment, it seeks to the previous keyframe
-	r.begun = true
 	r.dropAhead()
 	if r.interrupted {
 		r.input.ClearError()
 	}
 	if err := ff.AVFormat_seek_frame(r.input, ctx.Index(), tb, ff.AVSEEK_FLAG_BACKWARD); err != nil {
+		r.begun = true
 		return r.io.readErr(err)
 	}
-	r.interrupted = false
+	r.interrupted, r.begun, r.sought = false, false, &seekPoint{ctx.Index(), tb}
 	return nil
 }
 

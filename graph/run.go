@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"syscall"
 	"time"
@@ -90,6 +91,9 @@ func (g *Graph) Run(ctx context.Context) (result error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if err := g.lookAhead(ctx, cancel); err != nil {
+		return err
+	}
 	r, err := g.start(cancel)
 	if err != nil {
 		return err
@@ -115,6 +119,47 @@ func (g *Graph) Run(ctx context.Context) (result error) {
 
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// lookAhead finds how the video of each source is turned, which may wait for a network,
+// so it's without the graph's lock, and Close can cancel it
+func (g *Graph) lookAhead(ctx context.Context, cancel context.CancelFunc) error {
+	g.mu.Lock()
+	if err := g.checkRunning(); err != nil {
+		g.mu.Unlock()
+		return err
+	}
+	links, nodes := slices.Clone(g.schema.Links), maps.Clone(g.nodes)
+	r := &run{cancel: cancel, done: make(chan struct{})}
+	g.run = r
+	g.mu.Unlock()
+
+	var stopped *Node
+	defer func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if stopped != nil {
+			// The next run seeks to its start
+			stopped.ran = true
+		}
+		g.run = nil
+		close(r.done)
+	}()
+	for _, link := range links {
+		n := nodes[link.From.Node]
+		if n == nil || n.reader == nil || n.stored {
+			continue
+		}
+		if index, ok := link.From.Index(); !ok {
+			continue
+		} else if err := n.reader.LookAhead(ctx, index); ctx.Err() != nil {
+			stopped = n
+			return ctx.Err()
+		} else if err != nil {
+			return nodeError(n.node.Name, err)
+		}
+	}
+	return ctx.Err()
+}
 
 // start builds the graph, which is then running
 func (g *Graph) start(cancel context.CancelFunc) (*run, error) {

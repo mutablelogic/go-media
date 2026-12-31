@@ -3,6 +3,7 @@ package graph_test
 import (
 	"bytes"
 	"image"
+	"image/draw"
 	"image/jpeg"
 	"os"
 	"path/filepath"
@@ -109,9 +110,16 @@ func Test_Run_rotation_photo(t *testing.T) {
 			_, err = g.AddSource("photo", r, opts...)
 			require.NoError(t, err)
 			var img image.Image
-			_, err = g.AddFrameTarget("out", func(f frame.Frame) (err error) {
-				img, err = f.(*frame.VideoFrame).Image()
-				return err
+			_, err = g.AddFrameTarget("out", func(f frame.Frame) error {
+				// It's only valid until this returns
+				shared, err := f.(*frame.VideoFrame).Image()
+				if err != nil {
+					return err
+				}
+				pixels := image.NewRGBA(shared.Bounds())
+				draw.Draw(pixels, pixels.Bounds(), shared, shared.Bounds().Min, draw.Src)
+				img = pixels
+				return nil
 			})
 			require.NoError(t, err)
 			path := filepath.Join(t.TempDir(), "out.jpg")

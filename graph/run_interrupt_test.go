@@ -2,6 +2,8 @@ package graph_test
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +12,11 @@ import (
 	"time"
 
 	// Packages
+	frame "github.com/mutablelogic/go-media/frame"
 	graph "github.com/mutablelogic/go-media/graph"
+	pausetest "github.com/mutablelogic/go-media/internal/pausetest"
 	profile "github.com/mutablelogic/go-media/profile"
+	reader "github.com/mutablelogic/go-media/reader"
 	writer "github.com/mutablelogic/go-media/writer"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
@@ -121,4 +126,58 @@ func Test_Close_panic(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close doesn't return")
 	}
+}
+
+// pausedSource returns a graph whose source is a server which has stopped before its
+// first picture, and the server
+func pausedSource(t *testing.T) (*graph.Graph, *pausetest.Server) {
+	t.Helper()
+	server := pausetest.New(t, samplePath("sample.mp4"))
+	r, err := reader.Open(t.Context(), server.URL, reader.WithInput("", "short_seek_size=1000"))
+	require.NoError(t, err)
+	video, _ := r.BestStream(profile.Video)
+	// Read past what it has kept
+	n := 0
+	require.NoError(t, r.Decode(t.Context(), func(*reader.Packet) error {
+		if n++; n == 300 {
+			return io.EOF
+		}
+		return nil
+	}, nil))
+	server.Pause()
+	require.NoError(t, r.Seek(video, 0))
+	g := graph.New()
+	t.Cleanup(func() { g.Close() })
+	_, err = g.AddSource("in", r)
+	require.NoError(t, err)
+	_, err = g.AddFrameTarget("out", func(frame.Frame) error { return io.EOF })
+	require.NoError(t, err)
+	require.NoError(t, g.Parse(fmt.Sprintf("[in:%d]null[out:0]", video)))
+	return g, server
+}
+
+// It's cancelled while a source waits for its first picture, and can run again
+func Test_Run_cancel_picture(t *testing.T) {
+	g, server := pausedSource(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-server.Waiting()
+		cancel()
+	}()
+	start := time.Now()
+	assert.Equal(t, context.Canceled, g.Run(ctx))
+	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.NoError(t, g.Run(t.Context()))
+}
+
+func Test_Close_picture(t *testing.T) {
+	g, server := pausedSource(t)
+	result := make(chan error, 1)
+	go func() { result <- g.Run(t.Context()) }()
+	<-server.Waiting()
+	start := time.Now()
+	assert.NoError(t, g.Close())
+	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.Equal(t, context.Canceled, <-result)
 }

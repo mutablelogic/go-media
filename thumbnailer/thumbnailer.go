@@ -88,7 +88,7 @@ func Open(ctx context.Context, path string, opt ...Opt) (*Thumbnailer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return open(r, o)
+	return open(ctx, r, o)
 }
 
 // NewReader opens a video from r, which needs to be an io.Seeker, such as a
@@ -106,11 +106,11 @@ func NewReader(r io.Reader, opt ...Opt) (*Thumbnailer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return open(rr, o)
+	return open(context.Background(), rr, o)
 }
 
 // open chooses the video stream of r, and closes r on error
-func open(r *reader.Reader, o *opts) (*Thumbnailer, error) {
+func open(ctx context.Context, r *reader.Reader, o *opts) (*Thumbnailer, error) {
 	t := &Thumbnailer{opts: *o, reader: r}
 
 	// Choose the video stream
@@ -135,6 +135,9 @@ func open(r *reader.Reader, o *opts) (*Thumbnailer, error) {
 	t.timebase = *s.TimeBase()
 	t.start = r.StartTime(t.stream)
 	t.sar = r.SampleAspectRatio(t.stream)
+	if err := r.LookAhead(ctx, t.stream); err != nil {
+		return nil, errors.Join(err, r.Close())
+	}
 	t.rotation, t.mirrored = r.Rotation(t.stream), r.Mirrored(t.stream)
 	t.width, t.height = s.Par().Width(), s.Par().Height()
 	if t.width <= 0 || t.height <= 0 {

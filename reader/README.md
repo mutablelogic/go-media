@@ -74,6 +74,7 @@ An option can't have a space in it.
 - `FrameRate`, `Rotation`, `Mirrored`, `SampleAspectRatio` and `StartTime` describe one stream
 - `Rotation` is in degrees clockwise, after the picture is mirrored when `Mirrored` is true. When the file
   doesn't say, it's from the first picture, such as a photo's EXIF orientation, unless the input can't seek
+- `LookAhead` finds that first picture with a context, for a network which may be slow
 - `Metadata()` returns the tags. Artwork and chapters are only returned by name:
 
 ```go
