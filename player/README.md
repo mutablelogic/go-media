@@ -1,7 +1,7 @@
 # Player
 
-Plays video and audio in a window and through the speakers, with [SDL 3](https://www.libsdl.org/), which has to be
-installed: see [Lower-Level Bindings](../README.md#lower-level-bindings).
+Plays video and audio in a window and through the speakers, with [SDL 3](https://www.libsdl.org/), and draws subtitles
+with [libass](https://github.com/libass/libass). SDL has to be installed: see [Lower-Level Bindings](../README.md#lower-level-bindings).
 
 ```go
 package main
@@ -51,10 +51,39 @@ and audio streams, or those whose indexes it's given. The window is shown for so
 | Space | `Pause` | Pauses, or goes on |
 | Left, right | `Seek` | Goes back or forward ten seconds |
 | Up, down, mouse wheel | `SetVolume` | Changes the volume, from 0 to 1 |
+| S | `SetSubtitles` | Shows the subtitles, or hides them. With shift, shows the next ones |
 | F, double click | `SetFullscreen` | Fills the display, or goes back. Escape goes back too |
 | Q | Cancel the context | Stops |
 
 `Position` returns the position which is playing.
+
+## Subtitles
+
+`Play` doesn't show subtitles at first, unless it's given their stream. They can be changed while it plays:
+
+```go
+if stream, exists := r.BestStream(profile.Subtitle); exists {
+	err = p.SetSubtitles(stream)
+}
+err = p.SetSubtitles(player.NoSubtitles)
+```
+
+`LoadSubtitles` shows those of another file, over what's playing or is played next:
+
+```go
+srt, err := reader.Open(ctx, "video.srt")
+if err != nil {
+	return err
+}
+defer srt.Close()
+id, err := p.LoadSubtitles(ctx, srt)
+```
+
+`SetSubtitles(id)` shows them again after others.
+
+- Text, such as SRT, WebVTT and ASS with its styles, is drawn at the window's resolution
+- Pictures, such as those of a DVD or Blu-ray disc, are drawn where they say
+- Fonts which are attached to a Matroska file are used, and otherwise the system's
 
 ## Graphs and Other Frames
 
@@ -69,6 +98,7 @@ err := p.Run(ctx, g.Run)
 ```
 
 - One video stream and one audio stream are played, at the frames' own times
+- `Frame` takes subtitles too, such as from a decoder, and `SetSubtitles` shows those of a stream once there are some
 - `Frame` waits when enough is queued, so the function runs at the speed it's played
 - `Seek` is only for `Play`
 
@@ -80,4 +110,5 @@ err := p.Run(ctx, g.Run)
 - HDR10 video is mapped to the brightness of an SDR display when it's drawn with Metal, and otherwise may look
   pale. HLG is shown as it is
 - A photo is one picture, so it's only shown for a moment
-- Subtitles aren't shown, and video isn't decoded by hardware
+- After a seek, a subtitle which had started by then may not be shown, unless it has been read before
+- Video isn't decoded by hardware

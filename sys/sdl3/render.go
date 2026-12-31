@@ -75,6 +75,7 @@ type (
 	SDL_RendererLogicalPresentation C.SDL_RendererLogicalPresentation
 	SDL_ScaleMode                   C.SDL_ScaleMode
 	SDL_FlipMode                    C.SDL_FlipMode
+	SDL_BlendMode                   C.SDL_BlendMode
 )
 
 // SDL_FRect is a rectangle, in the units which are drawn in
@@ -104,6 +105,10 @@ const (
 
 	SDL_SCALEMODE_NEAREST SDL_ScaleMode = C.SDL_SCALEMODE_NEAREST
 	SDL_SCALEMODE_LINEAR  SDL_ScaleMode = C.SDL_SCALEMODE_LINEAR // The default
+
+	SDL_BLENDMODE_NONE                SDL_BlendMode = C.SDL_BLENDMODE_NONE                // Replaces what's there
+	SDL_BLENDMODE_BLEND               SDL_BlendMode = C.SDL_BLENDMODE_BLEND               // Over it, which is the default with alpha
+	SDL_BLENDMODE_BLEND_PREMULTIPLIED SDL_BlendMode = C.SDL_BLENDMODE_BLEND_PREMULTIPLIED // As that, for colors which are multiplied by their alpha
 
 	SDL_FLIP_NONE       SDL_FlipMode = C.SDL_FLIP_NONE
 	SDL_FLIP_HORIZONTAL SDL_FlipMode = C.SDL_FLIP_HORIZONTAL // Left to right
@@ -239,6 +244,13 @@ func SDL_DestroyTexture(texture *SDL_Texture) {
 func SDL_SetTextureScaleMode(texture *SDL_Texture, mode SDL_ScaleMode) error {
 	return try(func() bool {
 		return bool(C.SDL_SetTextureScaleMode((*C.SDL_Texture)(texture), C.SDL_ScaleMode(mode)))
+	})
+}
+
+// SDL_SetTextureBlendMode sets how a texture is drawn over what's there
+func SDL_SetTextureBlendMode(texture *SDL_Texture, mode SDL_BlendMode) error {
+	return try(func() bool {
+		return bool(C.SDL_SetTextureBlendMode((*C.SDL_Texture)(texture), C.SDL_BlendMode(mode)))
 	})
 }
 

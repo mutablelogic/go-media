@@ -121,7 +121,10 @@ func subtitles(ctx context.Context, r *reader.Reader) error {
 | Type | From | Has |
 | --- | --- | --- |
 | `ff.SUBTITLE_ASS` | Text, such as SRT, WebVTT or MP4's | `Text`, as an event of the ASS format: `0,0,Default,,0,0,0,,Hello, {\i1}world{\i0}`. Its styles are in braces, and `\N` is a new line |
-| `ff.SUBTITLE_BITMAP` | Pictures, such as a DVD's or a Blu-ray's | `X`, `Y`, `Width`, `Height` and `Data` |
+| `ff.SUBTITLE_BITMAP` | Pictures, such as a DVD's or a Blu-ray's | `X`, `Y`, `Width`, `Height`, `Data` and `Palette` |
+
+`Header` returns the styles which the text is in, as the start of an ASS file. `Size` returns the size of the video
+which pictures are positioned in.
 
 Blu-ray's pictures have no `Duration`, as each is shown until the next frame, and a frame without any `Rects`
 clears the screen.

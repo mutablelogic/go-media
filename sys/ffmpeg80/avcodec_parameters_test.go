@@ -795,6 +795,8 @@ func Test_avcodec_parameters_SetExtraData(t *testing.T) {
 			t.Fatal(err)
 		} else if size := int(par.extradata_size); size != len(data) {
 			t.Errorf("%q: size is %d", data, size)
+		} else if got := string(par.ExtraData()); got != data {
+			t.Errorf("%q: got %q", data, got)
 		}
 	}
 }

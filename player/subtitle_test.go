@@ -1,0 +1,384 @@
+package player_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"image"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	// Packages
+	gomedia "github.com/mutablelogic/go-media"
+	frame "github.com/mutablelogic/go-media/frame"
+	graph "github.com/mutablelogic/go-media/graph"
+	player "github.com/mutablelogic/go-media/player"
+	profile "github.com/mutablelogic/go-media/profile"
+	reader "github.com/mutablelogic/go-media/reader"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
+	writer "github.com/mutablelogic/go-media/writer"
+	assert "github.com/stretchr/testify/assert"
+	require "github.com/stretchr/testify/require"
+)
+
+const second = time.Second
+
+// write writes a file, and opens it
+func write(t *testing.T, name, data string) *reader.Reader {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	return open(t, path)
+}
+
+// load loads subtitles, which don't need the main thread
+func load(t *testing.T, p *player.Player, r *reader.Reader) int {
+	t.Helper()
+	id, err := p.LoadSubtitles(t.Context(), r)
+	require.NoError(t, err)
+	require.Equal(t, id, p.Subtitles())
+	return id
+}
+
+// box returns the part of a window which isn't black, or whose pixels are a color
+func box(data []byte, w int, color ...byte) (b image.Rectangle) {
+	for i := 0; i < len(data); i += 4 {
+		if v := data[i : i+3]; (len(color) == 0 && max(v[0], v[1], v[2]) > 40) || (len(color) > 0 && near(v, color)) {
+			b = b.Union(image.Rect(i/4%w, i/4/w, i/4%w+1, i/4/w+1))
+		}
+	}
+	return b
+}
+
+func near(a, b []byte) bool {
+	for i := range a {
+		if max(a[i], b[i])-min(a[i], b[i]) > 6 {
+			return false
+		}
+	}
+	return true
+}
+
+func drawn(t *testing.T, p *player.Player, pos time.Duration, w, h int) (data []byte, changed bool) {
+	t.Helper()
+	require.NoError(t, onMain(func() (err error) { data, changed, err = p.DrawSubtitles(pos, w, h); return err }))
+	require.Len(t, data, w*h*4)
+	return data, changed
+}
+
+// black shows a picture without any light in it
+func black(t *testing.T, p *player.Player, w, h int) {
+	t.Helper()
+	f, err := frame.NewVideoFrame(0)
+	require.NoError(t, err)
+	defer f.Close()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for i := 3; i < len(img.Pix); i += 4 {
+		img.Pix[i] = 255
+	}
+	require.NoError(t, f.FromImage(img))
+	require.NoError(t, onMain(func() error { _, _, err := p.Draw(f, false, 0, w, h); return err }))
+}
+
+// sup returns a Blu-ray disc's subtitles, for video of a size: a white rectangle from one
+// second to two
+func sup(width, height int, rect image.Rectangle) string {
+	be := binary.BigEndian
+	u16 := func(v ...int) (b []byte) {
+		for _, v := range v {
+			b = be.AppendUint16(b, uint16(v))
+		}
+		return b
+	}
+	var out []byte
+	segment := func(at time.Duration, kind byte, data ...[]byte) {
+		body := bytes.Join(data, nil)
+		out = append(out, "PG"...)
+		out = be.AppendUint32(out, uint32(at*90000/time.Second))
+		out = append(out, 0, 0, 0, 0, kind)
+		out = append(append(out, u16(len(body))...), body...)
+	}
+	w, h := rect.Dx(), rect.Dy()
+	var rle []byte
+	for range h {
+		rle = append(rle, 0, 0xC0|byte(w>>8), byte(w), 1, 0, 0)
+	}
+	window := append([]byte{1, 0}, u16(rect.Min.X, rect.Min.Y, w, h)...)
+	segment(second, 0x16, u16(width, height), []byte{0x10, 0, 1, 0x80, 0, 0, 1, 0, 0, 0, 0}, u16(rect.Min.X, rect.Min.Y))
+	segment(second, 0x17, window)
+	segment(second, 0x14, []byte{0, 0, 1, 235, 128, 128, 255})
+	segment(second, 0x15, []byte{0, 0, 0, 0xC0, 0}, u16(len(rle)+4, w, h), rle)
+	segment(second, 0x80)
+	segment(2*second, 0x16, u16(width, height), []byte{0x10, 0, 2, 0, 0, 0, 0})
+	segment(2*second, 0x17, window)
+	segment(2*second, 0x80)
+	return string(out)
+}
+
+const srt = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+
+const styled = `[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Top,Arial,40,&H000000FF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,8,10,10,10,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Top,,0,0,0,,Hello
+`
+
+////////////////////////////////////////////////////////////////////////////////
+// TESTS
+
+// Text is drawn at the bottom of the video while it's shown, as sharp as the window
+func Test_Subtitles_text(t *testing.T) {
+	p := newPlayer(t)
+	black(t, p, 160, 90)
+	id := load(t, p, write(t, "text.srt", srt))
+	for pos, shown := range map[time.Duration]bool{0: false, 999 * time.Millisecond: false, second: true, 1999 * time.Millisecond: true, 2 * second: false} {
+		data, _ := drawn(t, p, pos, 640, 360)
+		assert.Equal(t, shown, !box(data, 640).Empty(), pos)
+	}
+
+	// It's only drawn again when something changes
+	drawn(t, p, 0, 640, 360)
+	data, changed := drawn(t, p, second, 640, 360)
+	assert.True(t, changed)
+	small := box(data, 640)
+	assert.Greater(t, small.Min.Y, 270)
+	assert.InDelta(t, 320, (small.Min.X+small.Max.X)/2, 4)
+	_, changed = drawn(t, p, second+500*time.Millisecond, 640, 360)
+	assert.False(t, changed)
+	data, changed = drawn(t, p, second, 1280, 720)
+	assert.True(t, changed)
+	assert.InDelta(t, 2, float64(box(data, 1280).Dx())/float64(small.Dx()), 0.1)
+
+	// In a window which is taller, it's still over the video
+	data, _ = drawn(t, p, second, 640, 720)
+	assert.Less(t, box(data, 640).Max.Y, 541)
+
+	require.NoError(t, p.SetSubtitles(player.NoSubtitles))
+	data, changed = drawn(t, p, second, 640, 720)
+	assert.True(t, changed)
+	assert.True(t, box(data, 640).Empty())
+	require.NoError(t, p.SetSubtitles(id))
+	data, _ = drawn(t, p, second, 640, 720)
+	assert.False(t, box(data, 640).Empty())
+	assert.ErrorIs(t, p.SetSubtitles(5), gomedia.ErrNotFound)
+}
+
+// ASS has its own styles
+func Test_Subtitles_styled(t *testing.T) {
+	p := newPlayer(t)
+	black(t, p, 640, 360)
+	load(t, p, write(t, "text.ass", styled))
+	data, _ := drawn(t, p, second, 640, 360)
+	b := box(data, 640, 255, 0, 0)
+	require.False(t, b.Empty(), "it's red")
+	assert.Less(t, b.Max.Y, 80)
+}
+
+// Pictures are where they say, in proportion, and in the window when the film's black bars
+// have been cut off
+func Test_Subtitles_pictures(t *testing.T) {
+	rect := image.Rect(600, 900, 1320, 1000)
+	for _, test := range []struct {
+		name          string
+		width, height int // of the video
+		w, h          int // of the window
+		want          image.Rectangle
+	}{
+		{"same", 192, 108, 960, 540, image.Rect(300, 450, 660, 500)},
+		{"cut", 192, 80, 960, 400, image.Rect(300, 350, 660, 400)},
+		{"cut, with bars", 192, 80, 960, 540, image.Rect(300, 450, 660, 500)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p := newPlayer(t)
+			black(t, p, test.width, test.height)
+			load(t, p, write(t, "disc.sup", sup(1920, 1080, rect)))
+			for _, pos := range []time.Duration{0, 2 * second, 3 * second} {
+				data, _ := drawn(t, p, pos, test.w, test.h)
+				assert.True(t, box(data, test.w).Empty(), pos)
+			}
+			data, _ := drawn(t, p, second, test.w, test.h)
+			got := box(data, test.w, 255, 255, 255)
+			for i, want := range []int{test.want.Min.X, test.want.Min.Y, test.want.Max.X, test.want.Max.Y} {
+				assert.InDelta(t, want, []int{got.Min.X, got.Min.Y, got.Max.X, got.Max.Y}[i], 2, got)
+			}
+		})
+	}
+
+	// A DVD's pixels aren't square
+	p := newPlayer(t)
+	black(t, p, 160, 90)
+	load(t, p, write(t, "dvd.sup", sup(720, 576, image.Rect(180, 288, 540, 432))))
+	data, _ := drawn(t, p, second, 640, 360)
+	got := box(data, 640, 255, 255, 255)
+	assert.InDelta(t, 160, got.Min.X, 2)
+	assert.InDelta(t, 480, got.Max.X, 2)
+	assert.InDelta(t, 270, got.Max.Y, 2)
+}
+
+// A subtitle without an end is shown until the next, and one which is read again after a
+// seek isn't drawn twice
+func Test_Subtitles_again(t *testing.T) {
+	p := newPlayer(t)
+	black(t, p, 640, 360)
+	add := func(at time.Duration, line string, end uint32) {
+		sub := ff.NewSubtitle(at.Microseconds())
+		if line != "" {
+			require.NoError(t, sub.SetASS("0,0,Default,,0,0,0,,"+line, 0, end))
+		}
+		f := frame.NewSubtitleFrame(3, sub)
+		defer f.Close()
+		require.NoError(t, p.AddSubtitles(f, 10*second))
+	}
+	add(11*second, "one", 0)
+	require.NoError(t, p.SetSubtitles(3))
+	data, _ := drawn(t, p, 60*second, 640, 360)
+	one := box(data, 640)
+	require.False(t, one.Empty())
+	add(11*second, "one", 0)
+	data, _ = drawn(t, p, 60*second, 640, 360)
+	assert.Equal(t, one, box(data, 640))
+	add(13*second, "", 0)
+	for pos, shown := range map[time.Duration]bool{second: true, 2 * second: true, 3 * second: false} {
+		data, _ := drawn(t, p, pos, 640, 360)
+		assert.Equal(t, shown, !box(data, 640).Empty(), pos)
+	}
+	add(11*second, "one", 0)
+	data, _ = drawn(t, p, 3*second, 640, 360)
+	assert.True(t, box(data, 640).Empty())
+}
+
+// The key shows the last which were shown, and with shift, each in turn
+func Test_Subtitles_key(t *testing.T) {
+	p := newPlayer(t)
+	p.Toggle()
+	assert.Equal(t, player.NoSubtitles, p.Subtitles(), "there are none")
+	first, second := load(t, p, write(t, "1.srt", srt)), load(t, p, write(t, "2.srt", srt))
+	require.NotEqual(t, first, second)
+	p.Toggle()
+	assert.Equal(t, player.NoSubtitles, p.Subtitles())
+	p.Toggle()
+	assert.Equal(t, second, p.Subtitles())
+	p.Cycle()
+	assert.Equal(t, first, p.Subtitles())
+	p.Cycle()
+	assert.Equal(t, second, p.Subtitles())
+
+	_, err := p.LoadSubtitles(t.Context(), open(t, media+"sample.mp3"))
+	assert.ErrorIs(t, err, gomedia.ErrNotFound)
+	_, err = p.LoadSubtitles(t.Context(), nil)
+	assert.Error(t, err)
+}
+
+// movie returns a file whose video starts at a time, with two streams of subtitles, each
+// shown for a second from half a second after that
+func movie(t *testing.T, start time.Duration) *reader.Reader {
+	t.Helper()
+	dir := t.TempDir()
+	video, err := profile.NewVideoProfile("mpeg4")
+	require.NoError(t, err)
+	text, err := profile.NewSubtitleProfile("srt")
+	require.NoError(t, err)
+	w, err := writer.Create(t.Context(), filepath.Join(dir, "video.mkv"), profile.OutputWithName("matroska"))
+	require.NoError(t, err)
+	g := graph.New()
+	_, err = g.AddTarget("out", w, graph.WithProfile(video))
+	require.NoError(t, err)
+	require.NoError(t, g.Parse("color=black:s=320x180:d=3,format=yuv420p[out:0]"))
+	require.NoError(t, g.Run(t.Context()))
+	require.NoError(t, g.Close())
+
+	r := open(t, filepath.Join(dir, "video.mkv"))
+	path := filepath.Join(dir, "movie.mkv")
+	w, err = writer.Create(t.Context(), path, profile.OutputWithName("matroska"), writer.WithProfile(0, r.Streams()[0]), writer.WithProfile(1, text), writer.WithProfile(2, text))
+	require.NoError(t, err)
+	for stream := 1; stream <= 2; stream++ {
+		sub := ff.NewSubtitle((start + second/2).Microseconds())
+		require.NoError(t, sub.SetText("Hello", 0, 1000))
+		f := frame.NewSubtitleFrame(stream, sub)
+		require.NoError(t, w.Encode(f))
+		require.NoError(t, f.Close())
+	}
+	shift := int64(start.Seconds() / r.Streams()[0].TimeBase().Float(1))
+	require.NoError(t, r.Decode(t.Context(), func(p *reader.Packet) error {
+		p.SetPts(p.Pts() + shift)
+		p.SetDts(p.Dts() + shift)
+		return w.WritePacket(p)
+	}, nil))
+	require.NoError(t, w.Close())
+	return open(t, path)
+}
+
+// A file's own subtitles are shown while it plays, at their times, and changed
+func Test_Subtitles_play(t *testing.T) {
+	r := movie(t, 10*second)
+	var streams []int
+	for i, s := range r.Streams() {
+		if s.Type() == profile.Subtitle {
+			streams = append(streams, i)
+		}
+	}
+	require.Len(t, streams, 2)
+	video, _ := r.FirstStream(profile.Video)
+	require.InDelta(t, 10, r.StartTime(video).Seconds(), 0.01)
+
+	p := newPlayer(t)
+	_, err := play(t, p, r, streams[0])
+	assert.ErrorIs(t, err, gomedia.ErrBadParameter, "there's no video or sound")
+	require.Equal(t, player.NoSubtitles, p.Subtitles())
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- onMain(func() error { return p.Play(ctx, r) }) }()
+	shown := func() bool {
+		result := make(chan bool, 1)
+		p.Do(func() {
+			data, err := p.Pixels()
+			result <- err == nil && len(data) > 0 && !box(data, 320).Empty()
+		})
+		return <-result
+	}
+	at := func(d time.Duration) {
+		t.Helper()
+		require.Eventually(t, func() bool { return p.Position() >= d }, 5*second, 2*time.Millisecond)
+	}
+	at(700 * time.Millisecond)
+	assert.False(t, shown(), "they're not at first")
+	p.Pause(true)
+	p.Toggle()
+	require.Eventually(t, shown, 5*second, 5*time.Millisecond, "while it's paused")
+	p.Cycle()
+	require.Eventually(t, shown, 5*second, 5*time.Millisecond)
+	require.NoError(t, p.SetSubtitles(player.NoSubtitles))
+	require.Eventually(t, func() bool { return !shown() }, 5*second, 5*time.Millisecond)
+	require.NoError(t, p.SetSubtitles(streams[0]))
+	require.Eventually(t, shown, 5*second, 5*time.Millisecond)
+	p.Pause(false)
+	at(1700 * time.Millisecond)
+	assert.False(t, shown(), "it's ended")
+
+	// They're there after a seek
+	require.NoError(t, p.Seek(second))
+	require.Eventually(t, shown, second/2, 5*time.Millisecond)
+	require.NoError(t, <-done)
+	assert.Equal(t, player.NoSubtitles, p.Subtitles(), "it's for what was playing")
+
+	// From the start, when their stream is given
+	require.NoError(t, r.Seek(t.Context(), video, 10*second))
+	go func() { done <- onMain(func() error { return p.Play(ctx, r, video, streams[1]) }) }()
+	at(0)
+	require.Eventually(t, func() bool { return p.Subtitles() == streams[1] }, second, time.Millisecond)
+	require.Eventually(t, shown, 2*second, 5*time.Millisecond)
+	cancel()
+	assert.ErrorIs(t, <-done, context.Canceled)
+}

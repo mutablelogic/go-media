@@ -3,7 +3,7 @@
 // play plays a file, URL or device in a window, with SDL 3, so it's only built with the
 // tag "sdl". See the player package for the keys.
 //
-//	play [-volume 0.5] [-fullscreen] [-filter hflip] <file or url>
+//	play [-volume 0.5] [-fullscreen] [-subtitles file.srt] [-filter hflip] <file or url>
 //	play -format avfoundation 0:0
 package main
 
@@ -37,11 +37,12 @@ func main() {
 func run() error {
 	volume := flag.Float64("volume", 1, "volume, from 0 to 1")
 	fullscreen := flag.Bool("fullscreen", false, "fill the display")
+	subtitles := flag.String("subtitles", "", "file of subtitles to show, rather than the video's own")
 	filter := flag.String("filter", "", "FFmpeg filter for the video, such as hflip, which can't seek")
 	format := flag.String("format", "", "input format, such as avfoundation for a Mac's camera")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		return errors.New("usage: play [-volume 0.5] [-fullscreen] [-filter hflip] [-format name] <file or url>")
+		return errors.New("usage: play [-volume 0.5] [-fullscreen] [-subtitles file.srt] [-filter hflip] [-format name] <file or url>")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
@@ -61,10 +62,25 @@ func run() error {
 		return err
 	}
 	defer p.Close()
+	if *subtitles != "" {
+		if err := loadSubtitles(ctx, p, *subtitles); err != nil {
+			return fmt.Errorf("%s: %w", *subtitles, err)
+		}
+	}
 	if *filter == "" {
 		return p.Play(ctx, r)
 	}
 	return playFiltered(ctx, p, r, *filter)
+}
+
+func loadSubtitles(ctx context.Context, p *player.Player, path string) error {
+	r, err := reader.Open(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	_, err = p.LoadSubtitles(ctx, r)
+	return err
 }
 
 // playFiltered plays a reader through a graph, which has a filter for its video

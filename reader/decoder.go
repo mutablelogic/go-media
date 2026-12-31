@@ -43,7 +43,8 @@ type Decoder struct {
 	include map[int]bool
 	options map[int][]string // codec options for each stream, as key=value
 	codecs  map[int]*ff.AVCodecContext
-	invalid map[int]int // packets in a row which each stream's codec rejected as invalid data
+	headers map[int]string // of the subtitle streams, which have their styles
+	invalid map[int]int    // packets in a row which each stream's codec rejected as invalid data
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -104,6 +105,7 @@ func (d *Decoder) open(input *ff.AVFormatContext) error {
 	defer d.Unlock()
 
 	d.codecs = make(map[int]*ff.AVCodecContext, len(d.include))
+	d.headers = make(map[int]string)
 	d.invalid = make(map[int]int, len(d.include))
 	for _, stream := range input.Streams() {
 		index := stream.Index()
@@ -138,6 +140,9 @@ func (d *Decoder) open(input *ff.AVFormatContext) error {
 		}
 
 		d.codecs[index] = ctx
+		if ctx.CodecType() == ff.AVMEDIA_TYPE_SUBTITLE {
+			d.headers[index] = ctx.SubtitleHeader()
+		}
 	}
 	return nil
 }
@@ -177,7 +182,7 @@ func (d *Decoder) close() error {
 	for _, ctx := range d.codecs {
 		ff.AVCodec_free_context(ctx)
 	}
-	d.codecs, d.invalid = nil, nil
+	d.codecs, d.headers, d.invalid = nil, nil, nil
 	return nil
 }
 
@@ -273,7 +278,9 @@ func (d *Decoder) decodeFrame(ctx *ff.AVCodecContext, stream int, packet *ff.AVP
 
 // decodeSubtitle handles the subtitle path: FFmpeg decodes subtitles via a
 // separate, legacy, non-streaming API (one packet in, at most one subtitle
-// out - no buffering, so unlike decodeFrame there is nothing to flush).
+// out - no buffering, so unlike decodeFrame there is nothing to flush). A
+// packet which can't be decoded is skipped, as decodeFrame does, but for any
+// error, as the codecs don't agree on which is for invalid data.
 func (d *Decoder) decodeSubtitle(ctx *ff.AVCodecContext, stream int, packet *ff.AVPacket) error {
 	if packet == nil {
 		// Subtitles don't support flushing
@@ -282,14 +289,22 @@ func (d *Decoder) decodeSubtitle(ctx *ff.AVCodecContext, stream int, packet *ff.
 
 	sub, err := ff.AVCodec_decode_subtitle(ctx, packet)
 	if err != nil {
+		if d.skipInvalid(stream) {
+			return nil
+		}
 		return err
 	}
+	d.validPacket(stream)
 	if sub == nil {
 		// No subtitle produced from this packet
 		return nil
 	}
 
 	f := frame.NewSubtitleFrame(stream, sub)
+	d.RLock()
+	f.SetHeader(d.headers[stream])
+	d.RUnlock()
+	f.SetSize(ctx.Width(), ctx.Height())
 	err = d.fn(f)
 	f.Close()
 	return err

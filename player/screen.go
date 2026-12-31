@@ -1,6 +1,9 @@
 package player
 
 import (
+	"image"
+	"time"
+
 	// Packages
 	sdl "github.com/mutablelogic/go-media/sys/sdl3"
 )
@@ -19,6 +22,8 @@ type screen struct {
 	width, height int
 	mirrored      bool
 	angle         int
+
+	overlay overlay // drawn over it
 
 	shown bool
 	p010  bool
@@ -62,6 +67,7 @@ func newScreen(title string) (*screen, error) {
 }
 
 func (s *screen) Close() {
+	s.overlay.Close()
 	if s.renderer != nil {
 		sdl.SDL_DestroyRenderer(s.renderer)
 	}
@@ -134,30 +140,63 @@ func (s *screen) draw() error {
 func (s *screen) render() error {
 	if err := sdl.SDL_SetRenderDrawColor(s.renderer, 0, 0, 0, 255); err != nil {
 		return err
-	} else if err := sdl.SDL_RenderClear(s.renderer); err != nil || s.texture == nil {
+	} else if err := sdl.SDL_RenderClear(s.renderer); err != nil {
 		return err
 	}
-	outW, outH, err := sdl.SDL_GetRenderOutputSize(s.renderer)
-	if err != nil {
-		return err
-	}
+	if s.texture != nil {
+		at, err := s.layout()
+		if err != nil {
+			return err
+		}
 
-	// The largest which fits, in the middle. It's turned around its center, so it's given
-	// the size from before that.
-	w, h := scale(s.width, s.height, outW, outH)
-	if s.angle%180 != 0 {
-		w, h = h, w
+		// It's turned around its center, so it's given the size from before that
+		dst := at.video
+		if s.angle%180 != 0 {
+			dst.X, dst.Y = dst.X+(dst.W-dst.H)/2, dst.Y+(dst.H-dst.W)/2
+			dst.W, dst.H = dst.H, dst.W
+		}
+		flip := sdl.SDL_FLIP_NONE
+		if s.mirrored {
+			flip = sdl.SDL_FLIP_HORIZONTAL
+		}
+		if err := sdl.SDL_RenderTextureRotated(s.renderer, s.texture, nil, &dst, float64(s.angle), flip); err != nil {
+			return err
+		}
 	}
-	dst := &sdl.SDL_FRect{X: (float32(outW) - w) / 2, Y: (float32(outH) - h) / 2, W: w, H: h}
-	flip := sdl.SDL_FLIP_NONE
-	if s.mirrored {
-		flip = sdl.SDL_FLIP_HORIZONTAL
-	}
-	return sdl.SDL_RenderTextureRotated(s.renderer, s.texture, nil, dst, float64(s.angle), flip)
+	return s.overlay.render(s.renderer)
 }
 
-// clear forgets the picture
+// layout returns where the picture is: the largest which fits, in the middle. Without
+// one, it's the whole window.
+func (s *screen) layout() (layout, error) {
+	outW, outH, err := sdl.SDL_GetRenderOutputSize(s.renderer)
+	if err != nil {
+		return layout{}, err
+	}
+	at := layout{width: outW, height: outH, video: sdl.SDL_FRect{W: float32(outW), H: float32(outH)}}
+	if s.texture != nil {
+		w, h := scale(s.width, s.height, outW, outH)
+		at.video = sdl.SDL_FRect{X: (float32(outW) - w) / 2, Y: (float32(outH) - h) / 2, W: w, H: h}
+		at.stored = image.Pt(s.props.Width, s.props.Height)
+		if s.angle%180 != 0 {
+			at.stored = image.Pt(s.props.Height, s.props.Width)
+		}
+	}
+	return at, nil
+}
+
+// subtitle draws the subtitles at a position, and returns whether they've changed
+func (s *screen) subtitle(subs *subtitles, pos time.Duration) (bool, error) {
+	at, err := s.layout()
+	if err != nil {
+		return false, err
+	}
+	return s.overlay.update(s.renderer, subs, pos, at)
+}
+
+// clear forgets the picture and subtitles
 func (s *screen) clear() {
+	s.overlay.Close()
 	if s.texture != nil {
 		sdl.SDL_DestroyTexture(s.texture)
 		s.texture = nil

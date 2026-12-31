@@ -535,6 +535,15 @@ func (ctx *AVCodecContext) SetSubtitleHeader(header string) error {
 	return nil
 }
 
+// SubtitleHeader returns the ASS header, which has the styles. A decoder of text
+// subtitles has one once it's opened, and otherwise it's empty.
+func (ctx *AVCodecContext) SubtitleHeader() string {
+	if ctx.subtitle_header == nil || ctx.subtitle_header_size <= 0 {
+		return ""
+	}
+	return C.GoStringN((*C.char)(unsafe.Pointer(ctx.subtitle_header)), ctx.subtitle_header_size)
+}
+
 func (ctx *AVCodecContext) SampleFormat() AVSampleFormat {
 	return AVSampleFormat(ctx.sample_fmt)
 }

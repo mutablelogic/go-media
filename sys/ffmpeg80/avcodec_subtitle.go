@@ -3,6 +3,7 @@ package ffmpeg
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"unsafe"
 )
 
@@ -239,6 +240,16 @@ func (rect *AVSubtitleRect) Data(plane int) []byte {
 		return nil
 	}
 	return unsafe.Slice((*byte)(rect.data[plane]), size)
+}
+
+// Palette returns a copy of the colors which the pixels of a SUBTITLE_BITMAP are indexes
+// of, each as 0xAARRGGBB, where the color isn't multiplied by the alpha
+func (rect *AVSubtitleRect) Palette() []uint32 {
+	n := min(int(rect.nb_colors), 256) // AVPALETTE_COUNT, which is what's allocated
+	if rect.data[1] == nil || n <= 0 {
+		return nil
+	}
+	return slices.Clone(unsafe.Slice((*uint32)(unsafe.Pointer(rect.data[1])), n))
 }
 
 func (rect *AVSubtitleRect) Linesize(plane int) int {
