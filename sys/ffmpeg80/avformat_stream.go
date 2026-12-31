@@ -17,7 +17,21 @@ import "C"
 // TYPES
 
 type (
-	AVStream C.struct_AVStream
+	AVStream  C.struct_AVStream
+	AVDiscard C.enum_AVDiscard
+)
+
+////////////////////////////////////////////////////////////////////////////////
+// GLOBALS
+
+const (
+	AVDISCARD_NONE     AVDiscard = C.AVDISCARD_NONE     ///< discard nothing
+	AVDISCARD_DEFAULT  AVDiscard = C.AVDISCARD_DEFAULT  ///< discard useless packets like 0 size packets in avi
+	AVDISCARD_NONREF   AVDiscard = C.AVDISCARD_NONREF   ///< discard all non reference
+	AVDISCARD_BIDIR    AVDiscard = C.AVDISCARD_BIDIR    ///< discard all bidirectional frames
+	AVDISCARD_NONINTRA AVDiscard = C.AVDISCARD_NONINTRA ///< discard all non intra frames
+	AVDISCARD_NONKEY   AVDiscard = C.AVDISCARD_NONKEY   ///< discard all frames except keyframes
+	AVDISCARD_ALL      AVDiscard = C.AVDISCARD_ALL      ///< discard all
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -95,6 +109,17 @@ func (ctx *AVStream) Disposition() AVDisposition {
 
 func (ctx *AVStream) SetDisposition(disposition AVDisposition) {
 	ctx.disposition = C.int(disposition)
+}
+
+// Discard returns which packets of the stream aren't read
+func (ctx *AVStream) Discard() AVDiscard {
+	return AVDiscard(ctx.discard)
+}
+
+// SetDiscard sets which packets of the stream aren't read. Some formats don't read or
+// download what they're stored in either.
+func (ctx *AVStream) SetDiscard(discard AVDiscard) {
+	ctx.discard = C.enum_AVDiscard(discard)
 }
 
 func (ctx *AVStream) StartTime() int64 {

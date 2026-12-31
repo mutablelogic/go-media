@@ -39,6 +39,7 @@ type Reader struct {
 	interrupted bool                 // A read was stopped while it waited, so the next needs a seek
 	ahead       []*ff.AVPacket       // Read already, for the next reads
 	wait        *interrupt.Interrupt // Stops a read which is waiting, or nil when it's NewReader's
+	skips       skips                // Streams which haven't been read
 
 	looking  sync.Mutex      // Taken before the reader's own
 	pictures map[int]picture // Of the streams whose first picture was looked for
@@ -502,6 +503,7 @@ func (r *Reader) Seek(ctx context.Context, stream int, d time.Duration) error {
 		return r.io.readErr(err)
 	}
 	r.interrupted, r.begun, r.sought = false, false, &seekPoint{s.Index(), tb}
+	r.skips = skips{}
 
 	// Look again for what wasn't found
 	r.looking.Lock()
@@ -643,6 +645,11 @@ func (r *Reader) CheckDecoder(stream int) error {
 // FrameFn; streams not registered with the Decoder are left as packets only.
 // packetfn and decoder may not both be nil.
 //
+// The other streams of an HLS playlist, such as its other qualities, aren't downloaded
+// when packetfn is nil, except for WithContinuous, which compares them. A later call can
+// decode them, from where the reader is, but it's an error when the input can't go back,
+// such as some live streams.
+//
 // The reading can be interrupted by cancelling the context, or by either
 // callback returning an error or io.EOF. The latter will end the reading
 // process early but will not return an error.
@@ -674,6 +681,15 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 		}
 		defer decoder.close()
 	}
+
+	// Leave out the streams which nothing is called for
+	unskip, err := r.skip(ctx, func(stream int) bool {
+		return packetfn != nil || decoder.codecs[stream] != nil
+	})
+	if err != nil {
+		return err
+	}
+	defer unskip()
 
 	// Allocate packet for reading - this will be reused for each read
 	packet := ff.AVCodec_packet_alloc()
@@ -755,9 +771,11 @@ func (r *Reader) read(ctx context.Context, packet *ff.AVPacket) error {
 		}
 		ff.AVCodec_packet_free(r.ahead[0])
 		r.ahead = r.ahead[1:]
-		return nil
+	} else if err := r.readInput(ctx, packet); err != nil {
+		return err
 	}
-	return r.readInput(ctx, packet)
+	r.note(packet)
+	return nil
 }
 
 // readInput reads the next packet from the input, for read
@@ -766,11 +784,15 @@ func (r *Reader) readInput(ctx context.Context, packet *ff.AVPacket) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		r.begin()
 		err := ff.AVFormat_read_frame(r.input, packet)
 		if r.wait != nil && r.wait.IsSet() {
 			// It may be taken as the end, or the packet may only be a part
 			r.interrupted = true
 			return ctx.Err()
+		} else if err == nil && r.again(packet) {
+			ff.AVCodec_packet_unref(packet)
+			continue
 		} else if err == nil {
 			return nil
 		}

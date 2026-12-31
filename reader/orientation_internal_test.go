@@ -82,3 +82,11 @@ func Test_look_again(t *testing.T) {
 		require.NoError(t, r.Seek(t.Context(), stream, 0))
 	}
 }
+
+// Only an HLS playlist whose reads can be stopped has streams which are skipped
+func Test_canSkip(t *testing.T) {
+	r, err := Open(t.Context(), "../etc/test/sample.mp4")
+	require.NoError(t, err)
+	defer r.Close()
+	assert.False(t, r.canSkip())
+}

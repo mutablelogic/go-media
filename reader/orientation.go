@@ -168,6 +168,9 @@ func (r *Reader) look(ctx context.Context, stream int, own bool) (picture, error
 	if r.input == nil || r.interrupted || !r.seekable() {
 		return picture{}, nil
 	}
+	if r.skips.streams[stream] && r.goBack(ctx, stream) != nil {
+		return picture{}, nil
+	}
 	result := r.lookAhead(ctx, stream)
 	if r.interrupted && !own {
 		return result, ctx.Err()
@@ -268,7 +271,7 @@ func (r *Reader) rewind(stream int) {
 	r.dropAhead()
 	r.input.ClearError()
 	err := ff.AVFormat_seek_frame(r.input, stream, ts, flags)
-	r.interrupted = err != nil || r.wait.IsSet()
+	r.interrupted, r.skips = err != nil || r.wait.IsSet(), skips{}
 }
 
 // dropAhead frees the packets which were kept by lookAhead
