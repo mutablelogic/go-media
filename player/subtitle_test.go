@@ -413,3 +413,62 @@ func Test_Subtitles_play(t *testing.T) {
 	cancel()
 	assert.ErrorIs(t, <-done, context.Canceled)
 }
+
+// Closed captions, which have no end until there's another, are shown from their start
+func Test_Subtitles_captions(t *testing.T) {
+	// "Hello" is shown at one second, and cleared at two and a half. The last isn't kept.
+	captions := write(t, "text.scc", "Scenarist_SCC V1.0\n\n00:00:01:00\t9420 9420 94ae 94ae 9470 9470 c8e5 ecec ef80 942f 942f\n\n00:00:02:15\t942c 942c\n\n00:00:02:25\t942c 942c\n")
+	video := movie(t, 0)
+	path := filepath.Join(t.TempDir(), "captions.mov")
+	out, err := ff.AVFormat_create_file(path, nil)
+	require.NoError(t, err)
+	for i, r := range []*reader.Reader{video, captions} {
+		s := ff.AVFormat_new_stream(out, nil)
+		require.NoError(t, ff.AVCodec_parameters_copy(s.CodecPar(), r.Streams()[0].Par()))
+		s.CodecPar().SetCodecTag(0)
+		s.SetTimeBase(*r.Streams()[0].TimeBase())
+		require.Equal(t, i, s.Index())
+	}
+	require.NoError(t, ff.AVFormat_write_header(out, nil))
+	for i, r := range []*reader.Reader{video, captions} {
+		require.NoError(t, r.Decode(t.Context(), func(p *reader.Packet) error {
+			if p.StreamIndex() != 0 {
+				return nil
+			}
+			p.SetStreamIndex(i)
+			ff.AVCodec_packet_rescale_ts(p, *r.Streams()[0].TimeBase(), out.Stream(i).TimeBase())
+			return ff.AVFormat_interleaved_write_frame(out, p)
+		}, nil))
+	}
+	require.NoError(t, ff.AVFormat_write_trailer(out))
+	require.NoError(t, ff.AVFormat_close_writer(out))
+
+	p := newPlayer(t)
+	r := open(t, path)
+	done := make(chan error, 1)
+	go func() { done <- onMain(func() error { return p.Play(t.Context(), r, 0, 1) }) }()
+	var first, last time.Duration
+	for {
+		result := make(chan bool, 1)
+		p.Do(func() {
+			data, err := p.Pixels()
+			result <- err == nil && !box(data, 320).Empty()
+		})
+		select {
+		case shown := <-result:
+			if pos := p.Position(); shown {
+				if first == 0 {
+					first = pos
+				}
+				last = pos
+			}
+			time.Sleep(10 * time.Millisecond)
+			continue
+		case err := <-done:
+			require.NoError(t, err)
+		}
+		break
+	}
+	assert.InDelta(t, 1, first.Seconds(), 0.2)
+	assert.InDelta(t, 2.5, last.Seconds(), 0.2)
+}

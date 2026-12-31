@@ -714,8 +714,14 @@ func (p *Player) decode(ctx context.Context, r *reader.Reader, u *run) error {
 	if u.video >= 0 {
 		stream = u.video
 	}
+	streams := r.Streams()
 	for _, s := range append(u.playing(), u.texts...) {
-		if err := decoder.Add(s); err != nil {
+		var opts []string
+		if streams[s].Par().CodecID() == ff.AV_CODEC_ID_EIA_608 {
+			// Otherwise a closed caption is only read when it ends
+			opts = append(opts, "real_time=1")
+		}
+		if err := decoder.Add(s, opts...); err != nil {
 			return err
 		}
 	}

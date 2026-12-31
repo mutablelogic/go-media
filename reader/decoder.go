@@ -3,6 +3,7 @@ package reader
 import (
 	"errors"
 	"io"
+	"math"
 	"strings"
 	"sync"
 	"syscall"
@@ -298,6 +299,12 @@ func (d *Decoder) decodeSubtitle(ctx *ff.AVCodecContext, stream int, packet *ff.
 	if sub == nil {
 		// No subtitle produced from this packet
 		return nil
+	}
+
+	if ctx.CodecID() == ff.AV_CODEC_ID_EIA_608 && sub.EndDisplayTime() == math.MaxUint32 && packet.Pts() != int64(ff.AV_NOPTS_VALUE) {
+		// With its option real_time, a caption is shown from now, but FFmpeg gives it
+		// the time of the one before
+		sub.SetPTS(ff.AVUtil_rational_rescale_q(packet.Pts(), ctx.PktTimeBase(), ff.AVUtil_rational(1, ff.AV_TIME_BASE)))
 	}
 
 	f := frame.NewSubtitleFrame(stream, sub)

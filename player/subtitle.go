@@ -34,14 +34,12 @@ type subtitles struct {
 
 // track is one stream of subtitles
 type track struct {
-	header string // the styles of its text
-	texts  []text
+	header string        // the styles of its text
+	texts  []text        // which have an end, and can be shown together
 	have   map[text]bool // those there are, as they're read again after a seek
-	open   []int         // the texts which end when there's another subtitle
-	edits  int           // how often texts were changed, rather than added
 
-	pictures []*caption // in order
-	size     int        // bytes of pictures
+	captions []*caption // in order
+	size     int        // bytes of captions
 }
 
 // text is a line of ASS, without the first field, which is its number
@@ -50,11 +48,13 @@ type text struct {
 	line       string
 }
 
-// caption is a subtitle's pictures, which are shown until the next caption's
+// caption is a subtitle's pictures, or its text when that has no end. It's shown until the
+// next caption, which may have neither.
 type caption struct {
 	start, end    time.Duration
 	width, height int // of the video which they're positioned in, or zeros
 	rects         []bitmap
+	line          string
 }
 
 // bitmap is a picture, whose pixels are indexes of a palette
@@ -74,7 +74,7 @@ const (
 	// The end of a subtitle which is shown until the next one
 	noEnd = time.Duration(math.MaxInt64)
 
-	// How many bytes of pictures are kept of each stream, once they've been shown
+	// How many bytes of captions are kept of each stream, once they've been shown
 	maxCaptionSize = 4 << 20
 )
 
@@ -224,68 +224,57 @@ func (s *subtitles) add(f *frame.SubtitleFrame, start, pos time.Duration) error 
 	if f.Header() != "" {
 		t.header = f.Header()
 	}
-	t.finish(at)
-	for _, line := range lines {
-		t.addText(text{start: at, end: end, line: line})
+	if len(lines) > 0 && end == noEnd {
+		// Closed captions are changed as they're read, so it's the last which counts
+		c.line = lines[len(lines)-1]
+	} else {
+		for _, line := range lines {
+			t.addText(text{start: at, end: end, line: line})
+		}
 	}
-	if len(lines) == 0 {
-		// It may have no pictures, to end those before it
+	if len(lines) == 0 || end == noEnd || len(t.captions) > 0 {
+		// It may have nothing, to end the one before it
 		t.addCaption(c, pos)
 	}
 	return nil
 }
 
-// finish ends the texts which are shown until there's another subtitle
-func (t *track) finish(at time.Duration) {
-	t.open = slices.DeleteFunc(t.open, func(i int) bool {
-		if at <= t.texts[i].start {
-			return false
-		}
-		t.texts[i].end = at
-		t.edits++
-		return true
-	})
-}
-
 func (t *track) addText(v text) {
-	if t.have[v] {
-		return
+	if !t.have[v] {
+		t.have[v] = true
+		t.texts = append(t.texts, v)
 	}
-	t.have[v] = true
-	if v.end == noEnd {
-		t.open = append(t.open, len(t.texts))
-	}
-	t.texts = append(t.texts, v)
 }
 
 func (t *track) addCaption(c *caption, pos time.Duration) {
-	i, exists := slices.BinarySearchFunc(t.pictures, c.start, func(c *caption, at time.Duration) int { return cmp.Compare(c.start, at) })
+	i, exists := slices.BinarySearchFunc(t.captions, c.start, func(c *caption, at time.Duration) int { return cmp.Compare(c.start, at) })
 	if exists {
-		t.size -= t.pictures[i].size()
-		t.pictures[i] = c
+		t.size -= t.captions[i].size()
+		t.captions[i] = c
 	} else {
-		t.pictures = slices.Insert(t.pictures, i, c)
+		t.captions = slices.Insert(t.captions, i, c)
 	}
 	t.size += c.size()
-	for t.size > maxCaptionSize && len(t.pictures) > 1 && t.pictures[1].start <= pos {
-		t.size -= t.pictures[0].size()
-		t.pictures = slices.Delete(t.pictures, 0, 1)
+	for t.size > maxCaptionSize && len(t.captions) > 1 && t.captions[1].start <= pos {
+		t.size -= t.captions[0].size()
+		t.captions = slices.Delete(t.captions, 0, 1)
 	}
 }
 
-// caption returns the pictures at a position, or nil
+// caption returns the caption at a position, or nil
 func (t *track) caption(pos time.Duration) *caption {
-	i, exists := slices.BinarySearchFunc(t.pictures, pos, func(c *caption, at time.Duration) int { return cmp.Compare(c.start, at) })
+	i, exists := slices.BinarySearchFunc(t.captions, pos, func(c *caption, at time.Duration) int { return cmp.Compare(c.start, at) })
 	if !exists {
 		i--
 	}
-	if i < 0 || pos >= t.pictures[i].end || len(t.pictures[i].rects) == 0 {
+	if i < 0 || pos >= t.captions[i].end || (len(t.captions[i].rects) == 0 && t.captions[i].line == "") {
 		return nil
 	}
-	return t.pictures[i]
+	return t.captions[i]
 }
 
 func (c *caption) size() (n int) {
+	n = len(c.line)
 	for _, b := range c.rects {
 		n += len(b.pixels)
 	}
