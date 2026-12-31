@@ -79,7 +79,7 @@ graph as it was.
   more than a second behind. A device is always live
 - `reader.WithContinuous` is for a network stream whose sender may restart, so that its timestamps carry
   on from those before
-- Video from a phone is turned upright, unless `WithoutRotation` is given
+- Video from a phone, or a photo, is turned upright, unless `WithoutRotation` is given
 - A filter without inputs, such as `testsrc2` or `sine`, is a source without a reader
 
 ## Targets
@@ -189,7 +189,7 @@ if err := g.Run(ctx); err != ctx.Err() {
 - Options can't be changed while a graph runs
 - Cancelling doesn't stop an output which is waiting to write, such as to a server which has stopped
   reading
-- A photo isn't turned upright by its EXIF orientation, and nor is video whose rotation is only in its
-  frames
+- A photo, or video whose rotation is only in its frames, isn't turned upright when it's from an input
+  which can't seek, such as a pipe
 - Frames are decoded, filtered and encoded by the CPU
 - Which filters there are depends on how FFmpeg was built: `drawtext` needs freetype, for example

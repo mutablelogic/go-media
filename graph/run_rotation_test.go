@@ -1,13 +1,22 @@
 package graph_test
 
 import (
+	"bytes"
+	"image"
+	"image/draw"
+	"image/jpeg"
+	"os"
+	"path/filepath"
 	"testing"
 
 	// Packages
 	frame "github.com/mutablelogic/go-media/frame"
 	graph "github.com/mutablelogic/go-media/graph"
+	phototest "github.com/mutablelogic/go-media/internal/phototest"
+	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
+	writer "github.com/mutablelogic/go-media/writer"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
 )
@@ -82,5 +91,62 @@ func Test_Run_rotation_matrix(t *testing.T) {
 		require.NoError(t, g.Run(t.Context()))
 		assert.NotZero(t, frames)
 		require.NoError(t, g.Close())
+	}
+}
+
+// A photo is turned as its EXIF orientation says, and one which is written isn't
+// turned again
+func Test_Run_rotation_photo(t *testing.T) {
+	for i, orientation := range phototest.Orientations {
+		for _, stored := range []bool{false, true} {
+			r, err := reader.NewReader(bytes.NewReader(phototest.JPEG(t, i+1)))
+			require.NoError(t, err)
+			g := graph.New()
+			defer g.Close()
+			var opts []graph.SourceOpt
+			if stored {
+				opts = append(opts, graph.WithoutRotation())
+			}
+			_, err = g.AddSource("photo", r, opts...)
+			require.NoError(t, err)
+			var img image.Image
+			_, err = g.AddFrameTarget("out", func(f frame.Frame) error {
+				// It's only valid until this returns
+				shared, err := f.(*frame.VideoFrame).Image()
+				if err != nil {
+					return err
+				}
+				pixels := image.NewRGBA(shared.Bounds())
+				draw.Draw(pixels, pixels.Bounds(), shared, shared.Bounds().Min, draw.Src)
+				img = pixels
+				return nil
+			})
+			require.NoError(t, err)
+			path := filepath.Join(t.TempDir(), "out.jpg")
+			w, err := writer.Create(t.Context(), path, profile.OutputWithName("image2"))
+			require.NoError(t, err)
+			_, err = g.AddTarget("file", w)
+			require.NoError(t, err)
+			require.NoError(t, g.Parse("[photo:v]format=rgba[out:0];[photo:v]format=yuvj444p[file:0]"))
+			require.NoError(t, g.Run(t.Context()))
+			require.NotNil(t, img)
+
+			written, err := reader.Open(t.Context(), path)
+			require.NoError(t, err)
+			defer written.Close()
+			if stored {
+				assert.Equal(t, phototest.Image(i+1).Bounds().Size(), img.Bounds().Size())
+				continue
+			}
+			phototest.Check(t, img, i+1, orientation)
+			assert.Zero(t, written.Rotation(0), i+1)
+			assert.False(t, written.Mirrored(0), i+1)
+			f, err := os.Open(path)
+			require.NoError(t, err)
+			defer f.Close()
+			img, err = jpeg.Decode(f)
+			require.NoError(t, err)
+			phototest.Check(t, img, i+1, orientation)
+		}
 	}
 }

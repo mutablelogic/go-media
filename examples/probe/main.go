@@ -57,6 +57,9 @@ func run() error {
 			if rate := r.FrameRate(index); rate.Num() > 0 {
 				fmt.Printf(" %.4g fps", rate.Float(1))
 			}
+			if r.Mirrored(index) {
+				fmt.Print(" mirrored")
+			}
 			if angle := r.Rotation(index); angle != 0 {
 				fmt.Printf(" rotated %d degrees", angle)
 			}

@@ -32,6 +32,7 @@ type Thumbnailer struct {
 	start         time.Duration // time of the stream's first frame, which times are from
 	sar           ff.AVRational // sample aspect ratio the container or codec gives, or 0:1
 	rotation      int           // degrees clockwise the frames are rotated by to be upright
+	mirrored      bool          // the frames are mirrored left to right before they're rotated
 	keyframeRate  float64       // keyframes each second at the start of the video, or zero if it's unknown
 	analysis      *Analysis
 }
@@ -87,7 +88,7 @@ func Open(ctx context.Context, path string, opt ...Opt) (*Thumbnailer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return open(r, o)
+	return open(ctx, r, o)
 }
 
 // NewReader opens a video from r, which needs to be an io.Seeker, such as a
@@ -105,11 +106,11 @@ func NewReader(r io.Reader, opt ...Opt) (*Thumbnailer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return open(rr, o)
+	return open(context.Background(), rr, o)
 }
 
 // open chooses the video stream of r, and closes r on error
-func open(r *reader.Reader, o *opts) (*Thumbnailer, error) {
+func open(ctx context.Context, r *reader.Reader, o *opts) (*Thumbnailer, error) {
 	t := &Thumbnailer{opts: *o, reader: r}
 
 	// Choose the video stream
@@ -134,7 +135,10 @@ func open(r *reader.Reader, o *opts) (*Thumbnailer, error) {
 	t.timebase = *s.TimeBase()
 	t.start = r.StartTime(t.stream)
 	t.sar = r.SampleAspectRatio(t.stream)
-	t.rotation = r.Rotation(t.stream)
+	if err := r.LookAhead(ctx, t.stream); err != nil {
+		return nil, errors.Join(err, r.Close())
+	}
+	t.rotation, t.mirrored = r.Rotation(t.stream), r.Mirrored(t.stream)
 	t.width, t.height = s.Par().Width(), s.Par().Height()
 	if t.width <= 0 || t.height <= 0 {
 		return nil, errors.Join(gomedia.ErrBadParameter.With("video has no size"), r.Close())
@@ -426,7 +430,7 @@ func (t *Thumbnailer) frameAt(ctx context.Context, at time.Duration) (image.Imag
 		if ok && ts < at {
 			return nil
 		}
-		result = rotateYCbCr(img, t.rotation)
+		result = rotateYCbCr(img, t.mirrored, t.rotation)
 		return io.EOF
 	}); err != nil {
 		return nil, err
@@ -577,16 +581,16 @@ func (t *Thumbnailer) upright() (int, int) {
 ///////////////////////////////////////////////////////////////////////////////
 // PRIVATE FUNCTIONS
 
-// rotateYCbCr returns a copy of a 4:2:0 image, rotated clockwise by 0, 90,
-// 180 or 270 degrees, as its display matrix says it's displayed. Its width
+// rotateYCbCr returns a copy of a 4:2:0 image, mirrored left to right, and then
+// rotated clockwise by 0, 90, 180 or 270 degrees, as it's displayed. Its width
 // and height are even, so its chroma rotates with it
-func rotateYCbCr(src *image.YCbCr, degrees int) *image.YCbCr {
-	if degrees != 90 && degrees != 180 && degrees != 270 {
+func rotateYCbCr(src *image.YCbCr, mirrored bool, degrees int) *image.YCbCr {
+	if degrees == 0 && !mirrored {
 		return copyYCbCr(src)
 	}
 	w, h := src.Rect.Dx(), src.Rect.Dy()
 	dw, dh := w, h
-	if degrees != 180 {
+	if degrees == 90 || degrees == 270 {
 		dw, dh = h, w
 	}
 	dst := image.NewYCbCr(image.Rect(0, 0, dw, dh), src.SubsampleRatio)
@@ -596,12 +600,16 @@ func rotateYCbCr(src *image.YCbCr, degrees int) *image.YCbCr {
 	from := func(x, y, w, h int) (int, int) {
 		switch degrees {
 		case 90:
-			return y, h - 1 - x
+			x, y = y, h-1-x
 		case 180:
-			return w - 1 - x, h - 1 - y
-		default:
-			return w - 1 - y, x
+			x, y = w-1-x, h-1-y
+		case 270:
+			x, y = w-1-y, x
 		}
+		if mirrored {
+			x = w - 1 - x
+		}
+		return x, y
 	}
 	origin := src.Rect.Min
 	for y := range dh {

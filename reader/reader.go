@@ -34,8 +34,14 @@ type Reader struct {
 	input       *ff.AVFormatContext
 	avio        *ff.AVIOContextEx
 	io          *io_callback         // Reads the io.Reader, when it's NewReader's, or nil
+	begun       bool                 // Whether anything has been read, since the last Seek
+	sought      *seekPoint           // Where that went, or nil
 	interrupted bool                 // A read was stopped while it waited, so the next needs a seek
+	ahead       []*ff.AVPacket       // Read already, for the next reads
 	wait        *interrupt.Interrupt // Stops a read which is waiting, or nil when it's NewReader's
+
+	looking  sync.Mutex      // Taken before the reader's own
+	pictures map[int]picture // Of the streams whose first picture was looked for
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -256,6 +262,8 @@ func (r *Reader) Close() error {
 	r.Lock()
 	defer r.Unlock()
 
+	r.dropAhead()
+
 	// Free resources. See the comment in open() on why this is
 	// AVFormat_close_input rather than AVFormat_free_context.
 	if r.input != nil {
@@ -458,29 +466,6 @@ func deviceFrameRate(guess, timebase, asked ff.AVRational) ff.AVRational {
 	return ff.AVUtil_rational(0, 1)
 }
 
-// Rotation returns how a video stream is rotated to be displayed upright,
-// from its display matrix, in degrees clockwise: 0, 90, 180 or 270, or 0
-// when it has no display matrix, or one which isn't a quarter turn
-func (r *Reader) Rotation(stream int) int {
-	if r.input == nil {
-		return 0
-	}
-	ctx := r.input.Stream(stream)
-	if ctx == nil {
-		return 0
-	}
-	rotation, ok := ctx.CodecPar().DisplayRotation()
-	if !ok {
-		return 0
-	}
-	clockwise := math.Mod(math.Mod(-rotation, 360)+360, 360)
-	quarter := math.Round(clockwise/90) * 90
-	if math.Abs(clockwise-quarter) > 1 {
-		return 0
-	}
-	return int(quarter) % 360
-}
-
 // Seek to a specific time in the media stream, in the stream's own
 // timestamps (see StartTime)
 func (r *Reader) Seek(stream int, d time.Duration) error {
@@ -496,13 +481,20 @@ func (r *Reader) Seek(stream int, d time.Duration) error {
 	// division which would lose precision for large durations.
 	tb := ff.AVUtil_rational_rescale_q(int64(d), ff.AVUtil_rational(1, int(time.Second)), ctx.TimeBase())
 	// At the moment, it seeks to the previous keyframe
+	r.dropAhead()
 	if r.interrupted {
 		r.input.ClearError()
 	}
 	if err := ff.AVFormat_seek_frame(r.input, ctx.Index(), tb, ff.AVSEEK_FLAG_BACKWARD); err != nil {
+		r.begun = true
 		return r.io.readErr(err)
 	}
-	r.interrupted = false
+	r.interrupted, r.begun, r.sought = false, false, &seekPoint{ctx.Index(), tb}
+
+	// Look again for what wasn't found
+	r.looking.Lock()
+	defer r.looking.Unlock()
+	maps.DeleteFunc(r.pictures, func(_ int, p picture) bool { return !p.found })
 	return nil
 }
 
@@ -679,50 +671,19 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 	defer ff.AVCodec_packet_free(packet)
 
 	// Stop a read which is waiting when it's cancelled
-	if r.wait != nil {
-		stop := r.wait.Watch(ctx, interruptDelay)
-		defer stop()
-	}
+	defer r.watch(ctx)()
 
 	// Read packets until EOF, context cancellation or error
 	var continuity continuity
 	for {
-		// Check context cancellation
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-
 		// Unref any previous packet data before reading
 		ff.AVCodec_packet_unref(packet)
 
 		// Read next packet from any stream
-		err := ff.AVFormat_read_frame(r.input, packet)
-		if r.wait != nil && r.wait.IsSet() {
-			// It may be taken as the end, or the packet may only be a part
-			r.interrupted = true
-			return ctx.Err()
+		if err := r.read(ctx, packet); errors.Is(err, io.EOF) {
+			// End of stream - fall through to flush the decoder, if any
+			break
 		} else if err != nil {
-			// A reader's error ends the stream, but isn't its end
-			if rerr := r.io.Err(); rerr != nil {
-				return rerr
-			}
-			if errors.Is(err, io.EOF) {
-				// End of stream - fall through to flush the decoder, if any
-				break
-			}
-			if errors.Is(err, syscall.EAGAIN) {
-				// No data available right now, such as from a device which
-				// is still capturing - wait a little before retrying, rather
-				// than spinning
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(retryDelay):
-				}
-				continue
-			}
 			return err
 		}
 
@@ -756,4 +717,64 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 		}
 	}
 	return nil
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+// watch stops a read which is waiting when a context is cancelled, until the
+// function it returns is called
+func (r *Reader) watch(ctx context.Context) func() {
+	if r.wait == nil {
+		return func() {}
+	}
+	return r.wait.Watch(ctx, interruptDelay)
+}
+
+// read reads the next packet of any stream, and returns io.EOF at the end, or the
+// context's error when it's cancelled
+func (r *Reader) read(ctx context.Context, packet *ff.AVPacket) error {
+	r.begun = true
+	if len(r.ahead) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		} else if err := ff.AVCodec_packet_ref(packet, r.ahead[0]); err != nil {
+			return err
+		}
+		ff.AVCodec_packet_free(r.ahead[0])
+		r.ahead = r.ahead[1:]
+		return nil
+	}
+	return r.readInput(ctx, packet)
+}
+
+// readInput reads the next packet from the input, for read
+func (r *Reader) readInput(ctx context.Context, packet *ff.AVPacket) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := ff.AVFormat_read_frame(r.input, packet)
+		if r.wait != nil && r.wait.IsSet() {
+			// It may be taken as the end, or the packet may only be a part
+			r.interrupted = true
+			return ctx.Err()
+		} else if err == nil {
+			return nil
+		}
+		// A reader's error ends the stream, but isn't its end
+		if rerr := r.io.Err(); rerr != nil {
+			return rerr
+		}
+		if !errors.Is(err, syscall.EAGAIN) {
+			return err
+		}
+		// No data available right now, such as from a device which is still
+		// capturing - wait a little before retrying, rather than spinning
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retryDelay):
+		}
+	}
 }
