@@ -20,9 +20,7 @@ import (
 	require "github.com/stretchr/testify/require"
 )
 
-// eachEncoder runs a test with each encoder which takes the frames of a device there is
-// here. Those of Vulkan's compute shaders work with any GPU, and aren't ones which
-// Device.Codecs tries with their own formats.
+// eachEncoder runs a test with each encoder which works with a device there is here
 func eachEncoder(t *testing.T, fn func(*testing.T, *hardware.Device, string)) {
 	t.Helper()
 	found := false
@@ -46,12 +44,12 @@ func eachEncoder(t *testing.T, fn func(*testing.T, *hardware.Device, string)) {
 	}
 }
 
-// encodes returns a profile of an encoder, whose frames are 320x256
+// encodes returns a profile of an encoder, whose frames are 256x256
 func encodes(t *testing.T, name string, options ...any) *profile.VideoProfile {
 	t.Helper()
 	p, err := profile.NewVideoProfile(name)
 	require.NoError(t, err)
-	require.NoError(t, p.Set(profile.OptionWidth, 320))
+	require.NoError(t, p.Set(profile.OptionWidth, 256))
 	require.NoError(t, p.Set(profile.OptionHeight, 256))
 	require.NoError(t, p.Set(profile.OptionFrameRate, 25.0))
 	for i := 0; i < len(options); i += 2 {
@@ -90,7 +88,7 @@ func assertEncoded(t *testing.T, path string, want []*frame.VideoFrame) {
 	defer ff.AVCodec_parameters_free(target)
 	target.SetCodecType(ff.AVMEDIA_TYPE_VIDEO)
 	target.SetPixelFormat(ff.AV_PIX_FMT_YUV420P)
-	target.SetWidth(320)
+	target.SetWidth(256)
 	target.SetHeight(256)
 	luma := func(f frame.Frame) (result []byte) {
 		r, err := writer.NewResampler(target, 0, ff.AVUtil_rational(1, 25))
@@ -135,7 +133,7 @@ func assertEncoded(t *testing.T, path string, want []*frame.VideoFrame) {
 
 // Frames are encoded on a device wherever they are, and whatever their size
 func Test_EncoderHardware(t *testing.T) {
-	frames, large := source(t, "320x256"), source(t, "640x512")
+	frames, large := source(t, "256x256"), source(t, "512x512")
 	eachEncoder(t, func(t *testing.T, device *hardware.Device, name string) {
 		for _, test := range []struct {
 			name   string
@@ -193,12 +191,15 @@ func convert(t *testing.T, f *frame.VideoFrame, format ff.AVPixelFormat) (result
 
 // An encoder takes frames which are on its device, or in memory, and no others
 func Test_EncoderHardware_Encoder(t *testing.T) {
-	frames := source(t, "320x256")
+	frames := source(t, "256x256")
 	eachEncoder(t, func(t *testing.T, device *hardware.Device, name string) {
-		packets := 0
+		packets, times := 0, []int64(nil)
 		e, err := writer.NewEncoder(func(p *ff.AVPacket) error {
 			if p != nil {
 				packets++
+				if p.StreamIndex() == 1 {
+					times = append(times, p.Pts())
+				}
 			}
 			return nil
 		})
@@ -223,16 +224,29 @@ func Test_EncoderHardware_Encoder(t *testing.T) {
 
 		up.SetCrop(2, 2, 0, 0)
 		assert.ErrorIs(t, e.Encode(up), gomedia.ErrBadParameter)
-		small := source(t, "160x128")[0]
+		small := source(t, "128x128")[0]
 		assert.ErrorIs(t, e.Encode(small), gomedia.ErrBadParameter)
+
+		// In the profile's format, which the device has in another order
 		require.NoError(t, e.Flush(0))
 		assert.Equal(t, 2, packets)
+		require.NoError(t, e.Add(1, encodes(t, name, profile.OptionPixelFormat, "yuv420p")))
+		for i, f := range frames[:3] {
+			f.SetStream(1)
+			f.SetPts(int64(i) + 100)
+			require.NoError(t, e.Encode(f))
+			f.SetStream(0)
+			assert.Equal(t, int64(i)+100, f.Pts())
+		}
+		require.NoError(t, e.Flush(1))
+		assert.Equal(t, 5, packets)
+		assert.Equal(t, []int64{100, 101, 102}, times)
 	})
 }
 
 // Video which is decoded on a device is encoded there, in the formats and ranges there are
 func Test_EncoderHardware_Transcode(t *testing.T) {
-	frames := source(t, "320x256")
+	frames := source(t, "256x256")
 	eachEncoder(t, func(t *testing.T, device *hardware.Device, name string) {
 		for _, color := range []string{"tv", "pc"} {
 			from, to := filepath.Join(t.TempDir(), "from.mkv"), filepath.Join(t.TempDir(), "to.mkv")
@@ -269,7 +283,7 @@ func Test_EncoderHardware_Transcode(t *testing.T) {
 
 // A graph's frames are in memory, and its writer copies them to the device
 func Test_EncoderHardware_Graph(t *testing.T) {
-	frames := source(t, "320x256")
+	frames := source(t, "256x256")
 	eachEncoder(t, func(t *testing.T, device *hardware.Device, name string) {
 		path := filepath.Join(t.TempDir(), "out.mkv")
 		w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"), writer.WithHardware(device))
@@ -281,7 +295,7 @@ func Test_EncoderHardware_Graph(t *testing.T) {
 		defer g.Close()
 		_, err = g.AddTarget("out", w, graph.WithProfile(p))
 		require.NoError(t, err)
-		require.NoError(t, g.Parse("testsrc2=size=320x256:rate=25:duration=0.4[out:0]"))
+		require.NoError(t, g.Parse("testsrc2=size=256x256:rate=25:duration=0.4[out:0]"))
 		require.NoError(t, g.Run(t.Context()))
 		assertEncoded(t, path, frames)
 	})
@@ -298,7 +312,7 @@ func Test_EncoderHardware_Software(t *testing.T) {
 	device, err := hardware.Open(devices[0].Type, devices[0].Device)
 	require.NoError(t, err)
 	defer device.Close()
-	frames := source(t, "320x256")
+	frames := source(t, "256x256")
 	path := filepath.Join(t.TempDir(), "out.mkv")
 	w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"),
 		writer.WithProfile(0, encodes(t, "mpeg4", profile.OptionPixelFormat, "yuv420p", profile.OptionVideoBitrate, 4000000)), writer.WithHardware(device))

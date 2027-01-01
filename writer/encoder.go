@@ -176,6 +176,20 @@ func (e *Encoder) Add(streamID int, p profile.Profile, flags ...ff.AVCodecFlag) 
 	return nil
 }
 
+// CheckEncoder returns an error when a profile's encoder doesn't take what the profile
+// has, such as a size which is odd. It opens the encoder, on the device of SetHardware
+// when it uses one, and closes it.
+func (e *Encoder) CheckEncoder(p profile.Profile) error {
+	check, err := NewEncoder(func(*ff.AVPacket) error { return nil })
+	if err != nil {
+		return err
+	}
+	e.RLock()
+	check.device = e.device
+	e.RUnlock()
+	return errors.Join(check.Add(0, p), check.Close())
+}
+
 // Close releases every codec context this Encoder owns, and any subtitle which
 // hasn't been flushed.
 func (e *Encoder) Close() error {

@@ -19,6 +19,11 @@ type surfaces struct {
 	info   hardware.Info
 	pool   *ff.AVBufferRef
 	format ff.AVPixelFormat // Of their pixels, such as NV12
+
+	// For frames in the profile's format, when it's the device's in another order
+	from    ff.AVPixelFormat
+	par     *ff.AVCodecParameters
+	convert *Resampler
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -103,10 +108,11 @@ func openSurfaces(codec *ff.AVCodec, par *ff.AVCodecParameters, device *hardware
 	}
 
 	var result error
+	from := pixels
 	for _, pixels := range formats {
 		pool, err := device.FramesContext(pixels, par.Width(), par.Height(), frames, hardware.WithColorRange(par.ColorRange()))
 		if err == nil {
-			s := &surfaces{info: device.Info(), pool: pool, format: pixels}
+			s := &surfaces{info: device.Info(), pool: pool, format: pixels, from: from}
 			if err = open(s, format, ref); err == nil {
 				return s, nil
 			}
@@ -121,6 +127,11 @@ func openSurfaces(codec *ff.AVCodec, par *ff.AVCodecParameters, device *hardware
 
 // Close releases the pool
 func (s *surfaces) Close() {
+	if s.convert != nil {
+		s.convert.Close()
+		ff.AVCodec_parameters_free(s.par)
+		s.convert, s.par = nil, nil
+	}
 	ff.AVUtil_buffer_unref(s.pool)
 	s.pool = nil
 }
@@ -153,9 +164,47 @@ func (e *Encoder) encodeSurface(ctx *ff.AVCodecContext, s *surfaces, f *frame.Vi
 	if f.Width() != pool.Width() || f.Height() != pool.Height() {
 		return gomedia.ErrBadParameter.Withf("the frame is %dx%d, and the encoder's are %dx%d", f.Width(), f.Height(), pool.Width(), pool.Height())
 	}
+	if f.PixFmt() == s.from && s.from != s.format {
+		return s.reorder(f, func(f *frame.VideoFrame) error {
+			return e.encodeSurface(ctx, s, f)
+		})
+	}
 	up, err := f.UploadTo(s.pool)
 	if err != nil {
 		return err
 	}
 	return errors.Join(e.encode(ctx, f.Stream(), up.AVFrame), up.Close())
+}
+
+// reorder converts a frame to the format of the device's, such as from YUV420P to NV12,
+// which has the same samples, and passes it to a function with the same timestamp. Its
+// range is only converted when the device's frames have one of their own.
+func (s *surfaces) reorder(f *frame.VideoFrame, fn func(*frame.VideoFrame) error) error {
+	if s.convert == nil {
+		par := ff.AVCodec_parameters_alloc()
+		if par == nil {
+			return gomedia.ErrInternalError.With("failed to allocate codec parameters")
+		}
+		par.SetCodecType(ff.AVMEDIA_TYPE_VIDEO)
+		par.SetPixelFormat(s.format)
+		par.SetWidth(f.Width())
+		par.SetHeight(f.Height())
+		convert, err := NewResampler(par, 0, f.TimeBase())
+		if err != nil {
+			ff.AVCodec_parameters_free(par)
+			return err
+		}
+		s.par, s.convert = par, convert
+	}
+	color := ff.AVUtil_hwframe_ctx(s.pool).ColorRange()
+	if color == ff.AVCOL_RANGE_UNSPECIFIED {
+		color = f.ColorRange()
+	}
+	s.par.SetColorRange(color)
+	return s.convert.Process(f, func(converted frame.Frame) error {
+		v := converted.(*frame.VideoFrame)
+		v.SetPts(f.Pts())
+		v.SetTimeBase(f.TimeBase())
+		return fn(v)
+	})
 }

@@ -32,6 +32,7 @@ type TargetOpt func(*targetOpts) error
 type encoding struct {
 	profile profile.Profile
 	media   schema.MediaType
+	writer  *writer.Writer
 	open    bool // What the profile doesn't set comes from the graph
 }
 
@@ -130,7 +131,7 @@ func (n *Node) encoding(pad schema.Pad, media schema.MediaType) (*encoding, erro
 	if output == nil || output.Context() == nil {
 		return nil, errors.New("the writer has no output format")
 	}
-	e := &encoding{media: media, open: true}
+	e := &encoding{media: media, writer: n.writer, open: true}
 	if p, exists := n.profiles[media]; exists {
 		clone, err := cloneProfile(p)
 		if err != nil {
@@ -398,11 +399,7 @@ func (e *encoding) tryOpen() error {
 	if !e.open {
 		return nil
 	}
-	encoder, err := writer.NewEncoder(func(*ff.AVPacket) error { return nil })
-	if err != nil {
-		return err
-	}
-	return errors.Join(encoder.Add(0, e.profile), encoder.Close())
+	return e.writer.CheckEncoder(e.profile)
 }
 
 // release frees what a profile which came from the graph holds, which isn't
