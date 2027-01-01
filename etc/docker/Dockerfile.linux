@@ -43,12 +43,15 @@ RUN set -x && apt-get update -y \
 # they're built, so they're only built again when it changes, rather than for
 # each commit. Only the installed libraries are kept, with their stamps.
 # There's no Go, whose cache the Makefile clears after building libraw, so
-# it's "true"
+# it's "true". The packages which are only needed to build them are removed
 WORKDIR /usr/src/go-media
 COPY Makefile ./
-RUN set -x \
+RUN set -x && apt-get update -y \
+    && apt-get install -y --no-install-recommends $(go-media-packages build ${LICENSE}) \
     && make GO=true PREFIX=/opt/go-media FFMPEG_LICENSE=${LICENSE} libass ffmpeg chromaprint libexif libraw libheif libfvad \
-    && cd / && rm -rf /usr/src/go-media
+    && cd / && rm -rf /usr/src/go-media \
+    && apt-get purge -y --auto-remove $(go-media-packages build ${LICENSE}) \
+    && rm -rf /var/lib/apt/lists/*
 COPY LICENSE NOTICE etc/licenses/GPL-3.0.txt /opt/go-media/share/doc/go-media/
 
 # Build with the libraries. FFMPEG_LICENSE is set, so the Makefile doesn't

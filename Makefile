@@ -221,6 +221,42 @@ ffmpeg-configure: mkdir pkconfig-dep ${BUILD_DIR}/${FFMPEG_VERSION} libass ffmpe
 		--prefix="$(shell realpath ${PREFIX})" \
 		--enable-static --pkg-config="${PKG_CONFIG}" --pkg-config-flags="--static" --extra-libs="-lpthread" ${FFMPEG_EXTRA_LDFLAGS} \
 		${FFMPEG_LICENSE_CONFIG} ${FFMPEG_PLATFORM_CONFIG} ${FFMPEG_CONFIG}
+	@$(MAKE) --no-print-directory ffmpeg-hardware-list
+	@cat "${FFMPEG_HARDWARE_LIST}"
+
+# Which hardware acceleration FFmpeg is configured with, and which it isn't, as what's
+# needed to build it wasn't found. It's installed with FFmpeg. Its configuration doesn't
+# have spirv_compiler, which compiles Vulkan's shaders, so that's from whether it has
+# anything which configure says needs it
+FFMPEG_HARDWARE_LIST = ${BUILD_DIR}/${FFMPEG_VERSION}/hardware.txt
+FFMPEG_HARDWARE_INSTALLED = ${PREFIX}/share/go-media/hardware.txt
+ifeq ($(OS),darwin)
+FFMPEG_HARDWARE = videotoolbox
+else ifeq ($(OS),windows)
+FFMPEG_HARDWARE = d3d11va d3d12va mediafoundation nvenc nvdec cuda_llvm amf libvpl vulkan spirv_compiler
+else
+FFMPEG_HARDWARE = nvenc nvdec cuda_llvm vaapi libvpl vulkan spirv_compiler
+endif
+.PHONY: ffmpeg-hardware-list
+ffmpeg-hardware-list:
+	@found=""; missing=""; \
+	for name in ${FFMPEG_HARDWARE}; do \
+		config=$$name; test $$name != spirv_compiler || \
+			config="$$(sed -nE 's/^([a-z0-9_]+)_(deps|select)=".*spirv_compiler.*/\1/p' ${BUILD_DIR}/${FFMPEG_VERSION}/configure | paste -sd '|' -)"; \
+		if grep -qiE "^#define CONFIG_($$config) 1" ${BUILD_DIR}/${FFMPEG_VERSION}/config.h ${BUILD_DIR}/${FFMPEG_VERSION}/config_components.h; then \
+			found="$$found $$name"; \
+		else \
+			missing="$$missing $$name"; \
+		fi; \
+	done; \
+	{ echo "FFmpeg hardware acceleration:$${found:- none}"; \
+	test -z "$$missing" || echo "Not found, so not built:$$missing (see docs/building.md)"; } > "${FFMPEG_HARDWARE_LIST}"
+
+# Print which hardware acceleration the installed FFmpeg has
+.PHONY: ffmpeg-hardware
+ffmpeg-hardware:
+	@test -f "${FFMPEG_HARDWARE_INSTALLED}" || { echo "${FFMPEG_HARDWARE_INSTALLED} isn't there: run make ffmpeg" >&2; exit 1; }
+	@cat "${FFMPEG_HARDWARE_INSTALLED}"
 
 # Build ffmpeg
 .PHONY: ffmpeg-build
@@ -233,6 +269,7 @@ ffmpeg-build: ffmpeg-configure
 ffmpeg-install: ffmpeg-build
 	@echo "Installing ${FFMPEG_VERSION} => ${PREFIX}"
 	@cd $(BUILD_DIR)/$(FFMPEG_VERSION) && make install
+	@install -d "$(dir ${FFMPEG_HARDWARE_INSTALLED})" && cp "${FFMPEG_HARDWARE_LIST}" "${FFMPEG_HARDWARE_INSTALLED}"
 
 # Install ffmpeg, unless it's installed already, and again when libass, which
 # it's built with, is installed after it
@@ -724,6 +761,8 @@ ffmpeg-dep:
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=1.0.0 dav1d && echo "--enable-libdav1d"))
 # Not Vulkan older than FFmpeg 8.1 accepts, such as Ubuntu 24.04's 1.3.275
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=1.3.277 vulkan && echo "--enable-vulkan"))
+# Not with libmfx, which FFmpeg can't have as well
+	$(if $(filter --enable-libmfx --disable-libvpl,$(FFMPEG_CONFIG)),,$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=2.6 vpl && echo "--enable-libvpl")))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists zvbi-0.2 && echo "--enable-libzvbi"))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists soxr && echo "--enable-libsoxr"))
 # Not with Homebrew's openjpeg, which fails to link statically

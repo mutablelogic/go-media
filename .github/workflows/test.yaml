@@ -46,7 +46,7 @@ jobs:
       # aomdec and aomenc, or libheif's configure stops
       - name: Install build tools (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt -y update && sudo apt -y install nasm cmake libde265-dev libaom-dev aom-tools libdav1d-dev libxml2-dev liblzma-dev libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev libunibreak-dev
+        run: sudo apt -y update && sudo apt -y install libva-dev libdrm-dev libffmpeg-nvenc-dev nasm cmake libde265-dev libaom-dev aom-tools libdav1d-dev libxml2-dev liblzma-dev libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev libunibreak-dev
 
       - name: Install build tools (macOS)
         if: runner.os == 'macOS'
@@ -109,6 +109,9 @@ jobs:
             mingw-w64-ucrt-x86_64-fribidi
             mingw-w64-ucrt-x86_64-harfbuzz
             mingw-w64-ucrt-x86_64-libunibreak
+            mingw-w64-ucrt-x86_64-ffnvcodec-headers
+            mingw-w64-ucrt-x86_64-amf-headers
+            mingw-w64-ucrt-x86_64-clang
 
       - name: Build libraries (Unix)
         if: runner.os != 'Windows'
