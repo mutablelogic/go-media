@@ -2,6 +2,7 @@ package reader
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"path/filepath"
@@ -163,4 +164,111 @@ func Test_DecoderHardware_Held(t *testing.T) {
 	a.release()
 	assert.Zero(t, a.size)
 	assert.Empty(t, a.held)
+}
+
+// A device which gives no frames, without an error, and software which has to wait for
+// them: it keeps what it has of the packets before, however many there are
+func Test_DecoderHardware_Beside(t *testing.T) {
+	r, err := Open(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
+	require.NoError(t, err)
+	defer r.Close()
+	stream, exists := r.BestStream(profile.Video)
+	require.True(t, exists)
+	s := r.input.Stream(stream)
+
+	// The packets, with start codes in place of lengths, and the codec's headers, which
+	// have lengths of two bytes and counts before them
+	start := []byte{0, 0, 0, 1}
+	var packets [][]byte
+	var other []byte // One which isn't a keyframe
+	require.NoError(t, r.Decode(t.Context(), func(p *Packet) error {
+		if p.StreamIndex() != stream {
+			return nil
+		}
+		var data []byte
+		for in := p.Bytes(); len(in) > 4; {
+			n := int(binary.BigEndian.Uint32(in))
+			data = append(append(data, start...), in[4:4+n]...)
+			in = in[4+n:]
+		}
+		if packets = append(packets, data); other == nil && p.Flags()&int(ff.AV_PKT_FLAG_KEY) == 0 {
+			other = data
+		}
+		return nil
+	}, nil))
+	require.NotNil(t, other)
+	extra := s.CodecPar().ExtraData()
+	require.EqualValues(t, 1, extra[0])
+	var headers []byte
+	in := extra[5:]
+	for range 2 {
+		count := int(in[0] & 0x1F)
+		in = in[1:]
+		for range count {
+			n := int(binary.BigEndian.Uint16(in))
+			headers = append(append(headers, start...), in[2:2+n]...)
+			in = in[2+n:]
+		}
+	}
+
+	decode := func(device bool, packets [][]byte, opts ...DecoderOpt) (frames, sent int, err error) {
+		t.Helper()
+		d, err := NewDecoder(func(frame.Frame) error { frames++; return nil }, opts...)
+		require.NoError(t, err)
+		require.NoError(t, d.Add(stream))
+		d.opts.hardware = false
+		require.NoError(t, s.CodecPar().SetExtraData(nil))
+		defer func() { require.NoError(t, s.CodecPar().SetExtraData(extra)) }()
+		require.NoError(t, d.open(r.input))
+		defer d.close()
+		if device {
+			d.options[stream] = []string{"skip_frame=all"}
+			ctx, err := d.openSoftware(s)
+			require.NoError(t, err)
+			d.options[stream] = nil
+			ff.AVCodec_free_context(d.codecs[stream])
+			d.codecs[stream], d.accel[stream] = ctx, &accel{stream: s}
+		}
+		packet := ff.AVCodec_packet_alloc()
+		defer ff.AVCodec_packet_free(packet)
+		for i, data := range packets {
+			ff.AVCodec_packet_unref(packet)
+			require.NoError(t, ff.AVCodec_packet_from_data(packet, data))
+			packet.SetPts(int64(i))
+			packet.SetDts(int64(i))
+			if err := d.decode(t.Context(), stream, packet); err != nil {
+				return frames, i + 1, err
+			}
+		}
+		return frames, len(packets), d.flush(t.Context())
+	}
+
+	// The headers are only before the first keyframe, many packets earlier
+	for _, before := range []int{1, maxHeldPackets, 2*maxHeldPackets + 10} {
+		all := [][]byte{headers}
+		for range before {
+			all = append(all, other)
+		}
+		all = append(all, packets...)
+		want, _, err := decode(false, all)
+		require.NoError(t, err)
+		require.Greater(t, want, len(packets)/2)
+		got, _, err := decode(true, all)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, before)
+
+		_, _, err = decode(true, all, WithHardware(nil), WithRequired())
+		assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
+	}
+
+	// Neither can decode any, which is the same error at the same packet as software alone
+	invalid := make([][]byte, 2*maxInvalidPackets)
+	for i := range invalid {
+		invalid[i] = []byte{1, 2, 3, 4, 5, 6, 7, 8}
+	}
+	_, want, err := decode(false, invalid)
+	require.ErrorIs(t, err, ff.AVError(ff.AVERROR_INVALIDDATA))
+	_, got, err := decode(true, invalid)
+	assert.ErrorIs(t, err, ff.AVError(ff.AVERROR_INVALIDDATA))
+	assert.Equal(t, want, got)
 }

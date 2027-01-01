@@ -277,18 +277,26 @@ func (d *Decoder) decode(ctx context.Context, stream int, packet *ff.AVPacket) e
 // skipInvalid counts a packet of the stream which its codec rejected as
 // invalid data, and returns whether it's skipped, which it is unless it's
 // the maxInvalidPackets'th in a row
-func (d *Decoder) skipInvalid(stream int) bool {
+func (d *Decoder) skipInvalid(ctx *ff.AVCodecContext, stream int) bool {
 	d.Lock()
 	defer d.Unlock()
+	if a := d.accel[stream]; a != nil && ctx == a.software {
+		a.invalid++
+		return a.invalid < maxInvalidPackets
+	}
 	d.invalid[stream]++
 	return d.invalid[stream] < maxInvalidPackets
 }
 
 // validPacket resets the count of packets in a row of the stream which its
 // codec rejected as invalid data
-func (d *Decoder) validPacket(stream int) {
+func (d *Decoder) validPacket(ctx *ff.AVCodecContext, stream int) {
 	d.Lock()
 	defer d.Unlock()
+	if a := d.accel[stream]; a != nil && ctx == a.software {
+		a.invalid = 0
+		return
+	}
 	if d.invalid[stream] > 0 {
 		d.invalid[stream] = 0
 	}
@@ -300,14 +308,14 @@ func (d *Decoder) validPacket(stream int) {
 // in a row are, when the stream can't be decoded.
 func (d *Decoder) decodeFrame(ctx *ff.AVCodecContext, stream int, packet *ff.AVPacket) error {
 	if err := ff.AVCodec_send_packet(ctx, packet); errors.Is(err, ff.AVError(ff.AVERROR_INVALIDDATA)) && packet != nil {
-		if d.skipInvalid(stream) {
+		if d.skipInvalid(ctx, stream) {
 			return nil
 		}
 		return err
 	} else if err != nil {
 		return err
 	}
-	d.validPacket(stream)
+	d.validPacket(ctx, stream)
 
 	isVideo := ctx.CodecType() == ff.AVMEDIA_TYPE_VIDEO
 	d.RLock()
@@ -340,6 +348,14 @@ func (d *Decoder) decodeFrame(ctx *ff.AVCodecContext, stream int, packet *ff.AVP
 			return err
 		}
 		raw.SetTimeBase(ctx.TimeBase())
+		if a != nil && ctx == a.software {
+			// Software can decode what the device hasn't
+			if err := d.useSoftware(a); err != nil {
+				f.Close()
+				return err
+			}
+			a = nil
+		}
 		if a != nil {
 			vf, err := d.prepare(a, f.(*frame.VideoFrame))
 			if err != nil {

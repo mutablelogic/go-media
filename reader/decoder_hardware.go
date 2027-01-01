@@ -35,6 +35,12 @@ type accel struct {
 	decoded bool           // Whether there's been a frame, after which it stays with its decoder
 	held    []*ff.AVPacket // Those sent until then, to decode in software if it fails
 	size    int            // Of the data in them
+
+	// Software, when it's tried beside the device
+	software *ff.AVCodecContext
+	invalid  int   // Packets in a row which it rejected
+	chosen   bool  // Whether it's what decodes the stream
+	reason   error // Why the device doesn't
 }
 
 // decodedWith is what a stream is decoded with: a device, or software when there's a reason
@@ -190,8 +196,12 @@ func defaultDevice(codec ff.AVCodecID, devices *[]*hardware.Device) (*hardware.D
 // decodeHardware is decodeFrame for a stream which is given to a device, and hasn't had a
 // frame yet. When the device can't decode it, FFmpeg mostly does in software instead, but
 // not always: its AV1 decoder can't. Then the packets so far are decoded in software here.
+//
+// When there have been many packets without a frame or an error, software decodes them
+// beside the device, and whichever has the first frame decodes the rest. There may be no
+// frames to decode, such as when the codec's options skip them, or before a keyframe.
 func (d *Decoder) decodeHardware(ctx context.Context, a *accel, codec *ff.AVCodecContext, stream int, packet *ff.AVPacket) error {
-	if packet != nil {
+	if packet != nil && a.software == nil {
 		if err := a.hold(packet); err != nil {
 			return err
 		}
@@ -202,81 +212,70 @@ func (d *Decoder) decodeHardware(ctx context.Context, a *accel, codec *ff.AVCode
 		a.release()
 		return err
 	}
-	if err == nil {
-		if packet != nil && len(a.held) < maxHeldPackets && a.size < maxHeldBytes {
-			return nil
-		}
-		// There may be no frames to decode, such as when the codec's options skip them, or
-		// before a keyframe. It's only the device which can't when software can.
-		if exists, failed := d.decodesInSoftware(ctx, a); failed != nil || !exists {
-			a.release()
-			return failed
-		} else if rejected || d.rejected(stream) {
-			err = ff.AVError(ff.AVERROR_INVALIDDATA)
-		}
+	switch {
+	case err != nil:
+		a.reason = hardwareError(a.info, err)
+	case rejected || d.rejected(stream):
+		a.reason = hardwareError(a.info, ff.AVError(ff.AVERROR_INVALIDDATA))
+	default:
+		a.reason = gomedia.ErrNotImplemented.Withf("%v decoded no frames", a.info.Type)
 	}
-	reason := gomedia.ErrNotImplemented.Withf("%v decoded no frames", a.info.Type)
-	if err != nil {
-		reason = hardwareError(a.info, err)
-	}
-	if d.opts.required {
-		return reason
+	if err != nil && d.opts.required {
+		return a.reason
+	} else if err == nil && packet != nil && a.software == nil && len(a.held) < maxHeldPackets && a.size < maxHeldBytes {
+		return nil
 	}
 
-	// The next packets go to the software decoder too
-	defer a.release()
-	d.Lock()
-	software, err := d.openSoftware(a.stream)
-	if err != nil {
-		d.Unlock()
-		return errors.Join(reason, err)
+	// Software has the packets so far, and keeps what it has of them for the next ones
+	packets := []*ff.AVPacket{packet}
+	if a.software == nil {
+		d.RLock()
+		software, failed := d.openSoftware(a.stream)
+		d.RUnlock()
+		if failed != nil {
+			return errors.Join(a.reason, failed)
+		}
+		a.software = software
+		if packets = a.held; packet == nil {
+			packets = append(packets, nil)
+		}
+		defer a.releaseHeld()
 	}
-	ff.AVCodec_free_context(d.codecs[stream])
-	d.codecs[stream] = software
-	d.with[stream] = decodedWith{reason: reason}
-	d.invalid[stream] = 0
-	delete(d.accel, stream)
-	d.Unlock()
-	for _, held := range a.held {
-		if err := ctx.Err(); err != nil {
-			return err
-		} else if err := d.decode(ctx, stream, held); err != nil {
+	if err != nil {
+		if err := d.useSoftware(a); err != nil {
 			return err
 		}
 	}
-	if packet == nil {
-		return d.decode(ctx, stream, nil)
+	for _, packet := range packets {
+		if err := ctx.Err(); err != nil {
+			return err
+		} else if a.chosen {
+			if err := d.decode(ctx, stream, packet); err != nil {
+				return err
+			}
+		} else if err := d.decodeFrame(a.software, stream, packet); err != nil && a.chosen {
+			return err // Others are for when the device can't decode it either
+		}
 	}
 	return nil
 }
 
-// decodesInSoftware returns whether software decodes any frame from the packets held
-func (d *Decoder) decodesInSoftware(ctx context.Context, a *accel) (bool, error) {
-	if len(a.held) == 0 {
-		return false, nil
+// useSoftware decodes the rest of a stream with its software decoder, in place of the
+// device's, or returns the reason when the device is required
+func (d *Decoder) useSoftware(a *accel) error {
+	d.Lock()
+	defer d.Unlock()
+	a.chosen = true
+	if d.opts.required {
+		return a.reason
 	}
-	d.RLock()
-	codec, err := d.openSoftware(a.stream)
-	d.RUnlock()
-	if err != nil {
-		return false, err
-	}
-	defer ff.AVCodec_free_context(codec)
-	f := ff.AVUtil_frame_alloc()
-	if f == nil {
-		return false, gomedia.ErrInternalError.With("failed to allocate frame")
-	}
-	defer ff.AVUtil_frame_free(f)
-
-	// Then nil, for any it keeps back. Errors are for when it's decoded.
-	for _, packet := range append(slices.Clone(a.held), nil) {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		} else if ff.AVCodec_send_packet(codec, packet) == nil && ff.AVCodec_receive_frame(codec, f) == nil {
-			return true, nil
-		}
-	}
-	return false, nil
+	stream := a.stream.Index()
+	ff.AVCodec_free_context(d.codecs[stream])
+	d.codecs[stream], a.software = a.software, nil
+	d.with[stream] = decodedWith{reason: a.reason}
+	d.invalid[stream] = a.invalid
+	delete(d.accel, stream)
+	return nil
 }
 
 // isDecoderOption returns whether any decoder for a codec has an option of its own
@@ -338,8 +337,17 @@ func (a *accel) hold(packet *ff.AVPacket) error {
 	return nil
 }
 
-// release frees the packets which are held
+// release frees the packets which are held, and the software decoder when it isn't used
 func (a *accel) release() {
+	a.releaseHeld()
+	if a.software != nil {
+		ff.AVCodec_free_context(a.software)
+		a.software = nil
+	}
+}
+
+// releaseHeld frees the packets which are held
+func (a *accel) releaseHeld() {
 	for _, packet := range a.held {
 		ff.AVCodec_packet_free(packet)
 	}
