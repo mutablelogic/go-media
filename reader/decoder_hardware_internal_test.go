@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"context"
 	"errors"
 	"io"
 	"path/filepath"
@@ -28,6 +29,7 @@ func Test_DecoderHardware_Fallback(t *testing.T) {
 
 	var options []string
 	var onFrame func(*Decoder)
+	ctx := t.Context()
 	decode := func(limit int, fails string, opts ...DecoderOpt) (times []time.Duration, d *Decoder, err error) {
 		t.Helper()
 		require.NoError(t, r.Seek(t.Context(), stream, 0))
@@ -70,11 +72,11 @@ func Test_DecoderHardware_Fallback(t *testing.T) {
 				return io.EOF
 			}
 			count++
-			return d.decode(stream, p)
+			return d.decode(ctx, stream, p)
 		}, nil); err != nil {
 			return times, d, err
 		}
-		return times, d, d.flush()
+		return times, d, d.flush(ctx)
 	}
 
 	// Fewer than the packets which are held, and more
@@ -102,6 +104,15 @@ func Test_DecoderHardware_Fallback(t *testing.T) {
 		require.NoError(t, err)
 		assert.Less(t, len(got), 3)
 
+		// So is cancelling, by the context
+		cancelled, cancel := context.WithCancel(t.Context())
+		onFrame, ctx = func(*Decoder) { cancel() }, cancelled
+		got, _, err = decode(limit, "rejects", WithHardware(nil))
+		onFrame, ctx = nil, t.Context()
+		cancel()
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.Less(t, len(got), 3)
+
 		// There are no frames when the options skip them, which isn't the device failing
 		options = []string{"skip_frame=all"}
 		got, d, err := decode(limit, "skips", WithHardware(nil), WithRequired())
@@ -111,6 +122,17 @@ func Test_DecoderHardware_Fallback(t *testing.T) {
 		_, reason := d.Hardware(stream)
 		assert.ErrorIs(t, reason, gomedia.ErrNotFound)
 	}
+}
+
+// An option is one of a codec's when any of its decoders has it
+func Test_DecoderHardware_Option(t *testing.T) {
+	native := ff.AVCodec_find_decoder_by_name("av1")
+	require.NotNil(t, native)
+	av1 := native.ID()
+	assert.True(t, isDecoderOption(av1, "operating_point"))
+	assert.Equal(t, ff.AVCodec_find_decoder_by_name("libdav1d") != nil, isDecoderOption(av1, "max_frame_delay"))
+	assert.False(t, isDecoderOption(av1, "skip_framed"))
+	assert.False(t, isDecoderOption(ff.AVCodec_find_decoder_by_name("mpeg4").ID(), "operating_point"))
 }
 
 // Sound and subtitles aren't decoded on a device, and the decoder says so

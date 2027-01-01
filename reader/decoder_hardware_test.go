@@ -172,6 +172,44 @@ func Test_DecoderHardware(t *testing.T) {
 	}
 }
 
+// AV1's decoder on a device has other options than software's, and a stream which may be
+// decoded with either can have those of both
+func Test_DecoderHardware_DecoderOptions(t *testing.T) {
+	if ff.AVCodec_find_decoder_by_name("libdav1d") == nil {
+		t.Skip("there's no dav1d")
+	}
+	path := clip(t, "libsvtav1", "yuv420p")
+	for _, test := range []struct {
+		hardware bool
+		option   string
+		ok       bool
+	}{
+		{false, "max_frame_delay=1", true},
+		{false, "operating_point=0", false},
+		{true, "max_frame_delay=1", true},
+		{true, "operating_point=0", true},
+		{true, "max_frame_delays=1", false},
+	} {
+		var opts []reader.DecoderOpt
+		if test.hardware {
+			opts = append(opts, reader.WithHardware(nil))
+		}
+		n := 0
+		decoder, err := reader.NewDecoder(func(frame.Frame) error { n++; return nil }, opts...)
+		require.NoError(t, err)
+		require.NoError(t, decoder.Add(0, test.option))
+		r, err := reader.Open(t.Context(), path)
+		require.NoError(t, err)
+		defer r.Close()
+		if err := r.Decode(t.Context(), nil, decoder); test.ok {
+			assert.NoError(t, err, test)
+			assert.Equal(t, 25, n, test)
+		} else {
+			assert.ErrorIs(t, err, gomedia.ErrBadParameter, test)
+		}
+	}
+}
+
 // Only the streams which are given are decoded on a device, and it's an error when that's closed
 func Test_DecoderHardware_Options(t *testing.T) {
 	fn := func(frame.Frame) error { return io.EOF }

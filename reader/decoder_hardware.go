@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -189,14 +190,14 @@ func defaultDevice(codec ff.AVCodecID, devices *[]*hardware.Device) (*hardware.D
 // decodeHardware is decodeFrame for a stream which is given to a device, and hasn't had a
 // frame yet. When the device can't decode it, FFmpeg mostly does in software instead, but
 // not always: its AV1 decoder can't. Then the packets so far are decoded in software here.
-func (d *Decoder) decodeHardware(a *accel, ctx *ff.AVCodecContext, stream int, packet *ff.AVPacket) error {
+func (d *Decoder) decodeHardware(ctx context.Context, a *accel, codec *ff.AVCodecContext, stream int, packet *ff.AVPacket) error {
 	if packet != nil {
 		if err := a.hold(packet); err != nil {
 			return err
 		}
 	}
 	rejected := d.rejected(stream) // Before it's the end, which a codec accepts
-	err := d.decodeFrame(ctx, stream, packet)
+	err := d.decodeFrame(codec, stream, packet)
 	if a.decoded {
 		a.release()
 		return err
@@ -207,7 +208,7 @@ func (d *Decoder) decodeHardware(a *accel, ctx *ff.AVCodecContext, stream int, p
 		}
 		// There may be no frames to decode, such as when the codec's options skip them, or
 		// before a keyframe. It's only the device which can't when software can.
-		if exists, failed := d.decodesInSoftware(a); failed != nil || !exists {
+		if exists, failed := d.decodesInSoftware(ctx, a); failed != nil || !exists {
 			a.release()
 			return failed
 		} else if rejected || d.rejected(stream) {
@@ -237,28 +238,30 @@ func (d *Decoder) decodeHardware(a *accel, ctx *ff.AVCodecContext, stream int, p
 	delete(d.accel, stream)
 	d.Unlock()
 	for _, held := range a.held {
-		if err := d.decode(stream, held); err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		} else if err := d.decode(ctx, stream, held); err != nil {
 			return err
 		}
 	}
 	if packet == nil {
-		return d.decode(stream, nil)
+		return d.decode(ctx, stream, nil)
 	}
 	return nil
 }
 
 // decodesInSoftware returns whether software decodes any frame from the packets held
-func (d *Decoder) decodesInSoftware(a *accel) (bool, error) {
+func (d *Decoder) decodesInSoftware(ctx context.Context, a *accel) (bool, error) {
 	if len(a.held) == 0 {
 		return false, nil
 	}
 	d.RLock()
-	ctx, err := d.openSoftware(a.stream)
+	codec, err := d.openSoftware(a.stream)
 	d.RUnlock()
 	if err != nil {
 		return false, err
 	}
-	defer ff.AVCodec_free_context(ctx)
+	defer ff.AVCodec_free_context(codec)
 	f := ff.AVUtil_frame_alloc()
 	if f == nil {
 		return false, gomedia.ErrInternalError.With("failed to allocate frame")
@@ -267,11 +270,28 @@ func (d *Decoder) decodesInSoftware(a *accel) (bool, error) {
 
 	// Then nil, for any it keeps back. Errors are for when it's decoded.
 	for _, packet := range append(slices.Clone(a.held), nil) {
-		if ff.AVCodec_send_packet(ctx, packet) == nil && ff.AVCodec_receive_frame(ctx, f) == nil {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		} else if ff.AVCodec_send_packet(codec, packet) == nil && ff.AVCodec_receive_frame(codec, f) == nil {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// isDecoderOption returns whether any decoder for a codec has an option of its own
+func isDecoderOption(id ff.AVCodecID, name string) bool {
+	var opaque uintptr
+	for codec := ff.AVCodec_iterate(&opaque); codec != nil; codec = ff.AVCodec_iterate(&opaque) {
+		if class := codec.PrivClass(); class == nil || codec.ID() != id || !ff.AVCodec_is_decoder(codec) {
+			continue
+		} else if slices.ContainsFunc(ff.AVUtil_opt_list_from_class(class), func(opt *ff.AVOption) bool {
+			return opt != nil && opt.Type() != ff.AV_OPT_TYPE_CONST && opt.Name() == name
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // prepare notes what a frame was decoded with, and returns the frame to pass on, which
