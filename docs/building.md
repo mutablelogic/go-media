@@ -124,7 +124,7 @@ brew install pkg-config cmake nasm
 git clone https://github.com/microsoft/vcpkg && ./vcpkg/bootstrap-vcpkg.sh
 ./vcpkg/vcpkg install --x-install-root="$PWD/static" --triplet arm64-osx \
   freetype fribidi "harfbuzz[core,freetype]" libunibreak openssl libxml2 \
-  aom dav1d libde265 libvorbis libvpx mp3lame opus x264 x265
+  aom dav1d libde265 libvorbis libvpx mp3lame opus x264 "x265[multilib]"
 
 # Only find vcpkg's libraries. LAME has no pkg-config file, so it's enabled by name
 CODECS="$PWD/static/arm64-osx"
@@ -152,9 +152,13 @@ RUN apk add --no-cache autoconf autoconf-archive automake bash build-base cmake 
 # Codecs and font libraries. vcpkg needs ninja-build, rather than Alpine's default Ninja
 ENV PATH=/usr/lib/ninja-build/bin:$PATH VCPKG_FORCE_SYSTEM_BINARIES=1
 RUN git clone --depth 1 https://github.com/microsoft/vcpkg /opt/vcpkg && /opt/vcpkg/bootstrap-vcpkg.sh
-RUN /opt/vcpkg/vcpkg install --x-install-root=/opt/static \
+# vcpkg leaves x265's assembly out on amd64, which makes it about three times slower: put it back
+RUN mkdir /opt/triplets && cp /opt/vcpkg/triplets/x64-linux.cmake /opt/triplets/ && \
+    printf 'if(PORT STREQUAL "x265")\n  set(VCPKG_CMAKE_CONFIGURE_OPTIONS "-DENABLE_ASSEMBLY=ON")\nendif()\n' \
+    >> /opt/triplets/x64-linux.cmake
+RUN /opt/vcpkg/vcpkg install --x-install-root=/opt/static --overlay-triplets=/opt/triplets \
     freetype fribidi "harfbuzz[core,freetype]" fontconfig libunibreak openssl libxml2 \
-    aom dav1d libde265 libvorbis libvpx mp3lame opus x264 x265 && ln -s /opt/static/*-linux /opt/codecs
+    aom dav1d libde265 libvorbis libvpx mp3lame opus x264 "x265[multilib]" && ln -s /opt/static/*-linux /opt/codecs
 ENV PKG_CONFIG_LIBDIR=/opt/codecs/lib/pkgconfig
 
 # FFmpeg and the other libraries
@@ -166,12 +170,16 @@ ENV PKG_CONFIG_PATH=/opt/go-media/build/install/lib/pkgconfig
 ENV CGO_LDFLAGS_ALLOW="-(W|D|l:).*" CGO_LDFLAGS="-lstdc++"
 WORKDIR /usr/src/app
 COPY . .
-RUN go build -ldflags '-linkmode external -extldflags "-static"' -o /app ./cmd/app
+# Threads have a 128KB stack on Alpine, which x265 can overflow: make it 8MB
+RUN go build -ldflags '-linkmode external -extldflags "-static -Wl,-z,stack-size=8388608"' -o /app ./cmd/app
 
 FROM scratch
 COPY --from=builder /app /app
+COPY --from=builder /etc/ssl /etc/ssl
 ENTRYPOINT [ "/app" ]
 ```
+
+`x265[multilib]` encodes 10-bit and 12-bit H.265 as well as 8-bit. `/etc/ssl` has the certificates for HTTPS.
 
 The program runs on any Linux distribution of the same architecture. Fonts aren't in it: subtitles are drawn with the
 system's, and aren't drawn, without an error, when there are none. In an empty image, add a font, and a
