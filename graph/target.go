@@ -187,7 +187,7 @@ func (e *encoding) limit(sink *ff.AVFilterContext) error {
 			all := codec.PixelFormats()
 			formats = slices.DeleteFunc(slices.Clone(all), ff.AVUtil_pix_fmt_is_hwaccel)
 			if len(formats) == 0 && len(all) > 0 {
-				formats = []ff.AVPixelFormat{ff.AV_PIX_FMT_NV12}
+				formats = e.deviceFormats(v)
 			}
 		}
 		if space := par.ColorSpace(); space != ff.AVCOL_SPC_UNSPECIFIED {
@@ -226,6 +226,37 @@ func (e *encoding) limit(sink *ff.AVFilterContext) error {
 		return nil
 	}
 	return ff.AVUtil_opt_set_array_sample_fmt(obj, "sample_formats", formats, ff.AV_OPT_SEARCH_CHILDREN)
+}
+
+// deviceFormats returns the formats in memory for an encoder which only takes frames on a
+// device: NV12, and P010LE when it can encode 10-bit ones, so that FFmpeg chooses the one
+// which is closest to the graph's.
+func (e *encoding) deviceFormats(p *profile.VideoProfile) []ff.AVPixelFormat {
+	formats := []ff.AVPixelFormat{ff.AV_PIX_FMT_NV12}
+	try, err := p.Clone()
+	if err != nil {
+		return formats
+	}
+	for _, option := range []struct {
+		name  string
+		value any
+		set   bool
+	}{
+		{profile.OptionWidth, 256, p.Width != nil},
+		{profile.OptionHeight, 256, p.Height != nil},
+		{profile.OptionFrameRate, 25.0, p.FrameRate != nil},
+		{profile.OptionPixelFormat, ff.AV_PIX_FMT_P010LE.String(), false},
+	} {
+		if option.set {
+			continue
+		} else if err := try.Set(option.name, option.value); err != nil {
+			return formats
+		}
+	}
+	if e.writer.CheckEncoder(try) == nil {
+		formats = append(formats, ff.AV_PIX_FMT_P010LE)
+	}
+	return formats
 }
 
 // complete sets what the profile doesn't, from a buffer sink which is

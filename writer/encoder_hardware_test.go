@@ -5,6 +5,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	// Packages
@@ -224,6 +225,19 @@ func Test_EncoderHardware_Encoder(t *testing.T) {
 
 		up.SetCrop(2, 2, 0, 0)
 		assert.ErrorIs(t, e.Encode(up), gomedia.ErrBadParameter)
+		up.SetCrop(0, 0, 16, 0)
+		assert.ErrorIs(t, e.Encode(up), gomedia.ErrBadParameter)
+		if device.Type() == hardware.VideoToolbox {
+			// Its frames have a range, which isn't the encoder's
+			full, err := nv12.Download()
+			require.NoError(t, err)
+			defer full.Close()
+			full.SetColorRange(ff.AVCOL_RANGE_JPEG)
+			up, err := full.Upload(device)
+			require.NoError(t, err)
+			defer up.Close()
+			assert.ErrorIs(t, e.Encode(up), gomedia.ErrBadParameter)
+		}
 		small := source(t, "128x128")[0]
 		assert.ErrorIs(t, e.Encode(small), gomedia.ErrBadParameter)
 
@@ -299,6 +313,48 @@ func Test_EncoderHardware_Graph(t *testing.T) {
 		require.NoError(t, g.Parse("testsrc2=size=256x256:rate=25:duration=0.4[out:0]"))
 		require.NoError(t, g.Run(t.Context()))
 		assertEncoded(t, path, frames)
+	})
+}
+
+// A graph with 10-bit frames is encoded as 10-bit, by an encoder which can
+func Test_EncoderHardware_Graph_Depth(t *testing.T) {
+	eachEncoder(t, func(t *testing.T, device *hardware.Device, name string) {
+		codec := ff.AVCodec_find_encoder_by_name(name)
+		if slices.ContainsFunc(codec.PixelFormats(), func(f ff.AVPixelFormat) bool { return !ff.AVUtil_pix_fmt_is_hwaccel(f) }) {
+			t.Skip("FFmpeg chooses from the encoder's formats in memory")
+		}
+		want := map[string]int{"yuv420p": 8, "yuv420p10le": 8}
+		for _, c := range device.Codecs() {
+			if c.Name == name && slices.Contains(c.Formats, "p010le") {
+				want["yuv420p10le"] = 10
+			}
+		}
+		for format, depth := range want {
+			path := filepath.Join(t.TempDir(), "out.mkv")
+			w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"), writer.WithHardware(device))
+			require.NoError(t, err)
+			p, err := profile.NewVideoProfile(name)
+			require.NoError(t, err)
+			g := graph.New()
+			defer g.Close()
+			_, err = g.AddTarget("out", w, graph.WithProfile(p))
+			require.NoError(t, err)
+			require.NoError(t, g.Parse("testsrc2=size=256x256:rate=25:duration=0.4,format="+format+"[out:0]"))
+			require.NoError(t, g.Run(t.Context()))
+
+			r, err := reader.Open(t.Context(), path)
+			require.NoError(t, err)
+			defer r.Close()
+			var got ff.AVPixelFormat
+			d, err := reader.NewDecoder(func(f frame.Frame) error {
+				got = f.(*frame.VideoFrame).PixFmt()
+				return nil
+			})
+			require.NoError(t, err)
+			require.NoError(t, d.Add(0))
+			require.NoError(t, r.Decode(t.Context(), nil, d))
+			assert.Equal(t, depth == 10, strings.Contains(got.String(), "10"), "%v is %v", format, got)
+		}
 	})
 }
 

@@ -108,7 +108,7 @@ func openSurfaces(codec *ff.AVCodec, par *ff.AVCodecParameters, device *hardware
 		sizes = []int{0, fixedFrames}
 	}
 
-	var result error
+	var failed []error
 	from := pixels
 	for _, frames := range sizes {
 		for _, pixels := range formats {
@@ -120,12 +120,12 @@ func openSurfaces(codec *ff.AVCodec, par *ff.AVCodecParameters, device *hardware
 				}
 				s.Close()
 			}
-			if result == nil {
-				result = err
+			if !slices.ContainsFunc(failed, func(e error) bool { return e.Error() == err.Error() }) {
+				failed = append(failed, err)
 			}
 		}
 	}
-	return nil, result
+	return nil, errors.Join(failed...)
 }
 
 // Close releases the pool
@@ -140,7 +140,7 @@ func (s *surfaces) Close() {
 }
 
 // accepts returns whether a frame can be encoded as it is, which is when it's on the same
-// device, with the same size and format of pixels, and nothing to crop at the left or top
+// device, with the same size and format of pixels, and nothing to crop
 func (s *surfaces) accepts(f *frame.VideoFrame) bool {
 	if !f.IsHardware() || f.SoftwareFormat() != s.format {
 		return false
@@ -152,11 +152,15 @@ func (s *surfaces) accepts(f *frame.VideoFrame) bool {
 	if have.Format() != want.Format() || f.Width() != want.Width() || f.Height() != want.Height() {
 		return false
 	}
-	if left, top, _, _ := f.AVFrame.Crop(); left != 0 || top != 0 {
+	if left, top, right, bottom := f.AVFrame.Crop(); left != 0 || top != 0 || right != 0 || bottom != 0 {
 		return false
 	}
-	// There's only one of VideoToolbox's, however often it's opened
-	return s.info.Type == hardware.VideoToolbox || ff.AVUtil_hwdevice_ctx(have.Device()) == ff.AVUtil_hwdevice_ctx(want.Device())
+	// There's only one of VideoToolbox's, however often it's opened. Its frames are limited
+	// unless their pool is full range.
+	if s.info.Type == hardware.VideoToolbox {
+		return (have.ColorRange() == ff.AVCOL_RANGE_JPEG) == (want.ColorRange() == ff.AVCOL_RANGE_JPEG)
+	}
+	return ff.AVUtil_hwdevice_ctx(have.Device()) == ff.AVUtil_hwdevice_ctx(want.Device())
 }
 
 // encodeSurface encodes a frame which is on the device, or is copied to it

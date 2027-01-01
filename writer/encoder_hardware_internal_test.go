@@ -2,6 +2,7 @@ package writer
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 
 	// Packages
@@ -9,6 +10,7 @@ import (
 	frame "github.com/mutablelogic/go-media/frame"
 	hardware "github.com/mutablelogic/go-media/hardware"
 	profile "github.com/mutablelogic/go-media/profile"
+	reader "github.com/mutablelogic/go-media/reader"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	assert "github.com/stretchr/testify/assert"
 	require "github.com/stretchr/testify/require"
@@ -72,6 +74,8 @@ func TestWriter_Hardware_Passthrough(t *testing.T) {
 			assert.True(t, same(up))
 			up.SetCrop(2, 2, 0, 0)
 			assert.False(t, same(up), "cropped")
+			up.SetCrop(0, 0, 16, 0)
+			assert.False(t, same(up), "cropped at the right")
 			up.SetCrop(0, 0, 0, 0)
 			up.SetColorRange(ff.AVCOL_RANGE_JPEG)
 			assert.False(t, same(up), "another range")
@@ -82,6 +86,63 @@ func TestWriter_Hardware_Passthrough(t *testing.T) {
 			defer other.Close()
 			assert.Equal(t, info.Type == hardware.VideoToolbox, same(upload(other)))
 		})
+	}
+}
+
+// When an encoder doesn't open with any of a device's formats, the error has each reason
+func TestEncoder_Hardware_Errors(t *testing.T) {
+	first, second := errors.New("first"), errors.New("second")
+	found := false
+	for _, info := range hardware.Devices() {
+		device, err := hardware.Open(info.Type, info.Device)
+		require.NoError(t, err)
+		defer device.Close()
+		for _, c := range device.Codecs() {
+			if !c.Encoder {
+				continue
+			}
+			found = true
+			par := ff.AVCodec_parameters_alloc()
+			defer ff.AVCodec_parameters_free(par)
+			par.SetPixelFormat(ff.AV_PIX_FMT_YUV420P)
+			par.SetWidth(256)
+			par.SetHeight(256)
+			calls := 0
+			_, err := openSurfaces(ff.AVCodec_find_encoder_by_name(c.Name), par, device, func(*surfaces, ff.AVPixelFormat, *ff.AVBufferRef) error {
+				if calls++; calls == 1 {
+					return first
+				}
+				return second
+			})
+			assert.ErrorIs(t, err, first)
+			assert.Equal(t, calls > 1, errors.Is(err, second))
+		}
+	}
+	if !found {
+		t.Skip("there's no encoder for a device here")
+	}
+}
+
+// A stream which is copied has a decoder, and doesn't use the device
+func TestEncoder_Hardware_Copied(t *testing.T) {
+	devices := hardware.Devices()
+	if len(devices) == 0 {
+		t.Skip("there's no device here")
+	}
+	r, err := reader.Open(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
+	require.NoError(t, err)
+	defer r.Close()
+	index, exists := r.BestStream(profile.Video)
+	require.True(t, exists)
+	e, err := NewEncoder(func(*ff.AVPacket) error { return nil })
+	require.NoError(t, err)
+	defer e.Close()
+	for i, info := range devices {
+		device, err := hardware.Open(info.Type, info.Device)
+		require.NoError(t, err)
+		defer device.Close()
+		e.SetHardware(device)
+		assert.NoError(t, e.Add(i, r.Streams()[index]), info.Type)
 	}
 }
 

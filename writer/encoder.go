@@ -150,7 +150,7 @@ func (e *Encoder) Add(streamID int, p profile.Profile, flags ...ff.AVCodecFlag) 
 	// On a device, when there's one whose frames the encoder takes
 	var ctx *ff.AVCodecContext
 	var err error
-	if p.Type() == profile.CodecType(ff.AVMEDIA_TYPE_VIDEO) {
+	if codec.IsEncoder() && p.Type() == profile.CodecType(ff.AVMEDIA_TYPE_VIDEO) {
 		s, err := openSurfaces(codec, p.Par(), e.device, func(s *surfaces, format ff.AVPixelFormat, device *ff.AVBufferRef) (err error) {
 			ctx, err = openCodec(streamID, codec, p, flags, func(ctx *ff.AVCodecContext) error {
 				ctx.SetPixFmt(format)
