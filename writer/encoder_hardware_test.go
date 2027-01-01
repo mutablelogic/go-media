@@ -382,6 +382,17 @@ func Test_EncoderHardware_Graph_Formats(t *testing.T) {
 	})
 }
 
+// A profile with no codec has no formats
+func Test_EncoderHardware_PixelFormats_Errors(t *testing.T) {
+	e, err := writer.NewEncoder(func(*ff.AVPacket) error { return nil })
+	require.NoError(t, err)
+	defer e.Close()
+	for _, p := range []*profile.VideoProfile{nil, {}} {
+		_, err := e.PixelFormats(p)
+		assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+	}
+}
+
 // FFV1 is lossless with each of the formats it's said to take
 func Test_EncoderHardware_Lossless(t *testing.T) {
 	eachEncoder(t, func(t *testing.T, device *hardware.Device, name string) {
