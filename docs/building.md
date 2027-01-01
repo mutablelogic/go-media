@@ -55,7 +55,8 @@ dnf install pkg-config cmake nasm curl freetype-devel fribidi-devel harfbuzz-dev
 ### Hardware Acceleration
 
 FFmpeg is built with the hardware acceleration whose packages are found. `make` prints which it has, and which it
-hasn't, after it configures FFmpeg, and `make ffmpeg-hardware` prints them again.
+hasn't, after it configures FFmpeg. `make ffmpeg-hardware` prints them for the FFmpeg which is installed, and
+`share/go-media/hardware.txt` in each dev image and archive has them.
 
 | Acceleration | Debian/Ubuntu | Fedora | MSYS2 (`mingw-w64-ucrt-x86_64-...`) |
 | --- | --- | --- | --- |
@@ -64,10 +65,15 @@ hasn't, after it configures FFmpeg, and `make ffmpeg-hardware` prints them again
 | AMD and Intel (`vaapi`) | `libva-dev libdrm-dev` | `libva-devel libdrm-devel` | |
 | Intel (`libvpl`) | `libvpl-dev` | `libvpl-devel` | `libvpl` |
 | Vulkan (`vulkan`) | `libvulkan-dev` | `vulkan-loader-devel` | `vulkan-headers vulkan-loader` |
+| Vulkan's shaders (`spirv_compiler`) | and `glslc` | and `glslc` | and `shaderc` |
 | AMD (`amf`) | | | `amf-headers` |
 
 VideoToolbox on macOS, and Direct3D and Media Foundation on Windows, need no packages. FFmpeg 8.1 needs Vulkan 1.3.277
 or later. An older one, such as Ubuntu 24.04's 1.3.275, is compiled out.
+
+With Vulkan alone, FFmpeg decodes and encodes H.264, HEVC and AV1, and decodes VP9. ProRes, FFV1 and DPX, and the
+`bwdif_vulkan` and `avgblur_vulkan` filters, need the shader compiler too. The other Vulkan filters, such as
+`scale_vulkan`, aren't built: they need FFmpeg to be configured with `--enable-libshaderc` or `--enable-libglslang`.
 
 A program which is built with VAAPI or `libvpl` needs their libraries to run, even without a GPU: `libva2 libva-drm2
 libdrm2` for VAAPI on Debian. The others are loaded when they're used. Each also needs the GPU's driver, such as

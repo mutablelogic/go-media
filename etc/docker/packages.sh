@@ -1,9 +1,10 @@
 #!/bin/sh
-# packages.sh prints the Debian packages go-media's libraries need, to build
-# them (dev) or to run what's linked with them (runtime), for an FFmpeg
-# license (gpl or lgpl, as the Makefile's FFMPEG_LICENSE).
+# packages.sh prints the Debian packages go-media's libraries need, for an
+# FFmpeg license (gpl or lgpl, as the Makefile's FFMPEG_LICENSE): to build with
+# them (dev), what building the libraries themselves needs as well (build), or
+# to run what's linked with them (runtime).
 #
-#   apt install -y $(etc/docker/packages.sh dev gpl)
+#   apt install -y $(etc/docker/packages.sh dev gpl) $(etc/docker/packages.sh build gpl)
 #
 # The libraries are static, so only the libraries they link with are needed
 # to run. An lgpl build only has decoders and libraries which FFmpeg allows
@@ -14,7 +15,7 @@
 set -e
 
 usage() {
-	echo "usage: $0 dev|runtime gpl|lgpl" >&2
+	echo "usage: $0 dev|build|runtime gpl|lgpl" >&2
 	exit 2
 }
 
@@ -25,15 +26,20 @@ dev)
 	# with. OpenSSL links statically with zstd, so FFmpeg only finds it with
 	# libzstd-dev. The types of files by their extensions, which a program
 	# detects content types with, such as Go's mime package, are there too.
-	# For GPUs, VAAPI is for AMD and Intel. NVIDIA's needs only headers, and
-	# clang to build CUDA filters, as its libraries are loaded when it's used
+	# For GPUs, only VAAPI, which is for AMD and Intel, is linked with
 	common="ca-certificates build-essential cmake nasm curl pkg-config \
 		libde265-dev libaom-dev libdav1d-dev libxml2-dev liblzma-dev zlib1g-dev libssl-dev libzstd-dev \
 		libfreetype-dev libfribidi-dev libharfbuzz-dev libfontconfig-dev libunibreak-dev \
-		libva-dev libdrm-dev libvulkan-dev libffmpeg-nvenc-dev clang \
+		libva-dev libdrm-dev \
 		media-types shared-mime-info"
 	gpl="libmp3lame-dev libopus-dev libvorbis-dev libvpx-dev \
 		libx264-dev libx265-dev libnuma-dev libzvbi-dev"
+	;;
+build)
+	# NVIDIA's and Vulkan's headers, as FFmpeg loads their libraries when
+	# they're used, and the compilers of CUDA's filters and Vulkan's shaders
+	common="libffmpeg-nvenc-dev clang libvulkan-dev glslc"
+	gpl=""
 	;;
 runtime)
 	# The shared libraries which the static libraries link with, and the

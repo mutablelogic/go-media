@@ -221,29 +221,40 @@ ffmpeg-configure: mkdir pkconfig-dep ${BUILD_DIR}/${FFMPEG_VERSION} libass ffmpe
 		--prefix="$(shell realpath ${PREFIX})" \
 		--enable-static --pkg-config="${PKG_CONFIG}" --pkg-config-flags="--static" --extra-libs="-lpthread" ${FFMPEG_EXTRA_LDFLAGS} \
 		${FFMPEG_LICENSE_CONFIG} ${FFMPEG_PLATFORM_CONFIG} ${FFMPEG_CONFIG}
-	@$(MAKE) --no-print-directory ffmpeg-hardware
+	@$(MAKE) --no-print-directory ffmpeg-hardware-list
+	@cat "${FFMPEG_HARDWARE_LIST}"
 
-# Print which hardware acceleration FFmpeg is configured with, and which it isn't, as
-# what's needed to build it wasn't found
+# Which hardware acceleration FFmpeg is configured with, and which it isn't, as what's
+# needed to build it wasn't found. It's installed with FFmpeg. Its configuration doesn't
+# have spirv_compiler, which compiles Vulkan's shaders, so that's from a codec which needs it
+FFMPEG_HARDWARE_LIST = ${BUILD_DIR}/${FFMPEG_VERSION}/hardware.txt
+FFMPEG_HARDWARE_INSTALLED = ${PREFIX}/share/go-media/hardware.txt
 ifeq ($(OS),darwin)
 FFMPEG_HARDWARE = videotoolbox
 else ifeq ($(OS),windows)
-FFMPEG_HARDWARE = d3d11va d3d12va mediafoundation nvenc nvdec cuda_llvm amf libvpl vulkan
+FFMPEG_HARDWARE = d3d11va d3d12va mediafoundation nvenc nvdec cuda_llvm amf libvpl vulkan spirv_compiler
 else
-FFMPEG_HARDWARE = nvenc nvdec cuda_llvm vaapi libvpl vulkan
+FFMPEG_HARDWARE = nvenc nvdec cuda_llvm vaapi libvpl vulkan spirv_compiler
 endif
-.PHONY: ffmpeg-hardware
-ffmpeg-hardware:
+.PHONY: ffmpeg-hardware-list
+ffmpeg-hardware-list:
 	@found=""; missing=""; \
 	for name in ${FFMPEG_HARDWARE}; do \
-		if grep -qi "^#define CONFIG_$$name 1" ${BUILD_DIR}/${FFMPEG_VERSION}/config.h; then \
+		config=$$name; test $$name != spirv_compiler || config=ffv1_vulkan_encoder; \
+		if grep -qi "^#define CONFIG_$$config 1" ${BUILD_DIR}/${FFMPEG_VERSION}/config.h ${BUILD_DIR}/${FFMPEG_VERSION}/config_components.h; then \
 			found="$$found $$name"; \
 		else \
 			missing="$$missing $$name"; \
 		fi; \
 	done; \
-	echo "FFmpeg hardware acceleration:$${found:- none}"; \
-	test -z "$$missing" || echo "Not found, so not built:$$missing (see docs/building.md)"
+	{ echo "FFmpeg hardware acceleration:$${found:- none}"; \
+	test -z "$$missing" || echo "Not found, so not built:$$missing (see docs/building.md)"; } > "${FFMPEG_HARDWARE_LIST}"
+
+# Print which hardware acceleration the installed FFmpeg has
+.PHONY: ffmpeg-hardware
+ffmpeg-hardware:
+	@test -f "${FFMPEG_HARDWARE_INSTALLED}" || { echo "${FFMPEG_HARDWARE_INSTALLED} isn't there: run make ffmpeg" >&2; exit 1; }
+	@cat "${FFMPEG_HARDWARE_INSTALLED}"
 
 # Build ffmpeg
 .PHONY: ffmpeg-build
@@ -256,6 +267,7 @@ ffmpeg-build: ffmpeg-configure
 ffmpeg-install: ffmpeg-build
 	@echo "Installing ${FFMPEG_VERSION} => ${PREFIX}"
 	@cd $(BUILD_DIR)/$(FFMPEG_VERSION) && make install
+	@install -d "$(dir ${FFMPEG_HARDWARE_INSTALLED})" && cp "${FFMPEG_HARDWARE_LIST}" "${FFMPEG_HARDWARE_INSTALLED}"
 
 # Install ffmpeg, unless it's installed already, and again when libass, which
 # it's built with, is installed after it

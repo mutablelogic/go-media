@@ -111,6 +111,7 @@ jobs:
             mingw-w64-ucrt-x86_64-libunibreak
             mingw-w64-ucrt-x86_64-ffnvcodec-headers
             mingw-w64-ucrt-x86_64-amf-headers
+            mingw-w64-ucrt-x86_64-clang
 
       - name: Build libraries (Unix)
         if: runner.os != 'Windows'
