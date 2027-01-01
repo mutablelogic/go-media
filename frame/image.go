@@ -101,7 +101,7 @@ func (f *VideoFrame) DisplaySize() (int, int) {
 // *image.Gray for GRAY8, an *RGB24 for RGB24, or an *image.YCbCr for a planar YUV
 // format (YUV411P, YUV420P, YUV422P, YUV440P or YUV444P). WithRGB, or any other
 // pixel format, returns a copy which is converted: an *RGB24, or an *image.NRGBA
-// when it has alpha.
+// when it has alpha. An image of a frame which is on a device is a copy too.
 func (f *VideoFrame) Image(opt ...ImageOpt) (image.Image, error) {
 	var o imageOpts
 	for _, fn := range opt {
@@ -109,6 +109,26 @@ func (f *VideoFrame) Image(opt ...ImageOpt) (image.Image, error) {
 			return nil, err
 		}
 	}
+	if f.IsHardware() {
+		memory, err := f.Download()
+		if err != nil {
+			return nil, err
+		}
+		defer memory.Close()
+		img, err := memory.image(o)
+		if err != nil || o.rgb || o.scale || !memory.viewable() {
+			return img, err
+		}
+		return cloneImage(img), nil // It shares the pixels of what's closed
+	}
+	return f.image(o)
+}
+
+//////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS - IMAGE
+
+// image returns an image of a frame which is in memory
+func (f *VideoFrame) image(o imageOpts) (image.Image, error) {
 	if o.rgb || !f.viewable() {
 		return f.rgb(o)
 	}
@@ -143,9 +163,6 @@ func (f *VideoFrame) Image(opt ...ImageOpt) (image.Image, error) {
 	return cloneImage(img), nil
 }
 
-//////////////////////////////////////////////////////////////////////////////
-// PRIVATE METHODS - IMAGE
-
 // viewable returns whether view returns an image of the frame's pixel format
 func (f *VideoFrame) viewable() bool {
 	switch f.PixFmt() {
@@ -159,7 +176,7 @@ func (f *VideoFrame) viewable() bool {
 // rgb returns an image which is converted to RGB, and scaled when the options
 // have it
 func (f *VideoFrame) rgb(o imageOpts) (image.Image, error) {
-	if f.PixFmt() == ff.AV_PIX_FMT_NONE || ff.AVUtil_pix_fmt_is_hwaccel(f.PixFmt()) {
+	if f.PixFmt() == ff.AV_PIX_FMT_NONE {
 		return nil, gomedia.ErrNotImplemented.Withf("unsupported pixel format: %v", f.PixFmt())
 	}
 	if !ff.AVUtil_frame_is_allocated(f.AVFrame) {

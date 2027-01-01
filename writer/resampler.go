@@ -591,7 +591,7 @@ func newAudioFrameBuffer(stream int, format ff.AVSampleFormat, rate int, layout 
 func (r *videoRescaler) matches(src *frame.VideoFrame) bool {
 	return src.PixFmt() == r.par.PixelFormat() &&
 		src.Width() == r.par.Width() && src.Height() == r.par.Height() &&
-		colorOf(src) == r.targetColor(colorOf(src))
+		colorOf(src) == r.targetColor(src.SoftwareFormat(), colorOf(src))
 }
 
 // videoColor is how a frame's samples are colors. It's zero for RGB.
@@ -600,9 +600,10 @@ type videoColor struct {
 	levels ff.AVColorRange
 }
 
-// colorOf returns the color of a frame
+// colorOf returns the color of a frame, which for one on a device is by the format of
+// its pixels there
 func colorOf(f *frame.VideoFrame) videoColor {
-	return newVideoColor(f.PixFmt(), f.Colorspace(), f.ColorRange())
+	return newVideoColor(f.SoftwareFormat(), f.Colorspace(), f.ColorRange())
 }
 
 // newVideoColor returns the color of a pixel format. When the range isn't known,
@@ -633,11 +634,15 @@ func newVideoColor(pixfmt ff.AVPixelFormat, space ff.AVColorSpace, levels ff.AVC
 	return videoColor{space, levels}
 }
 
-// targetColor returns the color which a frame is converted to: the target's, or
+// targetColor returns the color which a frame is converted to, by the target's pixel
+// format, or the frame's own when the target is on a device: the target's color, or
 // the frame's own color space when either isn't known. RGB is converted to BT.601
 // when the target's isn't known.
-func (r *videoRescaler) targetColor(src videoColor) videoColor {
-	dst := newVideoColor(r.par.PixelFormat(), r.par.ColorSpace(), r.par.ColorRange())
+func (r *videoRescaler) targetColor(pixfmt ff.AVPixelFormat, src videoColor) videoColor {
+	if format := r.par.PixelFormat(); !ff.AVUtil_pix_fmt_is_hwaccel(format) {
+		pixfmt = format
+	}
+	dst := newVideoColor(pixfmt, r.par.ColorSpace(), r.par.ColorRange())
 	if dst == (videoColor{}) {
 		return dst
 	}
@@ -666,6 +671,20 @@ func (r *videoRescaler) process(src *frame.VideoFrame, fn func(*frame.VideoFrame
 		return fn(src)
 	}
 
+	// swscale only reads and writes frames in memory
+	if format := r.par.PixelFormat(); ff.AVUtil_pix_fmt_is_hwaccel(format) {
+		return gomedia.ErrNotImplemented.Withf("resampler: can't convert %dx%d %v to %dx%d %v, which is on a device",
+			src.Width(), src.Height(), src.PixFmt(), r.par.Width(), r.par.Height(), format)
+	}
+	if src.IsHardware() {
+		memory, err := src.Download()
+		if err != nil {
+			return gomedia.ErrInternalError.Withf("resampler: can't copy %v from its device: %w", src.PixFmt(), err)
+		}
+		defer memory.Close()
+		return r.process(memory, fn)
+	}
+
 	color := colorOf(src)
 	if r.ctx == nil || r.srcFmt != src.PixFmt() || r.srcW != src.Width() || r.srcH != src.Height() || r.srcColor != color {
 		if r.ctx != nil {
@@ -688,7 +707,7 @@ func (r *videoRescaler) process(src *frame.VideoFrame, fn func(*frame.VideoFrame
 		}
 		// The color is given for each side, as swscale otherwise takes every
 		// color space to be BT.601, and doesn't use a frame's own range
-		target := r.targetColor(color)
+		target := r.targetColor(src.PixFmt(), color)
 		ctx, err := ff.SWScale_get_context_color(
 			src.Width(), src.Height(), src.PixFmt(), color.space, color.levels,
 			r.par.Width(), r.par.Height(), r.par.PixelFormat(), target.space, target.levels,
@@ -703,7 +722,7 @@ func (r *videoRescaler) process(src *frame.VideoFrame, fn func(*frame.VideoFrame
 	if err := ff.AVUtil_frame_copy_props(r.dest.AVFrame, src.AVFrame); err != nil {
 		return err
 	}
-	if target := r.targetColor(color); target != (videoColor{}) {
+	if target := r.targetColor(src.PixFmt(), color); target != (videoColor{}) {
 		r.dest.SetColorspace(target.space)
 		r.dest.SetColorRange(target.levels)
 	} else if ff.AVUtil_pix_fmt_is_rgb(r.par.PixelFormat()) {

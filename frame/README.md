@@ -56,6 +56,31 @@ turns it upright.
 `FromImage` copies an image to a frame, to encode it. It takes `*image.RGBA`, `*image.NRGBA`, `*image.Gray`,
 `*image.YCbCr` and `*frame.RGB24`, so draw any other type of image to one of these first.
 
+## On a Device
+
+A video frame's pixels may be on a device, such as a GPU, rather than in memory. `IsHardware` returns whether they are,
+and `HardwareType` which type of [device](../hardware/README.md). `PixFmt` is then the device's format, such as `cuda`,
+`SoftwareFormat` is that of the pixels, such as `nv12`, and the planes are empty.
+
+`Upload` copies a frame to a device, and `Download` back to memory:
+
+```go
+func roundTrip(f *frame.VideoFrame, device *hardware.Device) (*frame.VideoFrame, error) {
+	gpu, err := f.Upload(device)
+	if err != nil {
+		return nil, err
+	}
+	defer gpu.Close()
+	return gpu.Download()
+}
+```
+
+- A device only has frames of some formats, which are often just `nv12`, and `p010le` for 10-bit. `Upload` returns
+  `ErrNotImplemented` for any other, so convert those first, with a graph's `format=nv12`
+- `Upload` makes a pool of one frame each time. For many, make a pool with the device's `FramesContext`, and use `UploadTo`.
+  VideoToolbox's frames all have one color range, which is limited unless the pool is made with `hardware.WithColorRange`
+- `Image` downloads the frame, and so does a writer when it encodes in software
+
 ## Samples
 
 `FromFloat32` and `FromInt16` copy samples to a frame, with their channels interleaved:

@@ -210,6 +210,16 @@ func AVUtil_frame_copy_props(dst, src *AVFrame) error {
 	return nil
 }
 
+// AVUtil_frame_apply_cropping takes a video frame's cropping off its picture, by moving
+// where its planes start, and sets the cropping to zero. Only what's cropped at the right
+// and bottom is taken off a frame on a device.
+func AVUtil_frame_apply_cropping(frame *AVFrame) error {
+	if ret := C.av_frame_apply_cropping((*C.struct_AVFrame)(frame), C.AV_FRAME_CROP_UNALIGNED); ret < 0 {
+		return AVError(ret)
+	}
+	return nil
+}
+
 // AVUtil_frame_has_side_data returns whether a frame has side data of a type
 func AVUtil_frame_has_side_data(frame *AVFrame, t AVFrameSideDataType) bool {
 	return C.av_frame_get_side_data((*C.AVFrame)(frame), C.enum_AVFrameSideDataType(t)) != nil
@@ -427,6 +437,17 @@ func (ctx *AVFrame) Linesize(plane int) int {
 		return 0
 	}
 	return int(ctx.linesize[plane])
+}
+
+// Crop returns how many pixels at each side of a video frame aren't part of its picture
+func (ctx *AVFrame) Crop() (left, top, right, bottom int) {
+	return int(ctx.crop_left), int(ctx.crop_top), int(ctx.crop_right), int(ctx.crop_bottom)
+}
+
+// SetCrop sets how many pixels at each side of a video frame aren't part of its picture
+func (ctx *AVFrame) SetCrop(left, top, right, bottom int) {
+	ctx.crop_left, ctx.crop_top = C.size_t(left), C.size_t(top)
+	ctx.crop_right, ctx.crop_bottom = C.size_t(right), C.size_t(bottom)
 }
 
 // HWFramesContext returns the pool of frames which a frame on a device is from, or nil.

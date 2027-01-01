@@ -11,6 +11,8 @@ import (
 var (
 	Preferred = preferred
 	Missing   = missing
+
+	FramesError = framesError
 )
 
 // Describe returns what describe does, for lines which FFmpeg logged
