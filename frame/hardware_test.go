@@ -4,6 +4,7 @@ import (
 	"errors"
 	"image"
 	"testing"
+	"unsafe"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -231,5 +232,99 @@ func TestHardware_Image(t *testing.T) {
 				assertSame(t, want, images[i])
 			}
 		}
+	})
+}
+
+// What's left of a cropped frame has buffers of its own, which its rows and planes fit in
+func TestHardware_Crop_Buffers(t *testing.T) {
+	eachDevice(t, func(t *testing.T, device *hardware.Device) {
+		src := pattern(t, ff.AV_PIX_FMT_NV12, 320, 240)
+		up, err := src.Upload(device)
+		require.NoError(t, err)
+		defer up.Close()
+		up.SetCrop(202, 102, 0, 0)
+		down, err := up.Download()
+		require.NoError(t, err)
+		defer down.Close()
+		require.Equal(t, 118, down.Width())
+		require.Equal(t, 138, down.Height())
+		assert.Equal(t, int64(42), down.Pts())
+		assert.Equal(t, ff.AVCOL_SPC_BT709, down.Colorspace())
+		assert.Less(t, down.Linesize(0), src.Linesize(0))
+		for plane, rows := range []int{138, 69} {
+			data := down.Bytes(plane)
+			require.GreaterOrEqual(t, len(data), (rows-1)*down.Linesize(plane)+118)
+			assert.Zero(t, uintptr(unsafe.Pointer(&data[0]))%16, "aligned")
+			for y := range rows {
+				from := (y+102/(plane+1))*src.Linesize(plane) + 202
+				require.Equal(t, src.Bytes(plane)[from:][:118], data[y*down.Linesize(plane):][:118], "plane %d, row %d", plane, y)
+			}
+		}
+	})
+}
+
+// A device whose frames have a range as part of their format has that of the picture
+func TestHardware_ColorRange(t *testing.T) {
+	eachDevice(t, func(t *testing.T, device *hardware.Device) {
+		for _, color := range []ff.AVColorRange{ff.AVCOL_RANGE_MPEG, ff.AVCOL_RANGE_JPEG} {
+			src := pattern(t, ff.AV_PIX_FMT_NV12, 320, 240)
+			src.SetColorRange(color)
+			up, err := src.Upload(device)
+			require.NoError(t, err)
+			defer up.Close()
+			pool := ff.AVUtil_hwframe_ctx(up.HWFramesContext())
+			if device.Type() == hardware.VideoToolbox {
+				assert.Equal(t, color, pool.ColorRange())
+			} else {
+				assert.Equal(t, ff.AVCOL_RANGE_UNSPECIFIED, pool.ColorRange())
+			}
+			down, err := up.Download()
+			require.NoError(t, err)
+			defer down.Close()
+			assertPixels(t, src, down)
+			assert.Equal(t, color, down.ColorRange())
+
+			// A frame with no range goes to any, and the other range only where each has its own
+			src.SetColorRange(ff.AVCOL_RANGE_UNSPECIFIED)
+			again, err := src.UploadTo(up.HWFramesContext())
+			require.NoError(t, err)
+			require.NoError(t, again.Close())
+			src.SetColorRange(ff.AVCOL_RANGE_MPEG + ff.AVCOL_RANGE_JPEG - color)
+			if again, err = src.UploadTo(up.HWFramesContext()); device.Type() == hardware.VideoToolbox {
+				assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+			} else if assert.NoError(t, err) {
+				require.NoError(t, again.Close())
+			}
+		}
+	})
+}
+
+// FFmpeg's filter vflip gives frames whose rows go up in memory. Graphs turn them over, but
+// one which uses the bindings has them.
+func TestHardware_Flipped(t *testing.T) {
+	eachDevice(t, func(t *testing.T, device *hardware.Device) {
+		src, want := pattern(t, ff.AV_PIX_FMT_NV12, 320, 240), pattern(t, ff.AV_PIX_FMT_NV12, 320, 240)
+		// These are an AVFrame's first fields
+		fields := (*struct {
+			data     [8]unsafe.Pointer
+			linesize [8]int32
+		})(unsafe.Pointer(src.AVFrame))
+		for plane, rows := range []int{240, 120} {
+			stride := src.Linesize(plane)
+			for y := range rows {
+				copy(want.Bytes(plane)[y*stride:][:320], src.Bytes(plane)[(rows-1-y)*stride:][:320])
+			}
+			fields.data[plane] = unsafe.Add(fields.data[plane], (rows-1)*stride)
+			fields.linesize[plane] = int32(-stride)
+		}
+		require.Negative(t, src.Linesize(0))
+
+		up, err := src.Upload(device)
+		require.NoError(t, err)
+		defer up.Close()
+		down, err := up.Download()
+		require.NoError(t, err)
+		defer down.Close()
+		assertPixels(t, want, down)
 	})
 }

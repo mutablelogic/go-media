@@ -679,7 +679,7 @@ func (r *videoRescaler) process(src *frame.VideoFrame, fn func(*frame.VideoFrame
 	if src.IsHardware() {
 		memory, err := src.Download()
 		if err != nil {
-			return gomedia.ErrInternalError.Withf("resampler: can't copy %v from its device: %v", src.PixFmt(), err)
+			return gomedia.ErrInternalError.Withf("resampler: can't copy %v from its device: %w", src.PixFmt(), err)
 		}
 		defer memory.Close()
 		return r.process(memory, fn)

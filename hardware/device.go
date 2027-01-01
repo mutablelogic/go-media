@@ -49,6 +49,13 @@ type opts struct {
 	options [][2]string
 }
 
+// FramesOpt is an option for FramesContext
+type FramesOpt func(*framesOpts)
+
+type framesOpts struct {
+	color ff.AVColorRange
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // GLOBALS
 
@@ -89,6 +96,14 @@ func WithOption(key, value string) Opt {
 		}
 		o.options = append(o.options, [2]string{key, value})
 		return nil
+	}
+}
+
+// WithColorRange sets the color range of the frames' pixels, which is limited without it.
+// It's only needed for VideoToolbox, whose frames all have the same one.
+func WithColorRange(color ff.AVColorRange) FramesOpt {
+	return func(o *framesOpts) {
+		o.color = color
 	}
 }
 
@@ -197,7 +212,11 @@ func (d *Device) Context() *ff.AVBufferRef {
 // how many there are to start with, which for QSV, and some others, is the most which can
 // be used at once. The error is ErrNotImplemented when the device has no such frames, rather
 // than for something which may pass, such as having no memory left.
-func (d *Device) FramesContext(format ff.AVPixelFormat, width, height, frames int) (*ff.AVBufferRef, error) {
+func (d *Device) FramesContext(format ff.AVPixelFormat, width, height, frames int, opts ...FramesOpt) (*ff.AVBufferRef, error) {
+	var o framesOpts
+	for _, opt := range opts {
+		opt(&o)
+	}
 	if width <= 0 || height <= 0 || frames < 0 {
 		return nil, gomedia.ErrBadParameter.Withf("invalid size %dx%d, for %d frames", width, height, frames)
 	}
@@ -216,7 +235,7 @@ func (d *Device) FramesContext(format ff.AVPixelFormat, width, height, frames in
 	if formats := constraints.SoftwareFormats(); len(formats) > 0 && !slices.Contains(formats, format) {
 		return nil, gomedia.ErrNotImplemented.Withf("%v has no frames of %v, only %v", d.info.Type, format, formats)
 	}
-	pool, err := newPool(ref, constraints.Formats()[0], format, width, height, frames)
+	pool, err := newPool(ref, constraints.Formats()[0], format, o.color, width, height, frames)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v can't make %dx%d frames of %v: %w", framesError(err), d.info.Type, width, height, format, err)
 	}
@@ -346,7 +365,7 @@ func testFrames(device *ff.AVBufferRef) error {
 		format = formats[0]
 	}
 
-	pool, err := newPool(device, constraints.Formats()[0], format, testSize, testSize, testFrameCount)
+	pool, err := newPool(device, constraints.Formats()[0], format, ff.AVCOL_RANGE_UNSPECIFIED, testSize, testSize, testFrameCount)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errFrames, err)
 	}
@@ -363,7 +382,7 @@ func testFrames(device *ff.AVBufferRef) error {
 }
 
 // newPool returns a pool of frames of a size
-func newPool(device *ff.AVBufferRef, format, software ff.AVPixelFormat, width, height, frames int) (*ff.AVBufferRef, error) {
+func newPool(device *ff.AVBufferRef, format, software ff.AVPixelFormat, color ff.AVColorRange, width, height, frames int) (*ff.AVBufferRef, error) {
 	pool := ff.AVUtil_hwframe_ctx_alloc(device)
 	if pool == nil {
 		return nil, gomedia.ErrInternalError.With("no memory for frames")
@@ -373,7 +392,7 @@ func newPool(device *ff.AVBufferRef, format, software ff.AVPixelFormat, width, h
 	ctx.SetSoftwareFormat(software)
 	ctx.SetSize(width, height)
 	ctx.SetInitialPoolSize(frames)
-	if err := ff.AVUtil_hwframe_ctx_init(pool); err != nil {
+	if err := errors.Join(ctx.SetColorRange(color), ff.AVUtil_hwframe_ctx_init(pool)); err != nil {
 		ff.AVUtil_buffer_unref(pool)
 		return nil, err
 	}

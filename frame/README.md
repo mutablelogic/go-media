@@ -77,7 +77,8 @@ func roundTrip(f *frame.VideoFrame, device *hardware.Device) (*frame.VideoFrame,
 
 - A device only has frames of some formats, which are often just `nv12`, and `p010le` for 10-bit. `Upload` returns
   `ErrNotImplemented` for any other, so convert those first, with a graph's `format=nv12`
-- `Upload` makes a pool of one frame each time. For many, make a pool with the device's `FramesContext`, and use `UploadTo`
+- `Upload` makes a pool of one frame each time. For many, make a pool with the device's `FramesContext`, and use `UploadTo`.
+  VideoToolbox's frames all have one color range, which is limited unless the pool is made with `hardware.WithColorRange`
 - `Image` downloads the frame, and so does a writer when it encodes in software
 
 ## Samples

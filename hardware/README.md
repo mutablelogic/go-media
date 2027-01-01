@@ -74,4 +74,5 @@ Any decoder, filter or encoder which uses a device keeps it open, so `Close` can
 returns a reference to FFmpeg's device, for use with the
 [bindings](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/ffmpeg80). Release it with `AVUtil_buffer_unref`.
 
-`FramesContext` returns a pool of frames on the device, which [`UploadTo`](../frame/README.md#on-a-device) copies pictures to.
+`FramesContext` returns a pool of frames on the device, which [`UploadTo`](../frame/README.md#on-a-device) copies pictures to. For
+VideoToolbox, `WithColorRange(ff.AVCOL_RANGE_JPEG)` makes it one for full-range pictures.

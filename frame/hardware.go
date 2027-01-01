@@ -70,7 +70,7 @@ func (f *VideoFrame) Upload(device *hardware.Device) (*VideoFrame, error) {
 	} else if err := f.uploadable(); err != nil {
 		return nil, err
 	}
-	frames, err := device.FramesContext(f.PixFmt(), f.Width(), f.Height(), 1)
+	frames, err := device.FramesContext(f.PixFmt(), f.Width(), f.Height(), 1, hardware.WithColorRange(f.ColorRange()))
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +90,9 @@ func (f *VideoFrame) UploadTo(frames *ff.AVBufferRef) (*VideoFrame, error) {
 	} else if f.Width() > pool.Width() || f.Height() > pool.Height() {
 		return nil, gomedia.ErrBadParameter.Withf("the frame is %dx%d, which is larger than the device's %dx%d", f.Width(), f.Height(), pool.Width(), pool.Height())
 	}
+	if want, color := pool.ColorRange(), f.ColorRange(); want != ff.AVCOL_RANGE_UNSPECIFIED && color != ff.AVCOL_RANGE_UNSPECIFIED && color != want {
+		return nil, gomedia.ErrBadParameter.Withf("the frame's color range is %v, and the device's frames are %v", color, want)
+	}
 	formats, err := ff.AVUtil_hwframe_transfer_get_formats(frames, ff.AV_HWFRAME_TRANSFER_DIRECTION_TO)
 	if err != nil {
 		return nil, err
@@ -106,9 +109,10 @@ func (f *VideoFrame) UploadTo(frames *ff.AVBufferRef) (*VideoFrame, error) {
 		return nil, err
 	}
 
-	// FFmpeg needs the buffers of both to be the same size
+	// FFmpeg needs the buffers of both to be the same size, and some devices need the rows
+	// to go down, which they don't after the filter vflip
 	src := f
-	if f.Width() != pool.Width() || f.Height() != pool.Height() {
+	if f.Width() != pool.Width() || f.Height() != pool.Height() || f.flipped() {
 		if src, err = f.pad(pool.Width(), pool.Height()); err != nil {
 			dst.Close()
 			return nil, err
@@ -129,8 +133,18 @@ func (f *VideoFrame) UploadTo(frames *ff.AVBufferRef) (*VideoFrame, error) {
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 
-// pad returns a copy of a frame in memory whose buffers are larger, with the picture at
-// the top left
+// flipped returns whether the rows of any plane go up in memory
+func (f *VideoFrame) flipped() bool {
+	for plane := range ff.AVUtil_pix_fmt_count_planes(f.PixFmt()) {
+		if f.Linesize(plane) < 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// pad returns a copy of a frame in memory whose buffers are of another size, which is as
+// large or larger, with the picture at the top left
 func (f *VideoFrame) pad(width, height int) (*VideoFrame, error) {
 	dst, err := NewVideoFrame(f.Stream())
 	if err != nil {
@@ -148,7 +162,7 @@ func (f *VideoFrame) pad(width, height int) (*VideoFrame, error) {
 	}
 	dst.SetWidth(f.Width())
 	dst.SetHeight(f.Height())
-	if err := ff.AVUtil_frame_copy(dst.AVFrame, f.AVFrame); err != nil {
+	if err := errors.Join(ff.AVUtil_frame_copy(dst.AVFrame, f.AVFrame), ff.AVUtil_frame_copy_props(dst.AVFrame, f.AVFrame)); err != nil {
 		dst.Close()
 		return nil, err
 	}
@@ -223,10 +237,15 @@ func (f *VideoFrame) download(format ff.AVPixelFormat) (*VideoFrame, error) {
 		return nil, err
 	}
 
-	// A decoder can't take the left and top off a frame which is on a device
+	// A decoder can't take the left and top off a frame which is on a device. What's left
+	// then starts inside the buffers, so it's copied to others.
+	left, top, _, _ := dst.AVFrame.Crop()
 	if err := ff.AVUtil_frame_apply_cropping(dst.AVFrame); err != nil {
 		dst.Close()
 		return nil, err
+	} else if left == 0 && top == 0 {
+		return dst, nil
 	}
-	return dst, nil
+	defer dst.Close()
+	return dst.pad(dst.Width(), dst.Height())
 }

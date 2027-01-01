@@ -197,7 +197,7 @@ func testEncode(device *ff.AVBufferRef, codec *ff.AVCodec, format, software ff.A
 		return err
 	}
 	defer free()
-	pool, err := newPool(device, format, software, testSize, testSize, testFrameCount)
+	pool, err := newPool(device, format, software, ff.AVCOL_RANGE_UNSPECIFIED, testSize, testSize, testFrameCount)
 	if err != nil {
 		return err
 	}
