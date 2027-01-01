@@ -134,6 +134,8 @@ decoder, err := reader.NewDecoder(func(f frame.Frame) error {
   In memory they're usually `nv12`, or `p010le` for 10-bit, rather than software's `yuv420p`
 - A nil device is opened for each call of `Decode`. To seek often, open one first, and close it after the last
 - Whether a device can decode a stream depends on its profile, size and pixel format, and is found by trying
+- When a device gives no frames from the first 64 packets, or 64 MiB, and software can, it's in software from the
+  start of the stream. Other streams, such as the sound, aren't held back until then
 - A stream which changes to something the device can't decode may be an error: AV1 is, and the others carry on in software
 
 ## Packets

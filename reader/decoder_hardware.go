@@ -33,6 +33,7 @@ type accel struct {
 	info    hardware.Info
 	decoded bool           // Whether there's been a frame, after which it stays with its decoder
 	held    []*ff.AVPacket // Those sent until then, to decode in software if it fails
+	size    int            // Of the data in them
 }
 
 // decodedWith is what a stream is decoded with: a device, or software when there's a reason
@@ -44,9 +45,13 @@ type decodedWith struct {
 //////////////////////////////////////////////////////////////////////////////
 // GLOBALS
 
-// maxHeldPackets is the most packets which are held until a stream's first frame. It's
-// more than maxInvalidPackets, so none are lost when a device rejects that many.
-const maxHeldPackets = 300
+// The most packets, and bytes, which are held until a stream's first frame, when software
+// is tried. It's more packets than a decoder keeps back to put frames in order, which is
+// 16 frames, or twice as many fields, and about two seconds, as the other streams go on.
+const (
+	maxHeldPackets = 64
+	maxHeldBytes   = 64 << 20
+)
 
 // errClosed is when the device of WithHardware is closed
 var errClosed = gomedia.ErrBadParameter.With("the device is closed")
@@ -156,8 +161,10 @@ func (d *Decoder) openHardware(stream *ff.AVStream, devices *[]*hardware.Device)
 		ctx.SetExtraHWFrames(d.opts.extra)
 		return errors.Join(ctx.SetHWDeviceContext(ref), ctx.SetHWFormat(format, false))
 	})
-	if err != nil {
+	if errors.Is(err, gomedia.ErrBadParameter) || errors.Is(err, gomedia.ErrInternalError) {
 		return err
+	} else if err != nil {
+		return hardwareError(device.Info(), err)
 	}
 	d.codecs[index] = ctx
 	d.accel[index] = &accel{stream: stream, info: device.Info()}
@@ -194,23 +201,24 @@ func (d *Decoder) decodeHardware(a *accel, ctx *ff.AVCodecContext, stream int, p
 		a.release()
 		return err
 	}
-	if err == nil && (packet != nil || len(a.held) == 0) {
-		return nil
-	}
-
-	// It's the end when there's no error. There may be no frames to decode, such as when the
-	// codec's options skip them, so that alone isn't an error.
-	if err == nil && rejected {
-		err = ff.AVError(ff.AVERROR_INVALIDDATA)
+	if err == nil {
+		if packet != nil && len(a.held) < maxHeldPackets && a.size < maxHeldBytes {
+			return nil
+		}
+		// There may be no frames to decode, such as when the codec's options skip them, or
+		// before a keyframe. It's only the device which can't when software can.
+		if exists, failed := d.decodesInSoftware(a); failed != nil || !exists {
+			a.release()
+			return failed
+		} else if rejected || d.rejected(stream) {
+			err = ff.AVError(ff.AVERROR_INVALIDDATA)
+		}
 	}
 	reason := gomedia.ErrNotImplemented.Withf("%v decoded no frames", a.info.Type)
 	if err != nil {
 		reason = hardwareError(a.info, err)
 	}
 	if d.opts.required {
-		if err == nil {
-			return nil
-		}
 		return reason
 	}
 
@@ -229,14 +237,41 @@ func (d *Decoder) decodeHardware(a *accel, ctx *ff.AVCodecContext, stream int, p
 	delete(d.accel, stream)
 	d.Unlock()
 	for _, held := range a.held {
-		if err := d.decodeFrame(software, stream, held); err != nil {
+		if err := d.decode(stream, held); err != nil {
 			return err
 		}
 	}
 	if packet == nil {
-		return d.decodeFrame(software, stream, nil)
+		return d.decode(stream, nil)
 	}
 	return nil
+}
+
+// decodesInSoftware returns whether software decodes any frame from the packets held
+func (d *Decoder) decodesInSoftware(a *accel) (bool, error) {
+	if len(a.held) == 0 {
+		return false, nil
+	}
+	d.RLock()
+	ctx, err := d.openSoftware(a.stream)
+	d.RUnlock()
+	if err != nil {
+		return false, err
+	}
+	defer ff.AVCodec_free_context(ctx)
+	f := ff.AVUtil_frame_alloc()
+	if f == nil {
+		return false, gomedia.ErrInternalError.With("failed to allocate frame")
+	}
+	defer ff.AVUtil_frame_free(f)
+
+	// Then nil, for any it keeps back. Errors are for when it's decoded.
+	for _, packet := range append(slices.Clone(a.held), nil) {
+		if ff.AVCodec_send_packet(ctx, packet) == nil && ff.AVCodec_receive_frame(ctx, f) == nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // prepare notes what a frame was decoded with, and returns the frame to pass on, which
@@ -278,11 +313,8 @@ func (a *accel) hold(packet *ff.AVPacket) error {
 	if ref == nil {
 		return gomedia.ErrInternalError.With("failed to allocate packet")
 	}
-	if len(a.held) == maxHeldPackets {
-		ff.AVCodec_packet_free(a.held[0])
-		a.held = slices.Delete(a.held, 0, 1)
-	}
 	a.held = append(a.held, ref)
+	a.size += ref.Size()
 	return nil
 }
 
@@ -291,7 +323,7 @@ func (a *accel) release() {
 	for _, packet := range a.held {
 		ff.AVCodec_packet_free(packet)
 	}
-	a.held = nil
+	a.held, a.size = nil, 0
 }
 
 // hardwareError returns why a device couldn't decode a stream, which is ErrNotImplemented

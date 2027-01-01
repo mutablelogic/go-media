@@ -22,6 +22,7 @@ import (
 	"time"
 
 	// Packages
+	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	hardware "github.com/mutablelogic/go-media/hardware"
 	log "github.com/mutablelogic/go-media/log"
@@ -62,11 +63,14 @@ func run() error {
 	if *useHardware {
 		// It's opened once, as there's a decoder for each picture
 		device, err := hardware.Default()
-		if err != nil {
+		if errors.Is(err, gomedia.ErrNotFound) {
+			fmt.Fprintln(os.Stderr, "decoding in software:", err)
+		} else if err != nil {
 			return err
+		} else {
+			defer device.Close()
+			opts = append(opts, reader.WithHardware(device))
 		}
-		defer device.Close()
-		opts = append(opts, reader.WithHardware(device))
 	}
 	for at := time.Duration(0); at < r.Duration(); at += *every {
 		path := filepath.Join(flag.Arg(1), fmt.Sprintf("frame-%08.3fs.jpg", at.Seconds()))

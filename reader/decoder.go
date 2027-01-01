@@ -137,7 +137,9 @@ func (d *Decoder) open(input *ff.AVFormatContext) error {
 		if !d.include[index] {
 			continue
 		}
-		if d.opts.wants(index) && stream.CodecPar().CodecType() == ff.AVMEDIA_TYPE_VIDEO {
+		if d.opts.wants(index) && stream.CodecPar().CodecType() != ff.AVMEDIA_TYPE_VIDEO {
+			d.with[index] = decodedWith{reason: gomedia.ErrNotImplemented.Withf("stream %d isn't video", index)}
+		} else if d.opts.wants(index) {
 			err := d.openHardware(stream, &devices)
 			if err == nil {
 				continue

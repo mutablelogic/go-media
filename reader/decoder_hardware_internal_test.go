@@ -17,8 +17,8 @@ import (
 )
 
 // A stream which its device fails to decode is decoded in software instead, from its
-// first packet. A decoder without the codec's headers is in place of the device's, as it
-// rejects every packet.
+// first packet. In place of the device's decoder there's one without the codec's headers,
+// which rejects every packet, or one which skips every frame, without an error.
 func Test_DecoderHardware_Fallback(t *testing.T) {
 	r, err := Open(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
 	require.NoError(t, err)
@@ -26,28 +26,38 @@ func Test_DecoderHardware_Fallback(t *testing.T) {
 	stream, exists := r.BestStream(profile.Video)
 	require.True(t, exists)
 
-	decode := func(limit int, fails bool, opts ...DecoderOpt) (times []time.Duration, d *Decoder, err error) {
+	var options []string
+	var onFrame func(*Decoder)
+	decode := func(limit int, fails string, opts ...DecoderOpt) (times []time.Duration, d *Decoder, err error) {
 		t.Helper()
 		require.NoError(t, r.Seek(t.Context(), stream, 0))
 		d, err = NewDecoder(func(f frame.Frame) error {
 			at, _ := f.(*frame.VideoFrame).Time()
 			times = append(times, at)
+			if onFrame != nil {
+				onFrame(d)
+			}
 			return nil
 		}, opts...)
 		require.NoError(t, err)
-		require.NoError(t, d.Add(stream))
+		require.NoError(t, d.Add(stream, options...))
 		// Not with a real device
 		hardware := d.opts.hardware
 		d.opts.hardware = false
 		require.NoError(t, d.open(r.input))
 		defer d.close()
 		d.opts.hardware = hardware
-		if fails {
+		if fails != "" {
 			s := r.input.Stream(stream)
 			extra := s.CodecPar().ExtraData()
-			require.NoError(t, s.CodecPar().SetExtraData(nil))
+			if fails == "rejects" {
+				require.NoError(t, s.CodecPar().SetExtraData(nil))
+			} else {
+				d.options[stream] = []string{"skip_frame=all"}
+			}
 			ctx, err := d.openSoftware(s)
 			require.NoError(t, s.CodecPar().SetExtraData(extra))
+			d.options[stream] = options
 			require.NoError(t, err)
 			ff.AVCodec_free_context(d.codecs[stream])
 			d.codecs[stream], d.accel[stream] = ctx, &accel{stream: s}
@@ -67,20 +77,68 @@ func Test_DecoderHardware_Fallback(t *testing.T) {
 		return times, d, d.flush()
 	}
 
-	// Fewer than the packets which are rejected before it fails, and more
-	for _, limit := range []int{maxInvalidPackets / 2, maxInvalidPackets + 20} {
-		want, _, err := decode(limit, false)
+	// Fewer than the packets which are held, and more
+	for _, limit := range []int{maxHeldPackets / 2, maxHeldPackets + 60} {
+		want, _, err := decode(limit, "")
 		require.NoError(t, err)
 		require.Greater(t, len(want), limit/2)
-		got, d, err := decode(limit, true, WithHardware(nil))
-		require.NoError(t, err)
-		assert.Equal(t, want, got)
-		_, err = d.Hardware(stream)
-		assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
+		for _, fails := range []string{"rejects", "skips"} {
+			got, d, err := decode(limit, fails, WithHardware(nil))
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			_, reason := d.Hardware(stream)
+			assert.ErrorIs(t, reason, gomedia.ErrNotImplemented)
+			assert.Equal(t, fails == "rejects", errors.Is(reason, ff.AVError(ff.AVERROR_INVALIDDATA)), reason)
 
-		got, _, err = decode(limit, true, WithHardware(nil), WithRequired())
-		assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
-		assert.True(t, errors.Is(err, ff.AVError(ff.AVERROR_INVALIDDATA)), err)
+			got, _, err = decode(limit, fails, WithHardware(nil), WithRequired())
+			assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
+			assert.Empty(t, got)
+		}
+
+		// A stream is removed while the packets which were held are decoded
+		onFrame = func(d *Decoder) { d.Remove(stream) }
+		got, _, err := decode(limit, "rejects", WithHardware(nil))
+		onFrame = nil
+		require.NoError(t, err)
+		assert.Less(t, len(got), 3)
+
+		// There are no frames when the options skip them, which isn't the device failing
+		options = []string{"skip_frame=all"}
+		got, d, err := decode(limit, "skips", WithHardware(nil), WithRequired())
+		options = nil
+		require.NoError(t, err)
 		assert.Empty(t, got)
+		_, reason := d.Hardware(stream)
+		assert.ErrorIs(t, reason, gomedia.ErrNotFound)
 	}
+}
+
+// Sound and subtitles aren't decoded on a device, and the decoder says so
+func Test_DecoderHardware_Audio(t *testing.T) {
+	r, err := Open(t.Context(), filepath.Join("..", "etc", "test", "sample.mp4"))
+	require.NoError(t, err)
+	defer r.Close()
+	stream, exists := r.BestStream(profile.Audio)
+	require.True(t, exists)
+	d, err := NewDecoder(func(frame.Frame) error { return io.EOF }, WithHardware(nil), WithRequired())
+	require.NoError(t, err)
+	require.NoError(t, d.Add(stream))
+	require.NoError(t, r.Decode(t.Context(), nil, d))
+	_, err = d.Hardware(stream)
+	assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
+}
+
+// Packets are held up to a size, as well as a number
+func Test_DecoderHardware_Held(t *testing.T) {
+	packet := ff.AVCodec_packet_alloc()
+	defer ff.AVCodec_packet_free(packet)
+	require.NoError(t, ff.AVCodec_packet_from_data(packet, make([]byte, 1000)))
+	var a accel
+	for range 3 {
+		require.NoError(t, a.hold(packet))
+	}
+	assert.Equal(t, 3000, a.size)
+	a.release()
+	assert.Zero(t, a.size)
+	assert.Empty(t, a.held)
 }
