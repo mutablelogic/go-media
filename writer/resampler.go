@@ -666,6 +666,16 @@ func (r *videoRescaler) process(src *frame.VideoFrame, fn func(*frame.VideoFrame
 		return fn(src)
 	}
 
+	// swscale only reads frames in memory
+	if src.IsHardware() {
+		memory, err := src.Download()
+		if err != nil {
+			return gomedia.ErrInternalError.Withf("resampler: can't copy %v from its device: %v", src.PixFmt(), err)
+		}
+		defer memory.Close()
+		return r.process(memory, fn)
+	}
+
 	color := colorOf(src)
 	if r.ctx == nil || r.srcFmt != src.PixFmt() || r.srcW != src.Width() || r.srcH != src.Height() || r.srcColor != color {
 		if r.ctx != nil {

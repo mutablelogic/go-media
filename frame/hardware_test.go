@@ -1,0 +1,208 @@
+package frame_test
+
+import (
+	"image"
+	"testing"
+
+	// Packages
+	gomedia "github.com/mutablelogic/go-media"
+	frame "github.com/mutablelogic/go-media/frame"
+	hardware "github.com/mutablelogic/go-media/hardware"
+	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
+	assert "github.com/stretchr/testify/assert"
+	require "github.com/stretchr/testify/require"
+)
+
+// eachDevice runs a test with each device there is here
+func eachDevice(t *testing.T, fn func(*testing.T, *hardware.Device)) {
+	t.Helper()
+	devices := hardware.Devices()
+	if len(devices) == 0 {
+		t.Skip("there's no device here")
+	}
+	for _, info := range devices {
+		t.Run(info.Type.String()+info.Device, func(t *testing.T) {
+			device, err := hardware.Open(info.Type, info.Device)
+			require.NoError(t, err)
+			defer device.Close()
+			fn(t, device)
+		})
+	}
+}
+
+// pattern returns a frame whose samples each depend on where they are
+func pattern(t *testing.T, format ff.AVPixelFormat, width, height int) *frame.VideoFrame {
+	t.Helper()
+	f, err := frame.NewVideoFrame(3)
+	require.NoError(t, err)
+	t.Cleanup(func() { f.Close() })
+	f.SetPixFmt(format)
+	f.SetWidth(width)
+	f.SetHeight(height)
+	f.SetPts(42)
+	f.SetTimeBase(ff.AVUtil_rational(1, 25))
+	f.SetSampleAspectRatio(ff.AVUtil_rational(4, 3))
+	f.SetColorspace(ff.AVCOL_SPC_BT709)
+	f.SetColorRange(ff.AVCOL_RANGE_MPEG)
+	require.NoError(t, f.AllocateBuffers())
+	for plane := range ff.AVUtil_pix_fmt_count_planes(format) {
+		data, stride := f.Bytes(plane), f.Linesize(plane)
+		for i := range data {
+			data[i] = uint8(16 + (i%stride*3+i/stride*7+plane*50)%200)
+		}
+	}
+	return f
+}
+
+// assertPixels checks that two frames have the same pixels, whatever their strides
+func assertPixels(t *testing.T, want, got *frame.VideoFrame) {
+	t.Helper()
+	require.Equal(t, want.PixFmt(), got.PixFmt())
+	require.Equal(t, want.Width(), got.Width())
+	require.Equal(t, want.Height(), got.Height())
+	// NV12's and YUV420P's rows are as wide as the picture, or half of it
+	for plane := range ff.AVUtil_pix_fmt_count_planes(want.PixFmt()) {
+		width := want.Width()
+		if plane > 0 && want.PixFmt() == ff.AV_PIX_FMT_YUV420P {
+			width /= 2
+		}
+		a, b := want.Bytes(plane), got.Bytes(plane)
+		require.NotEmpty(t, b)
+		for y := range len(a) / want.Linesize(plane) {
+			require.Equal(t, a[y*want.Linesize(plane):][:width], b[y*got.Linesize(plane):][:width], "plane %d, row %d", plane, y)
+		}
+	}
+}
+
+func TestHardware_Memory(t *testing.T) {
+	f := pattern(t, ff.AV_PIX_FMT_YUV420P, 64, 32)
+	assert.False(t, f.IsHardware())
+	assert.Equal(t, "none", f.HardwareType().String())
+	assert.Equal(t, ff.AV_PIX_FMT_YUV420P, f.SoftwareFormat())
+
+	// It's another reference to the pixels, which are there when this one is closed
+	for _, download := range []func() (*frame.VideoFrame, error){
+		f.Download,
+		func() (*frame.VideoFrame, error) { return f.DownloadAs(ff.AV_PIX_FMT_YUV420P) },
+	} {
+		got, err := download()
+		require.NoError(t, err)
+		assertPixels(t, f, got)
+		assert.Equal(t, 3, got.Stream())
+		assert.Equal(t, int64(42), got.Pts())
+		require.NoError(t, got.Close())
+	}
+	_, err := f.DownloadAs(ff.AV_PIX_FMT_NV12)
+	assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
+	_, err = f.DownloadAs(ff.AV_PIX_FMT_NONE)
+	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+	_, err = f.Upload(nil)
+	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+	_, err = f.UploadTo(nil)
+	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+
+	empty, err := frame.NewVideoFrame(0)
+	require.NoError(t, err)
+	_, err = empty.Download()
+	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+	require.NoError(t, empty.Close())
+	assert.False(t, empty.IsHardware(), "closed")
+	assert.Equal(t, ff.AV_PIX_FMT_NONE, empty.SoftwareFormat())
+	_, err = empty.Download()
+	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+}
+
+func TestHardware_Upload(t *testing.T) {
+	eachDevice(t, func(t *testing.T, device *hardware.Device) {
+		src := pattern(t, ff.AV_PIX_FMT_NV12, 320, 240)
+		up, err := src.Upload(device)
+		require.NoError(t, err)
+		defer up.Close()
+		assert.True(t, up.IsHardware())
+		assert.Equal(t, device.Type(), up.HardwareType())
+		assert.Equal(t, ff.AV_PIX_FMT_NV12, up.SoftwareFormat())
+		assert.NotEqual(t, ff.AV_PIX_FMT_NV12, up.PixFmt())
+		assert.Empty(t, up.Bytes(0))
+		_, err = up.Upload(device)
+		assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+
+		// The frame keeps the device open
+		require.NoError(t, device.Close())
+		_, err = src.Upload(device)
+		assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+		down, err := up.Download()
+		require.NoError(t, err)
+		defer down.Close()
+		assertPixels(t, src, down)
+		for _, f := range []*frame.VideoFrame{up, down} {
+			assert.Equal(t, 3, f.Stream())
+			assert.Equal(t, int64(42), f.Pts())
+			assert.Equal(t, ff.AVUtil_rational(1, 25), f.TimeBase())
+			assert.Equal(t, ff.AVUtil_rational(4, 3), f.SampleAspectRatio())
+			assert.Equal(t, ff.AVCOL_SPC_BT709, f.Colorspace())
+			assert.Equal(t, ff.AVCOL_RANGE_MPEG, f.ColorRange())
+		}
+		as, err := up.DownloadAs(ff.AV_PIX_FMT_NV12)
+		require.NoError(t, err)
+		assertPixels(t, src, as)
+		require.NoError(t, as.Close())
+		_, err = up.DownloadAs(ff.AV_PIX_FMT_PAL8)
+		assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
+	})
+}
+
+// One pool has frames for more than one picture, which may be smaller than it
+func TestHardware_UploadTo(t *testing.T) {
+	eachDevice(t, func(t *testing.T, device *hardware.Device) {
+		_, err := device.FramesContext(ff.AV_PIX_FMT_PAL8, 320, 240, 2)
+		assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
+		_, err = device.FramesContext(ff.AV_PIX_FMT_NV12, 0, 240, 2)
+		assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+
+		pool, err := device.FramesContext(ff.AV_PIX_FMT_NV12, 320, 240, 2)
+		require.NoError(t, err)
+		defer ff.AVUtil_buffer_unref(pool)
+		for _, size := range [][2]int{{320, 240}, {256, 128}, {320, 240}} {
+			src := pattern(t, ff.AV_PIX_FMT_NV12, size[0], size[1])
+			up, err := src.UploadTo(pool)
+			require.NoError(t, err)
+			down, err := up.Download()
+			require.NoError(t, err)
+			assertPixels(t, src, down)
+			require.NoError(t, up.Close())
+			require.NoError(t, down.Close())
+		}
+		_, err = pattern(t, ff.AV_PIX_FMT_NV12, 640, 240).UploadTo(pool)
+		assert.ErrorIs(t, err, gomedia.ErrBadParameter)
+		_, err = pattern(t, ff.AV_PIX_FMT_RGB24, 320, 240).UploadTo(pool)
+		assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
+	})
+}
+
+// An image of a frame on a device is that of the same frame in memory
+func TestHardware_Image(t *testing.T) {
+	eachDevice(t, func(t *testing.T, device *hardware.Device) {
+		for _, format := range []ff.AVPixelFormat{ff.AV_PIX_FMT_NV12, ff.AV_PIX_FMT_YUV420P} {
+			src := pattern(t, format, 320, 240)
+			up, err := src.Upload(device)
+			if format != ff.AV_PIX_FMT_NV12 && err != nil {
+				require.ErrorIs(t, err, gomedia.ErrNotImplemented)
+				continue
+			}
+			require.NoError(t, err)
+			var images []image.Image
+			for _, opts := range [][]frame.ImageOpt{nil, {frame.WithRGB()}, {frame.WithSquarePixels()}, {frame.WithRGB(), frame.WithImageSize(100, 0)}} {
+				img, err := up.Image(opts...)
+				require.NoError(t, err)
+				images = append(images, img)
+			}
+			require.NoError(t, up.Close())
+			for i, opts := range [][]frame.ImageOpt{nil, {frame.WithRGB()}, {frame.WithSquarePixels()}, {frame.WithRGB(), frame.WithImageSize(100, 0)}} {
+				want, err := src.Image(opts...)
+				require.NoError(t, err)
+				assert.IsType(t, want, images[i])
+				assertSame(t, want, images[i])
+			}
+		}
+	})
+}

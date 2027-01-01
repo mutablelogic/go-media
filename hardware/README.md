@@ -73,3 +73,5 @@ and Motion JPEG isn't found. Each is the first frame of FFmpeg's `testsrc`, 256 
 Any decoder, filter or encoder which uses a device keeps it open, so `Close` can be called before they're closed. `Context`
 returns a reference to FFmpeg's device, for use with the
 [bindings](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/ffmpeg80). Release it with `AVUtil_buffer_unref`.
+
+`FramesContext` returns a pool of frames on the device, which [`UploadTo`](../frame/README.md#on-a-device) copies pictures to.

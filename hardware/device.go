@@ -59,6 +59,9 @@ const (
 	// testSize is the width and height of the frames which are used to test a device,
 	// which is that of the samples. Some can't encode or decode smaller ones.
 	testSize = 256
+
+	// testFrameCount is how many there are, as some types need a fixed number
+	testFrameCount = 4
 )
 
 // errFrames is when a device opens, but has no frames
@@ -188,6 +191,37 @@ func (d *Device) Context() *ff.AVBufferRef {
 	return ff.AVUtil_buffer_ref(d.ref)
 }
 
+// FramesContext returns a pool of frames on the device, whose pixels have a format, such
+// as AV_PIX_FMT_NV12, and a size. The caller releases it with AVUtil_buffer_unref, and
+// any frame from it keeps it, and the device, until it's closed. The number of frames is
+// how many there are to start with, which for QSV, and some others, is the most which can
+// be used at once.
+func (d *Device) FramesContext(format ff.AVPixelFormat, width, height, frames int) (*ff.AVBufferRef, error) {
+	if width <= 0 || height <= 0 || frames < 0 {
+		return nil, gomedia.ErrBadParameter.Withf("invalid size %dx%d, for %d frames", width, height, frames)
+	}
+	ref := d.Context()
+	if ref == nil {
+		return nil, gomedia.ErrBadParameter.With("the device is closed")
+	}
+	defer ff.AVUtil_buffer_unref(ref)
+
+	constraints := ff.AVUtil_hwdevice_get_hwframe_constraints(ref)
+	if constraints == nil || len(constraints.Formats()) == 0 {
+		ff.AVUtil_hwframe_constraints_free(constraints)
+		return nil, gomedia.ErrNotImplemented.Withf("FFmpeg can't make frames for %v", d.info.Type)
+	}
+	defer ff.AVUtil_hwframe_constraints_free(constraints)
+	if formats := constraints.SoftwareFormats(); len(formats) > 0 && !slices.Contains(formats, format) {
+		return nil, gomedia.ErrNotImplemented.Withf("%v has no frames of %v, only %v", d.info.Type, format, formats)
+	}
+	pool, err := newPool(ref, constraints.Formats()[0], format, width, height, frames)
+	if err != nil {
+		return nil, gomedia.ErrNotImplemented.Withf("%v can't make %dx%d frames of %v: %v", d.info.Type, width, height, format, err)
+	}
+	return pool, nil
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // PUBLIC FUNCTIONS
 
@@ -311,7 +345,7 @@ func testFrames(device *ff.AVBufferRef) error {
 		format = formats[0]
 	}
 
-	pool, err := newPool(device, constraints.Formats()[0], format)
+	pool, err := newPool(device, constraints.Formats()[0], format, testSize, testSize, testFrameCount)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errFrames, err)
 	}
@@ -327,8 +361,8 @@ func testFrames(device *ff.AVBufferRef) error {
 	return nil
 }
 
-// newPool returns a pool of frames of the test size
-func newPool(device *ff.AVBufferRef, format, software ff.AVPixelFormat) (*ff.AVBufferRef, error) {
+// newPool returns a pool of frames of a size
+func newPool(device *ff.AVBufferRef, format, software ff.AVPixelFormat, width, height, frames int) (*ff.AVBufferRef, error) {
 	pool := ff.AVUtil_hwframe_ctx_alloc(device)
 	if pool == nil {
 		return nil, gomedia.ErrInternalError.With("no memory for frames")
@@ -336,8 +370,8 @@ func newPool(device *ff.AVBufferRef, format, software ff.AVPixelFormat) (*ff.AVB
 	ctx := ff.AVUtil_hwframe_ctx(pool)
 	ctx.SetFormat(format)
 	ctx.SetSoftwareFormat(software)
-	ctx.SetSize(testSize, testSize)
-	ctx.SetInitialPoolSize(4) // Some types need a fixed number
+	ctx.SetSize(width, height)
+	ctx.SetInitialPoolSize(frames)
 	if err := ff.AVUtil_hwframe_ctx_init(pool); err != nil {
 		ff.AVUtil_buffer_unref(pool)
 		return nil, err
