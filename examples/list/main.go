@@ -1,7 +1,7 @@
-// list prints the codecs, formats, filters or devices which FFmpeg has, or the
-// options of one codec, format or filter as JSON.
+// list prints the codecs, formats, filters or devices which FFmpeg has, the hardware
+// it can use, or the options of one codec, format or filter as JSON.
 //
-//	list codecs|formats|filters|devices
+//	list codecs|formats|filters|devices|hardware
 //	list codecs|formats|filters <name>
 package main
 
@@ -10,13 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	// Packages
 	graph "github.com/mutablelogic/go-media/graph"
+	hardware "github.com/mutablelogic/go-media/hardware"
 	profile "github.com/mutablelogic/go-media/profile"
 )
 
-var errUsage = errors.New("usage: list codecs|formats|filters|devices [<name>]")
+var errUsage = errors.New("usage: list codecs|formats|filters|devices|hardware [<name>]")
 
 func main() {
 	if err := run(); err != nil {
@@ -62,8 +64,36 @@ func list(kind string) error {
 		for _, d := range profile.ListDevices(profile.DeviceListRequest{}) {
 			fmt.Printf("%-14s %d %v %s\n", d.Format, d.Index, d.MediaTypes, d.Description)
 		}
+	case "hardware":
+		for _, info := range hardware.Devices() {
+			if err := listHardware(info); err != nil {
+				return err
+			}
+		}
 	default:
 		return errUsage
+	}
+	return nil
+}
+
+// listHardware prints a device, and the decoders and encoders which work with it
+func listHardware(info hardware.Info) error {
+	device, err := hardware.Open(info.Type, info.Device)
+	if err != nil {
+		return err
+	}
+	defer device.Close()
+	name := strings.Join(strings.Fields(fmt.Sprint(info.Type, " ", info.Device, " ", info.Description)), " ")
+	if info.Software {
+		name += " (software)"
+	}
+	fmt.Println(name)
+	for _, c := range device.Codecs() {
+		use := "decoder"
+		if c.Encoder {
+			use = "encoder"
+		}
+		fmt.Printf("  %-20s %-8s %s\n", c.Name, use, strings.Join(c.Formats, " "))
 	}
 	return nil
 }

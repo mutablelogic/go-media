@@ -162,13 +162,14 @@ Those which write video use `libx264` too. `burn-subtitles` needs FFmpeg built w
 
 | Example | What it does |
 | --- | --- |
-| [list](list/main.go) | Lists codecs, formats, filters and devices, and their options |
+| [list](list/main.go) | Lists codecs, formats, filters and devices, and their options, and the GPUs there are |
 | [fingerprint](fingerprint/main.go) | Prints a recording's Chromaprint fingerprint |
 | [record](record/main.go) | Records a camera and microphone until Ctrl-C |
 
 ```bash
 list devices
 list filters scale
+list hardware
 fingerprint etc/test/sample.mp3
 record camera.mp4 avfoundation 0:0                    # macOS
 record camera.mp4 v4l2 /dev/video0 alsa default       # Linux

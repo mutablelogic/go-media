@@ -588,6 +588,7 @@ func Test_List(t *testing.T) {
 	assert.Contains(t, run(t, "list", "formats"), "matroska")
 	assert.Contains(t, run(t, "list", "filters"), "scale")
 	run(t, "list", "devices")
+	run(t, "list", "hardware")
 	for _, args := range [][]string{{"codecs", "aac"}, {"formats", "mp4"}, {"filters", "scale"}} {
 		var got struct {
 			Name string `json:"name"`
