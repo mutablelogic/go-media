@@ -7,7 +7,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 
 	// Packages
@@ -45,9 +44,6 @@ var encodeFormats = []ff.AVPixelFormat{
 // with Mesa's software driver, which would end the program.
 var skipped = []string{"prores_ks_vulkan"}
 
-// codecs has a *codecOnce for each device which has been asked, by its key
-var codecs sync.Map
-
 ////////////////////////////////////////////////////////////////////////////////
 // STRINGIFY
 
@@ -60,7 +56,8 @@ func (c Codec) String() string {
 
 // Codecs returns the decoders and encoders which work with the device, found by decoding
 // and encoding a picture with each. That can take a few seconds the first time, and is
-// remembered for the process. It returns nil once the device is closed.
+// remembered until the device is closed, so a codec which was only busy is found when it's
+// opened again. It returns nil once the device is closed.
 //
 // The pictures are H.264, HEVC, AV1, VP8, VP9, MPEG-2, MPEG-4 and Motion JPEG, so a
 // decoder of anything else isn't found, and nor is prores_ks_vulkan, which can crash.
@@ -74,12 +71,10 @@ func (d *Device) Codecs() []Codec {
 	}
 	defer ff.AVUtil_buffer_unref(ref)
 
-	value, _ := codecs.LoadOrStore(d.key, &codecOnce{})
-	once := value.(*codecOnce)
-	once.Do(func() {
-		once.result = findCodecs(ref, ff.AVHWDeviceType(d.info.Type))
+	d.once.Do(func() {
+		d.codecs = findCodecs(ref, ff.AVHWDeviceType(d.info.Type))
 	})
-	result := slices.Clone(once.result)
+	result := slices.Clone(d.codecs)
 	for i := range result {
 		result[i].Formats = slices.Clone(result[i].Formats)
 	}
@@ -88,12 +83,6 @@ func (d *Device) Codecs() []Codec {
 
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
-
-// codecOnce is a device's codecs, which are found once
-type codecOnce struct {
-	sync.Once
-	result []Codec
-}
 
 // findCodecs returns the codecs which work with a device
 func findCodecs(device *ff.AVBufferRef, t ff.AVHWDeviceType) []Codec {

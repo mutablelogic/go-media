@@ -83,7 +83,11 @@ func listHardware(info hardware.Info) error {
 		return err
 	}
 	defer device.Close()
-	fmt.Println(strings.Join(strings.Fields(fmt.Sprint(info.Type, " ", info.Device, " ", info.Description)), " "))
+	name := strings.Join(strings.Fields(fmt.Sprint(info.Type, " ", info.Device, " ", info.Description)), " ")
+	if info.Software {
+		name += " (software)"
+	}
+	fmt.Println(name)
 	for _, c := range device.Codecs() {
 		use := "decoder"
 		if c.Encoder {

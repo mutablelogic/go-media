@@ -2,6 +2,7 @@ package hardware_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"runtime"
 	"strings"
@@ -90,6 +91,52 @@ func TestMissing(t *testing.T) {
 	assert.False(t, hardware.Missing(hardware.Info{Type: hardware.D3D11VA, Device: "3", Description: "A GPU"}))
 	assert.False(t, hardware.Missing(hardware.Info{Type: hardware.D3D12VA, Device: "0"}))
 	assert.False(t, hardware.Missing(hardware.Info{Type: hardware.CUDA, Device: "3"}))
+}
+
+// A device which can't be used doesn't hide those after it
+func TestSearch(t *testing.T) {
+	gpu := func(typ hardware.Type, index string) hardware.Info {
+		return hardware.Info{Type: typ, Device: index, Description: "GPU " + index}
+	}
+	software := hardware.Info{Type: hardware.Vulkan, Device: "0", Description: "llvmpipe", Software: true}
+	cuda, vulkan := []hardware.Type{hardware.CUDA}, []hardware.Type{hardware.CUDA, hardware.Vulkan}
+
+	devices := []hardware.Info{gpu(hardware.CUDA, "1"), gpu(hardware.CUDA, "3")}
+	assert.Equal(t, devices, hardware.List(cuda, devices...))
+	got, err := hardware.First(cuda, devices...)
+	require.NoError(t, err)
+	assert.Equal(t, devices[0], got)
+
+	// Software is listed, but isn't the default
+	devices = []hardware.Info{software, gpu(hardware.Vulkan, "1")}
+	assert.Equal(t, devices, hardware.List(vulkan, devices...))
+	got, err = hardware.First(vulkan, devices...)
+	require.NoError(t, err)
+	assert.Equal(t, devices[1], got)
+
+	// There's one reason for each type
+	_, err = hardware.First(vulkan, software)
+	require.ErrorIs(t, err, gomedia.ErrNotFound)
+	assert.Equal(t, gomedia.ErrNotFound.Error()+`: no cuda device "0"; vulkan only has llvmpipe, which uses the CPU`, err.Error())
+	_, err = hardware.First(nil)
+	assert.ErrorIs(t, err, gomedia.ErrNotFound)
+
+	// Direct3D's default device again, for an index there isn't
+	devices = []hardware.Info{gpu(hardware.D3D12VA, "0"), {Type: hardware.D3D12VA, Device: "1"}, {Type: hardware.D3D12VA, Device: "2"}}
+	assert.Equal(t, devices[:1], hardware.List([]hardware.Type{hardware.D3D12VA}, devices...))
+}
+
+// The reason is what FFmpeg logged as an error, or else the last it logged
+func TestOpenError(t *testing.T) {
+	line := func(level ff.AVLog, text string) ff.AVLogLine {
+		return ff.AVLogLine{Level: level, Message: text + ".\n"}
+	}
+	info, external := hardware.Info{Type: hardware.VAAPI}, errors.New("external")
+	verbose := []ff.AVLogLine{line(ff.AV_LOG_VERBOSE, "Next"), line(ff.AV_LOG_VERBOSE, "No render device"), line(ff.AV_LOG_VERBOSE, "No display")}
+	prefix := gomedia.ErrNotFound.Error() + ": no vaapi device: "
+	assert.EqualError(t, hardware.OpenError(info, external), prefix+"external")
+	assert.EqualError(t, hardware.OpenError(info, external, verbose...), prefix+"No render device, No display")
+	assert.EqualError(t, hardware.OpenError(info, external, append(verbose, line(ff.AV_LOG_ERROR, "Failed"))...), prefix+"Failed")
 }
 
 func TestOpenErrors(t *testing.T) {

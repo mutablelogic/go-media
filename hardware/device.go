@@ -5,6 +5,7 @@ package hardware
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -33,10 +34,12 @@ type Info struct {
 // Device is an open device. It's safe to use from more than one goroutine.
 type Device struct {
 	info Info
-	key  string // What it was opened with, for what it can do to be remembered
 
 	mu  sync.Mutex
 	ref *ff.AVBufferRef
+
+	once   sync.Once
+	codecs []Codec // What Codecs found
 }
 
 // Opt is an option for Open
@@ -110,10 +113,7 @@ func Open(t Type, device string, opt ...Opt) (*Device, error) {
 	}
 
 	// FFmpeg only says why it can't, and which device it is, in what it logs
-	d := &Device{
-		info: Info{Type: t, Device: device},
-		key:  fmt.Sprintf("%v %q %q", t, device, o.options),
-	}
+	d := &Device{info: Info{Type: t, Device: device}}
 	var err error
 	lines := ff.AVUtil_log_capture_only(ff.AV_LOG_VERBOSE, func() {
 		if d.ref, err = ff.AVUtil_hwdevice_ctx_create(ff.AVHWDeviceType(t), device, dict); err == nil {
@@ -133,27 +133,10 @@ func Open(t Type, device string, opt ...Opt) (*Device, error) {
 // other things than video. The error is ErrNotFound when there's none, and says why for
 // each type.
 func Default() (*Device, error) {
-	var reasons []string
 	built := Types()
-	for _, t := range preferred(runtime.GOOS) {
-		if !slices.Contains(built, t) {
-			continue
-		}
-		device, err := Open(t, "")
-		switch {
-		case err != nil:
-			reasons = append(reasons, strings.TrimPrefix(err.Error(), gomedia.ErrNotFound.Error()+": "))
-		case device.info.Software:
-			reasons = append(reasons, fmt.Sprintf("%v only has %v, which uses the CPU", t, device.info.Description))
-			device.Close()
-		default:
-			return device, nil
-		}
-	}
-	if len(reasons) == 0 {
-		return nil, gomedia.ErrNotFound.With("FFmpeg isn't built with any type of device for this platform")
-	}
-	return nil, gomedia.ErrNotFound.With(strings.Join(reasons, "; "))
+	return first(slices.DeleteFunc(preferred(runtime.GOOS), func(t Type) bool {
+		return !slices.Contains(built, t)
+	}), Open)
 }
 
 // Close releases the device. Any decoder, filter, encoder or frame which uses it keeps
@@ -205,31 +188,73 @@ func (d *Device) Context() *ff.AVBufferRef {
 // Devices returns the devices which can be used, in the order of Types. It opens each to
 // find out, so it can take a second or more. A GPU is there once for each type it has.
 func Devices() []Info {
+	return list(Types(), Open)
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// PRIVATE METHODS
+
+// openFunc is Open, or what a test has in place of it
+type openFunc func(Type, string, ...Opt) (*Device, error)
+
+// first returns the first device of some types which can be used and isn't software
+func first(t []Type, open openFunc) (*Device, error) {
+	var reasons []string
+	for _, t := range t {
+		// The first reason is the best, as most of the others are for an index which there isn't
+		var reason string
+		for device, err := range openEach(t, open) {
+			var why string
+			if err != nil {
+				why = strings.TrimPrefix(err.Error(), gomedia.ErrNotFound.Error()+": ")
+			} else if device.info.Software {
+				why = fmt.Sprintf("%v only has %v, which uses the CPU", t, device.info.Description)
+				device.Close()
+			} else {
+				return device, nil
+			}
+			if reason == "" {
+				reason = why
+			}
+		}
+		reasons = append(reasons, reason)
+	}
+	if len(reasons) == 0 {
+		return nil, gomedia.ErrNotFound.With("FFmpeg isn't built with any type of device for this platform")
+	}
+	return nil, gomedia.ErrNotFound.With(strings.Join(reasons, "; "))
+}
+
+// list returns the devices of some types which can be used
+func list(t []Type, open openFunc) []Info {
 	var result []Info
-	for _, t := range Types() {
-		for _, name := range candidates(t) {
-			device, err := Open(t, name)
-			if errors.Is(err, errFrames) {
-				continue
-			} else if err != nil {
-				if indexed(t) {
-					break
-				}
-				continue
+	for _, t := range t {
+		for device, err := range openEach(t, open) {
+			if err == nil {
+				result = append(result, device.Info())
+				device.Close()
 			}
-			info := device.Info()
-			device.Close()
-			if missing(info) {
-				break
-			}
-			result = append(result, info)
 		}
 	}
 	return result
 }
 
-////////////////////////////////////////////////////////////////////////////////
-// PRIVATE METHODS
+// openEach opens each device a type may have, or returns why it can't. One which can't be
+// used may be before one which can, so it tries them all.
+func openEach(t Type, open openFunc) iter.Seq2[*Device, error] {
+	return func(yield func(*Device, error) bool) {
+		for _, name := range candidates(t) {
+			device, err := open(t, name)
+			if err == nil && missing(device.info) {
+				device.Close()
+				return
+			}
+			if !yield(device, err) {
+				return
+			}
+		}
+	}
+}
 
 // indexed returns whether devices of a type are numbered from zero
 func indexed(t Type) bool {
@@ -251,11 +276,11 @@ func candidates(t Type) []string {
 		return result
 	case t == VAAPI && runtime.GOOS != "windows":
 		// Glob only fails for a bad pattern
-		result, _ := filepath.Glob("/dev/dri/renderD*")
-		return result
-	default:
-		return []string{""}
+		if result, _ := filepath.Glob("/dev/dri/renderD*"); len(result) > 0 {
+			return result
+		}
 	}
+	return []string{""}
 }
 
 // missing returns whether a device is Direct3D's default one, which FFmpeg opens when
@@ -265,14 +290,17 @@ func missing(info Info) bool {
 }
 
 // testFrames makes a frame on a device. Some devices open, but can't, such as Vulkan on
-// a Raspberry Pi.
+// a Raspberry Pi. It doesn't test a type which FFmpeg has no constraints for, such as
+// DXVA2, as there's no knowing which frames it should make.
 func testFrames(device *ff.AVBufferRef) error {
 	constraints := ff.AVUtil_hwdevice_get_hwframe_constraints(device)
-	if constraints == nil || len(constraints.Formats()) == 0 {
-		ff.AVUtil_hwframe_constraints_free(constraints)
-		return errFrames
+	if constraints == nil {
+		return nil
 	}
 	defer ff.AVUtil_hwframe_constraints_free(constraints)
+	if len(constraints.Formats()) == 0 {
+		return errFrames
+	}
 	format := ff.AV_PIX_FMT_NV12
 	if formats := constraints.SoftwareFormats(); len(formats) > 0 && !slices.Contains(formats, format) {
 		format = formats[0]
@@ -313,17 +341,26 @@ func newPool(device *ff.AVBufferRef, format, software ff.AVPixelFormat) (*ff.AVB
 }
 
 // openError returns why a device can't be used, from what FFmpeg logged, as its own error
-// can be misleading: it's "Operation not permitted" when there's no libcuda
+// can be misleading: it's "Operation not permitted" when there's no libcuda. VAAPI's
+// reasons aren't logged as errors, and are the last lines but for what came of them.
 func openError(info Info, err error, lines []ff.AVLogLine) error {
 	name := info.Type.String()
 	if info.Device != "" {
 		name += " " + strconv.Quote(info.Device)
 	}
-	var reasons []string
+	var reasons, others []string
 	for _, line := range lines {
-		if text := strings.TrimSpace(line.Message); line.Level <= ff.AV_LOG_ERROR && text != "" && !slices.Contains(reasons, text) {
-			reasons = append(reasons, strings.TrimSuffix(text, "."))
+		text := strings.TrimSuffix(strings.TrimSpace(line.Message), ".")
+		if text == "" {
+			continue
+		} else if line.Level > ff.AV_LOG_ERROR {
+			others = append(others, text)
+		} else if !slices.Contains(reasons, text) {
+			reasons = append(reasons, text)
 		}
+	}
+	if len(reasons) == 0 && !errors.Is(err, errFrames) {
+		reasons = others[max(0, len(others)-2):]
 	}
 	if len(reasons) == 0 {
 		return fmt.Errorf("%w: no %s device: %w", gomedia.ErrNotFound, name, err)

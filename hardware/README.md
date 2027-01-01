@@ -46,7 +46,8 @@ func main() {
 
 - A device's name is a GPU's index, such as `"0"`, or for VAAPI a file, such as `"/dev/dri/renderD128"`
 - A GPU is in `Devices` once for each type it can be used as
-- A device is tested by making a frame on it, as some open but can't
+- A device is tested by making a frame on it, as some open but can't. FFmpeg can't say which frames a few types make, such
+  as `dxva2`, so those aren't tested
 - `Default` leaves out a driver which uses the CPU, such as Mesa's `llvmpipe`. `Devices` has it, with `Software` set
 - The error says why there's no device, such as `Cannot load libcuda.so.1` in a container which has no GPU. It's
   `media.ErrNotFound`, or `media.ErrNotImplemented` when FFmpeg isn't built with the type
@@ -57,7 +58,8 @@ func main() {
 
 `Codecs` decodes and encodes a picture with each codec which says it uses the type of device, and returns those which work,
 with their pixel formats: `nv12` is 8-bit, and `p010le` is 10-bit. It can take a few seconds the first time, and is
-remembered for the process.
+remembered until the device is closed. A codec which is busy, such as when a GPU has no sessions left, isn't found: open
+the device again to look again.
 
 A device may have no codecs. An NVIDIA Jetson Orin's CUDA device only works with filters.
 
