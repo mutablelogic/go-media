@@ -226,7 +226,7 @@ ffmpeg-configure: mkdir pkconfig-dep ${BUILD_DIR}/${FFMPEG_VERSION} libass ffmpe
 
 # Which hardware acceleration FFmpeg is configured with, and which it isn't, as what's
 # needed to build it wasn't found. It's installed with FFmpeg. Its configuration doesn't
-# have spirv_compiler, which compiles Vulkan's shaders, so that's from a codec which needs it
+# have spirv_compiler, which compiles Vulkan's shaders, so that's from what needs it
 FFMPEG_HARDWARE_LIST = ${BUILD_DIR}/${FFMPEG_VERSION}/hardware.txt
 FFMPEG_HARDWARE_INSTALLED = ${PREFIX}/share/go-media/hardware.txt
 ifeq ($(OS),darwin)
@@ -240,8 +240,8 @@ endif
 ffmpeg-hardware-list:
 	@found=""; missing=""; \
 	for name in ${FFMPEG_HARDWARE}; do \
-		config=$$name; test $$name != spirv_compiler || config=ffv1_vulkan_encoder; \
-		if grep -qi "^#define CONFIG_$$config 1" ${BUILD_DIR}/${FFMPEG_VERSION}/config.h ${BUILD_DIR}/${FFMPEG_VERSION}/config_components.h; then \
+		config=$$name; test $$name != spirv_compiler || config="(ffv1|prores)_vulkan_(encoder|hwaccel)|(avgblur|bwdif)_vulkan_filter"; \
+		if grep -qiE "^#define CONFIG_($$config) 1" ${BUILD_DIR}/${FFMPEG_VERSION}/config.h ${BUILD_DIR}/${FFMPEG_VERSION}/config_components.h; then \
 			found="$$found $$name"; \
 		else \
 			missing="$$missing $$name"; \
@@ -759,7 +759,8 @@ ffmpeg-dep:
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=1.0.0 dav1d && echo "--enable-libdav1d"))
 # Not Vulkan older than FFmpeg 8.1 accepts, such as Ubuntu 24.04's 1.3.275
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=1.3.277 vulkan && echo "--enable-vulkan"))
-	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=2.6 vpl && echo "--enable-libvpl"))
+# Not with libmfx, which FFmpeg can't have as well
+	$(if $(filter --enable-libmfx --disable-libvpl,$(FFMPEG_CONFIG)),,$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --atleast-version=2.6 vpl && echo "--enable-libvpl")))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists zvbi-0.2 && echo "--enable-libzvbi"))
 	$(eval FFMPEG_CONFIG := $(FFMPEG_CONFIG) $(shell ${PKG_CONFIG} --exists soxr && echo "--enable-libsoxr"))
 # Not with Homebrew's openjpeg, which fails to link statically
