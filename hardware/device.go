@@ -157,10 +157,20 @@ func Open(t Type, device string, opt ...Opt) (*Device, error) {
 // other things than video. The error is ErrNotFound when there's none, and says why for
 // each type.
 func Default() (*Device, error) {
-	built := Types()
-	return first(slices.DeleteFunc(preferred(runtime.GOOS), func(t Type) bool {
-		return !slices.Contains(built, t)
-	}), Open)
+	return first(defaults(), Open)
+}
+
+// DefaultDecoder is Default for a device of a type which FFmpeg can decode a codec with.
+// The device itself may not be able to, or not every profile and size of it.
+func DefaultDecoder(codec ff.AVCodecID) (*Device, error) {
+	t := slices.DeleteFunc(defaults(), func(t Type) bool {
+		decoder, _ := findDecoder(codec, t)
+		return decoder == nil
+	})
+	if len(t) == 0 {
+		return nil, gomedia.ErrNotFound.Withf("FFmpeg isn't built with any type of device which decodes %v", codec.Name())
+	}
+	return first(t, Open)
 }
 
 // Close releases the device. Any decoder, filter, encoder or frame which uses it keeps
@@ -253,6 +263,14 @@ func Devices() []Info {
 
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// defaults returns the types which Default tries
+func defaults() []Type {
+	built := Types()
+	return slices.DeleteFunc(preferred(runtime.GOOS), func(t Type) bool {
+		return !slices.Contains(built, t)
+	})
+}
 
 // openFunc is Open, or what a test has in place of it
 type openFunc func(Type, string, ...Opt) (*Device, error)

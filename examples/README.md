@@ -14,7 +14,7 @@ build/examples/probe etc/test/sample.mp4
 | --- | --- |
 | [probe](probe/main.go) | Prints a file's format, duration, streams, tags and chapters |
 | [artwork](artwork/main.go) | Saves the embedded cover art |
-| [frames](frames/main.go) | Saves a picture every few seconds as JPEG, by seeking |
+| [frames](frames/main.go) | Saves a picture every few seconds as JPEG, by seeking, and decoding on a device with `-hardware` |
 | [pcm](pcm/main.go) | Decodes any audio to 16 kHz mono samples |
 | [stdin](stdin/main.go) | Reads from an `io.Reader`, rather than a file |
 

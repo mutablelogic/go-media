@@ -30,6 +30,7 @@ import (
 	frame "github.com/mutablelogic/go-media/frame"
 	graph "github.com/mutablelogic/go-media/graph"
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	hardware "github.com/mutablelogic/go-media/hardware"
 	profile "github.com/mutablelogic/go-media/profile"
 	reader "github.com/mutablelogic/go-media/reader"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
@@ -173,6 +174,14 @@ func Test_Frames(t *testing.T) {
 	files, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Len(t, files, 40)
+
+	// On a device
+	if device, err := hardware.Default(); err == nil {
+		device.Close()
+		dir = t.TempDir()
+		run(t, "frames", "-every", "2s", "-hardware", media+"sample.mp4", dir)
+		size(t, filepath.Join(dir, "frame-0004.000s.jpg"), 1280, 720)
+	}
 }
 
 // size checks the size of a JPEG

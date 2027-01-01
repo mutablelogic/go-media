@@ -36,6 +36,7 @@ func main() {
 | `Types` | The types of device FFmpeg is built with, whether or not there's one here |
 | `Devices` | The devices which can be used here |
 | `Default` | Opens the first which can be used |
+| `DefaultDecoder` | Opens the first whose type FFmpeg can decode a codec with |
 | `Open` | Opens one by its type, and its name if there's more than one |
 
 | Platform | What `Default` tries, in order |
@@ -73,6 +74,9 @@ and Motion JPEG isn't found. Each is the first frame of FFmpeg's `testsrc`, 256 
 Any decoder, filter or encoder which uses a device keeps it open, so `Close` can be called before they're closed. `Context`
 returns a reference to FFmpeg's device, for use with the
 [bindings](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/ffmpeg80). Release it with `AVUtil_buffer_unref`.
+
+`Decoder` returns the decoder for a codec which uses the device's type. A [reader](../reader/README.md#decoding-on-a-device)
+decodes with it.
 
 `FramesContext` returns a pool of frames on the device, which [`UploadTo`](../frame/README.md#on-a-device) copies pictures to. For
 VideoToolbox, `WithColorRange(ff.AVCOL_RANGE_JPEG)` makes it one for full-range pictures.

@@ -108,6 +108,34 @@ frame, or both. Either function can return `io.EOF` to stop early, which isn't a
 - `WithInput("", "rw_timeout=10000000")` returns an error when a network stream sends nothing for ten
   seconds, while it's being opened as well. It's in microseconds, and is `timeout` for RTSP and UDP
 
+## Decoding on a Device
+
+With `WithHardware`, video is decoded on a [device](../hardware/README.md), such as a GPU, or in software when there's no
+device or it can't decode the stream:
+
+```go
+decoder, err := reader.NewDecoder(func(f frame.Frame) error {
+	video := f.(*frame.VideoFrame)
+	fmt.Println(video.HardwareType(), video.SoftwareFormat())
+	return nil
+}, reader.WithHardware(nil))
+```
+
+| Option | Description |
+| --- | --- |
+| `WithHardware(device, streams...)` | The device, or the first which FFmpeg can decode the codec with when it's nil, and the streams which are decoded on it, or every one when there are none |
+| `WithRequired()` | It's an error when a stream can't be decoded on the device |
+| `WithDownload()` | Frames are copied to memory |
+| `WithExtraFrames(n)` | How many frames are kept after the function returns, such as by an encoder, as some devices have a fixed number |
+
+- The decoder's `Hardware(stream)` returns the device its last frame was decoded on, or an error which says why it was in
+  software
+- Frames stay on the device, and have no pixels in memory, until they're [downloaded](../frame/README.md#on-a-device).
+  In memory they're usually `nv12`, or `p010le` for 10-bit, rather than software's `yuv420p`
+- A nil device is opened for each call of `Decode`. To seek often, open one first, and close it after the last
+- Whether a device can decode a stream depends on its profile, size and pixel format, and is found by trying
+- A stream which changes to something the device can't decode may be an error: AV1 is, and the others carry on in software
+
 ## Packets
 
 A packet is a piece of one stream as it's stored, still encoded: usually one picture, or a few
