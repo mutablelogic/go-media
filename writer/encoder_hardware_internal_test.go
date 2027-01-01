@@ -85,7 +85,8 @@ func TestWriter_Hardware_Passthrough(t *testing.T) {
 	}
 }
 
-// An encoder which only takes frames on a device needs one, and one of its type
+// Hardware encoders need a device of their own type, when they're given one. Those which
+// only take frames on a device need one, and software ones don't use it.
 func TestEncoder_Hardware_Device(t *testing.T) {
 	devices := hardware.Devices()
 	for _, name := range []string{"h264_vaapi", "h264_vulkan", "ffv1_vulkan", "h264_d3d12va"} {
@@ -126,9 +127,29 @@ func TestEncoder_Hardware_Device(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"libx264", "mpeg4", "h264_videotoolbox", "h264_nvenc"} {
-		if codec := ff.AVCodec_find_encoder_by_name(name); codec != nil {
-			assert.False(t, surfacesOnly(codec), name)
+	for _, name := range []string{"libx264", "mpeg4", "h264_videotoolbox", "h264_nvenc", "h264_qsv", "h264_amf"} {
+		codec := ff.AVCodec_find_encoder_by_name(name)
+		if codec == nil {
+			continue
+		}
+		assert.False(t, surfacesOnly(codec), name)
+		par := ff.AVCodec_parameters_alloc()
+		defer ff.AVCodec_parameters_free(par)
+		par.SetPixelFormat(ff.AV_PIX_FMT_NV12)
+		for _, info := range devices {
+			device, err := hardware.Open(info.Type, info.Device)
+			require.NoError(t, err)
+			defer device.Close()
+			if device.Encoder(codec) != ff.AV_PIX_FMT_NONE {
+				continue
+			}
+			s, err := openSurfaces(codec, par, device, nil)
+			assert.Nil(t, s)
+			if name == "libx264" || name == "mpeg4" {
+				assert.NoError(t, err, name)
+			} else {
+				assert.ErrorIs(t, err, gomedia.ErrBadParameter, name)
+			}
 		}
 	}
 }

@@ -227,13 +227,14 @@ func Test_EncoderHardware_Encoder(t *testing.T) {
 		small := source(t, "128x128")[0]
 		assert.ErrorIs(t, e.Encode(small), gomedia.ErrBadParameter)
 
-		// In the profile's format, which the device has in another order
+		// In the profile's format, yuv420p, which the device has in another order
 		require.NoError(t, e.Flush(0))
 		assert.Equal(t, 2, packets)
-		require.NoError(t, e.Add(1, encodes(t, name, profile.OptionPixelFormat, "yuv420p")))
+		require.NoError(t, e.Add(1, encodes(t, name)))
 		for i, f := range frames[:3] {
 			f.SetStream(1)
 			f.SetPts(int64(i) + 100)
+			f.SetTimeBase(ff.AVUtil_rational(0, 1)) // As it's in the encoder's
 			require.NoError(t, e.Encode(f))
 			f.SetStream(0)
 			assert.Equal(t, int64(i)+100, f.Pts())

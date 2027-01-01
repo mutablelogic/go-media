@@ -19,6 +19,7 @@ type surfaces struct {
 	info   hardware.Info
 	pool   *ff.AVBufferRef
 	format ff.AVPixelFormat // Of their pixels, such as NV12
+	fixed  bool             // The encoder only takes frames which are from the pool
 
 	// For frames in the profile's format, when it's the device's in another order
 	from    ff.AVPixelFormat
@@ -29,8 +30,8 @@ type surfaces struct {
 //////////////////////////////////////////////////////////////////////////////
 // GLOBALS
 
-// fixedFrames is the number of frames for a device which can't make more once it has
-// started. It's as many as an encoder keeps, with a few to spare.
+// fixedFrames is the number of frames for QSV when its runtime can't make more as they're
+// needed, which is before 2.9. It's as many as an encoder keeps, with a few to spare.
 const fixedFrames = 32
 
 // deviceFormats are the formats which devices have in place of others with the same pixels
@@ -82,7 +83,7 @@ func openSurfaces(codec *ff.AVCodec, par *ff.AVCodecParameters, device *hardware
 	}
 	format := device.Encoder(codec)
 	if format == ff.AV_PIX_FMT_NONE {
-		if needed {
+		if needed || ff.AVCodec_get_hw_config(codec, 0) != nil { // It's for another type of device
 			return nil, gomedia.ErrBadParameter.Withf("%v doesn't encode frames which are on %v", codec.Name(), device.Type())
 		}
 		return nil, nil
@@ -102,24 +103,26 @@ func openSurfaces(codec *ff.AVCodec, par *ff.AVCodecParameters, device *hardware
 	if other, exists := deviceFormats[pixels]; exists {
 		formats = []ff.AVPixelFormat{other, pixels}
 	}
-	frames := 0
+	sizes := []int{0}
 	if device.Type() == hardware.QSV {
-		frames = fixedFrames
+		sizes = []int{0, fixedFrames}
 	}
 
 	var result error
 	from := pixels
-	for _, pixels := range formats {
-		pool, err := device.FramesContext(pixels, par.Width(), par.Height(), frames, hardware.WithColorRange(par.ColorRange()))
-		if err == nil {
-			s := &surfaces{info: device.Info(), pool: pool, format: pixels, from: from}
-			if err = open(s, format, ref); err == nil {
-				return s, nil
+	for _, frames := range sizes {
+		for _, pixels := range formats {
+			pool, err := device.FramesContext(pixels, par.Width(), par.Height(), frames, hardware.WithColorRange(par.ColorRange()))
+			if err == nil {
+				s := &surfaces{info: device.Info(), pool: pool, format: pixels, from: from, fixed: frames > 0}
+				if err = open(s, format, ref); err == nil {
+					return s, nil
+				}
+				s.Close()
 			}
-			s.Close()
-		}
-		if result == nil {
-			result = err
+			if result == nil {
+				result = err
+			}
 		}
 	}
 	return nil, result
@@ -143,6 +146,9 @@ func (s *surfaces) accepts(f *frame.VideoFrame) bool {
 		return false
 	}
 	want, have := ff.AVUtil_hwframe_ctx(s.pool), ff.AVUtil_hwframe_ctx(f.HWFramesContext())
+	if s.fixed && have != want {
+		return false
+	}
 	if have.Format() != want.Format() || f.Width() != want.Width() || f.Height() != want.Height() {
 		return false
 	}
@@ -189,7 +195,8 @@ func (s *surfaces) reorder(f *frame.VideoFrame, fn func(*frame.VideoFrame) error
 		par.SetPixelFormat(s.format)
 		par.SetWidth(f.Width())
 		par.SetHeight(f.Height())
-		convert, err := NewResampler(par, 0, f.TimeBase())
+		// The timestamps are the frame's, whose time base may not be set
+		convert, err := NewResampler(par, 0, ff.AVUtil_rational(1, ff.AV_TIME_BASE))
 		if err != nil {
 			ff.AVCodec_parameters_free(par)
 			return err
