@@ -187,8 +187,9 @@ func (d *Decoder) openStream(stream *ff.AVStream, codec *ff.AVCodec, fn func(*ff
 		return nil, err
 	}
 	ctx.SetTimeBase(stream.TimeBase())
-	if ctx.CodecType() == ff.AVMEDIA_TYPE_SUBTITLE {
-		// A subtitle's time and duration are from its packet's
+	if kind := ctx.CodecType(); kind == ff.AVMEDIA_TYPE_SUBTITLE || kind == ff.AVMEDIA_TYPE_VIDEO {
+		// A subtitle's time and duration are from its packet's, and so are those of the
+		// fields which some devices make frames of
 		ctx.SetPktTimeBase(stream.TimeBase())
 	}
 	if fn != nil {

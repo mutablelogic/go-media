@@ -211,7 +211,10 @@ func Test_DecoderHardware_Beside(t *testing.T) {
 		}
 	}
 
-	decode := func(device bool, packets [][]byte, opts ...DecoderOpt) (frames, sent int, err error) {
+	// The device rejects what software does, or takes anything
+	device, rejects, takes := "", "rejects", "takes"
+	var onPacket func(*Decoder, int)
+	decode := func(packets [][]byte, opts ...DecoderOpt) (frames, sent int, err error) {
 		t.Helper()
 		d, err := NewDecoder(func(frame.Frame) error { frames++; return nil }, opts...)
 		require.NoError(t, err)
@@ -221,11 +224,19 @@ func Test_DecoderHardware_Beside(t *testing.T) {
 		defer func() { require.NoError(t, s.CodecPar().SetExtraData(extra)) }()
 		require.NoError(t, d.open(r.input))
 		defer d.close()
-		if device {
-			d.options[stream] = []string{"skip_frame=all"}
-			ctx, err := d.openSoftware(s)
-			require.NoError(t, err)
-			d.options[stream] = nil
+		if device != "" {
+			var ctx *ff.AVCodecContext
+			if device == rejects {
+				d.options[stream] = []string{"skip_frame=all"}
+				ctx, err = d.openSoftware(s)
+				require.NoError(t, err)
+				d.options[stream] = nil
+			} else {
+				// It takes whatever has no start codes, and has no frames
+				codec := ff.AVCodec_find_decoder_by_name("mpeg2video")
+				ctx = ff.AVCodec_alloc_context(codec)
+				require.NoError(t, ff.AVCodec_open(ctx, codec, nil))
+			}
 			ff.AVCodec_free_context(d.codecs[stream])
 			d.codecs[stream], d.accel[stream] = ctx, &accel{stream: s}
 		}
@@ -236,6 +247,9 @@ func Test_DecoderHardware_Beside(t *testing.T) {
 			require.NoError(t, ff.AVCodec_packet_from_data(packet, data))
 			packet.SetPts(int64(i))
 			packet.SetDts(int64(i))
+			if onPacket != nil {
+				onPacket(d, i)
+			}
 			if err := d.decode(t.Context(), stream, packet); err != nil {
 				return frames, i + 1, err
 			}
@@ -250,14 +264,16 @@ func Test_DecoderHardware_Beside(t *testing.T) {
 			all = append(all, other)
 		}
 		all = append(all, packets...)
-		want, _, err := decode(false, all)
+		device = ""
+		want, _, err := decode(all)
 		require.NoError(t, err)
 		require.Greater(t, want, len(packets)/2)
-		got, _, err := decode(true, all)
+		device = rejects
+		got, _, err := decode(all)
 		require.NoError(t, err)
 		assert.Equal(t, want, got, before)
 
-		_, _, err = decode(true, all, WithHardware(nil), WithRequired())
+		_, _, err = decode(all, WithHardware(nil), WithRequired())
 		assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
 	}
 
@@ -266,9 +282,34 @@ func Test_DecoderHardware_Beside(t *testing.T) {
 	for i := range invalid {
 		invalid[i] = []byte{1, 2, 3, 4, 5, 6, 7, 8}
 	}
-	_, want, err := decode(false, invalid)
+	device = ""
+	_, want, err := decode(invalid)
 	require.ErrorIs(t, err, ff.AVError(ff.AVERROR_INVALIDDATA))
-	_, got, err := decode(true, invalid)
+	device = rejects
+	_, got, err := decode(invalid)
 	assert.ErrorIs(t, err, ff.AVError(ff.AVERROR_INVALIDDATA))
 	assert.Equal(t, want, got)
+
+	// The device doesn't say so, and might have a frame later, so it's an error at the end
+	device = takes
+	_, got, err = decode(invalid)
+	assert.ErrorIs(t, err, ff.AVError(ff.AVERROR_INVALIDDATA))
+	assert.Equal(t, len(invalid), got)
+	_, _, err = decode(invalid[:maxInvalidPackets-1])
+	assert.NoError(t, err)
+
+	// A stream which is removed has no frames, though software has its headers
+	device = rejects
+	onPacket = func(d *Decoder, i int) {
+		if i == maxHeldPackets+5 {
+			d.Remove(stream)
+		}
+	}
+	all := [][]byte{headers}
+	for range maxHeldPackets + 10 {
+		all = append(all, other)
+	}
+	frames, _, err := decode(append(all, packets...))
+	assert.NoError(t, err)
+	assert.Zero(t, frames)
 }

@@ -40,6 +40,7 @@ type accel struct {
 	software *ff.AVCodecContext
 	invalid  int   // Packets in a row which it rejected
 	chosen   bool  // Whether it's what decodes the stream
+	failed   error // When it rejected so many that it would have ended the stream
 	reason   error // Why the device doesn't
 }
 
@@ -253,9 +254,16 @@ func (d *Decoder) decodeHardware(ctx context.Context, a *accel, codec *ff.AVCode
 			if err := d.decode(ctx, stream, packet); err != nil {
 				return err
 			}
+		} else if !d.includes(stream) {
+			return nil
 		} else if err := d.decodeFrame(a.software, stream, packet); err != nil && a.chosen {
-			return err // Others are for when the device can't decode it either
+			return err
+		} else if a.failed == nil && errors.Is(err, ff.AVError(ff.AVERROR_INVALIDDATA)) {
+			a.failed = err // The device may still decode it
 		}
+	}
+	if packet == nil && !a.chosen {
+		return a.failed
 	}
 	return nil
 }
@@ -317,6 +325,13 @@ func (d *Decoder) prepare(a *accel, f *frame.VideoFrame) (*frame.VideoFrame, err
 	defer d.Unlock()
 	d.with[a.stream.Index()] = with
 	return f, nil
+}
+
+// includes returns whether a stream is still decoded, which it isn't once it's removed
+func (d *Decoder) includes(stream int) bool {
+	d.RLock()
+	defer d.RUnlock()
+	return d.include[stream]
 }
 
 // rejected returns whether the last packets of a stream were invalid data to its codec
