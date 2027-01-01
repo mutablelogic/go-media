@@ -42,9 +42,15 @@ const amfSuffix = "_amf"
 
 // losslessFormats are those which FFV1 encodes from a device's frames. Other encoders may
 // open with more than 4:2:0, and then fail, or have the wrong pictures, so a profile has to
-// set it.
+// set it. RGB is always 10-bit, as ffv1_vulkan has the wrong pictures from BGR0 on Intel's
+// GPUs.
 var losslessFormats = []ff.AVPixelFormat{
-	ff.AV_PIX_FMT_NV12, ff.AV_PIX_FMT_YUV422P, ff.AV_PIX_FMT_YUV444P, ff.AV_PIX_FMT_BGR0,
+	ff.AV_PIX_FMT_NV12, ff.AV_PIX_FMT_YUV422P, ff.AV_PIX_FMT_YUV444P, ff.AV_PIX_FMT_GBRP10LE,
+}
+
+// deepFormats are also FFV1's, if it opens with the last of them. FFmpeg 8.0 can't.
+var deepFormats = []ff.AVPixelFormat{
+	ff.AV_PIX_FMT_YUV420P10LE, ff.AV_PIX_FMT_YUV422P10LE, ff.AV_PIX_FMT_YUV444P10LE,
 }
 
 // deviceFormats are the formats which devices have in place of others with the same pixels
@@ -69,13 +75,13 @@ func (e *Encoder) Hardware(streamID int) (hardware.Info, bool) {
 
 // PixelFormats returns the formats of frames in memory which a profile's encoder takes, or
 // nil for any. With a device, they're those which it has too. An encoder which only takes
-// frames on a device has NV12, and P010LE when it opens with it. The profile doesn't need a
+// frames on a device has NV12, and 10 bits when it opens with it. The profile doesn't need a
 // size or a frame rate.
 func (e *Encoder) PixelFormats(p *profile.VideoProfile) ([]ff.AVPixelFormat, error) {
-	codec := p.Codec().Context()
-	if codec == nil {
+	if p == nil || p.Codec() == nil || p.Codec().Context() == nil {
 		return nil, gomedia.ErrBadParameter.With("profile has no resolved codec")
 	}
+	codec := p.Codec().Context()
 	e.RLock()
 	device := e.device
 	e.RUnlock()
@@ -115,16 +121,19 @@ func (e *Encoder) PixelFormats(p *profile.VideoProfile) ([]ff.AVPixelFormat, err
 // PRIVATE METHODS
 
 // surfacePixels returns the formats for an encoder which only takes frames on a device, as
-// FFmpeg doesn't say: NV12, and P010LE if it opens with it, as not every encoder can
+// FFmpeg doesn't say: NV12, and P010LE if it opens with it, as not every encoder can. FFV1
+// has more, as it's lossless.
 func surfacePixels(p *profile.VideoProfile, device *hardware.Device) ([]ff.AVPixelFormat, error) {
 	has := device.Formats()
+	formats, deep := []ff.AVPixelFormat{ff.AV_PIX_FMT_NV12}, []ff.AVPixelFormat{ff.AV_PIX_FMT_P010LE}
 	if p.Codec().Context().ID().Name() == "ffv1" {
-		return slices.DeleteFunc(slices.Clone(losslessFormats), func(f ff.AVPixelFormat) bool {
-			return f != ff.AV_PIX_FMT_NV12 && !slices.Contains(has, f)
-		}), nil
+		formats, deep = slices.Clone(losslessFormats), slices.Clone(deepFormats)
 	}
-	formats := []ff.AVPixelFormat{ff.AV_PIX_FMT_NV12}
-	if !slices.Contains(has, ff.AV_PIX_FMT_P010LE) {
+	missing := func(f ff.AVPixelFormat) bool {
+		return f != ff.AV_PIX_FMT_NV12 && !slices.Contains(has, f)
+	}
+	formats, deep = slices.DeleteFunc(formats, missing), slices.DeleteFunc(deep, missing)
+	if len(deep) == 0 {
 		return formats, nil
 	}
 	try, err := p.Clone()
@@ -139,7 +148,7 @@ func surfacePixels(p *profile.VideoProfile, device *hardware.Device) ([]ff.AVPix
 		{profile.OptionWidth, 256, p.Width != nil},
 		{profile.OptionHeight, 256, p.Height != nil},
 		{profile.OptionFrameRate, 25.0, p.FrameRate != nil},
-		{profile.OptionPixelFormat, ff.AV_PIX_FMT_P010LE.String(), false},
+		{profile.OptionPixelFormat, deep[len(deep)-1].String(), false},
 	} {
 		if !option.set {
 			if err := try.Set(option.name, option.value); err != nil {
@@ -157,7 +166,7 @@ func surfacePixels(p *profile.VideoProfile, device *hardware.Device) ([]ff.AVPix
 	// It isn't worth logging when it doesn't
 	ff.AVUtil_log_capture_only(ff.AV_LOG_PANIC, func() {
 		if e.CheckEncoder(try) == nil {
-			formats = append(formats, ff.AV_PIX_FMT_P010LE)
+			formats = append(formats, deep...)
 		}
 	})
 	return formats, nil

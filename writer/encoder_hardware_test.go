@@ -62,6 +62,12 @@ func encodes(t *testing.T, name string, options ...any) *profile.VideoProfile {
 // source returns ten frames of a test picture, in memory
 func source(t *testing.T, size string) []*frame.VideoFrame {
 	t.Helper()
+	return sourceOf(t, size, "yuv420p")
+}
+
+// sourceOf is source, in a pixel format
+func sourceOf(t *testing.T, size, format string) []*frame.VideoFrame {
+	t.Helper()
 	var result []*frame.VideoFrame
 	g := graph.New()
 	defer g.Close()
@@ -76,7 +82,7 @@ func source(t *testing.T, size string) []*frame.VideoFrame {
 		return nil
 	})
 	require.NoError(t, err)
-	require.NoError(t, g.Parse("testsrc2=size="+size+":rate=25:duration=0.4,format=yuv420p[out:0]"))
+	require.NoError(t, g.Parse("testsrc2=size="+size+":rate=25:duration=0.4,format="+format+"[out:0]"))
 	require.NoError(t, g.Run(t.Context()))
 	require.Len(t, result, 10)
 	return result
@@ -342,8 +348,9 @@ func Test_EncoderHardware_Graph_Formats(t *testing.T) {
 		}{
 			"yuv420p10le": {[]ff.AVPixelFormat{ff.AV_PIX_FMT_P010LE}, []string{"10le"}},
 			"yuv444p":     {[]ff.AVPixelFormat{ff.AV_PIX_FMT_YUV444P}, []string{"444"}},
+			"yuv444p10le": {[]ff.AVPixelFormat{ff.AV_PIX_FMT_YUV444P10LE}, []string{"444p10le"}},
 			"yuv420p":     {nil, nil},
-			"rgb24":       {[]ff.AVPixelFormat{ff.AV_PIX_FMT_BGR0}, []string{"444", "bgr", "rgb", "gbr"}},
+			"rgb24":       {[]ff.AVPixelFormat{ff.AV_PIX_FMT_GBRP10LE}, []string{"gbr"}},
 		} {
 			path := filepath.Join(t.TempDir(), "out.mkv")
 			w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"), writer.WithHardware(device))
@@ -371,6 +378,74 @@ func Test_EncoderHardware_Graph_Formats(t *testing.T) {
 			if slices.ContainsFunc(want.formats, func(f ff.AVPixelFormat) bool { return slices.Contains(takes, f) }) {
 				assert.True(t, slices.ContainsFunc(want.has, func(s string) bool { return strings.Contains(got, s) }), "%v is %v", source, got)
 			}
+		}
+	})
+}
+
+// FFV1 is lossless with each of the formats it's said to take
+func Test_EncoderHardware_Lossless(t *testing.T) {
+	eachEncoder(t, func(t *testing.T, device *hardware.Device, name string) {
+		if name != "ffv1_vulkan" {
+			t.Skip("it's not lossless")
+		}
+		e, err := writer.NewEncoder(func(*ff.AVPacket) error { return nil })
+		require.NoError(t, err)
+		defer e.Close()
+		e.SetHardware(device)
+		p, err := profile.NewVideoProfile(name)
+		require.NoError(t, err)
+		formats, err := e.PixelFormats(p)
+		require.NoError(t, err)
+
+		// The samples of each plane, without the padding
+		samples := func(f *frame.VideoFrame) (result []byte) {
+			for plane := range ff.AVUtil_pix_fmt_count_planes(f.PixFmt()) {
+				format, width, height := f.PixFmt().String(), f.Width(), f.Height()
+				if plane > 0 && (strings.Contains(format, "420") || strings.Contains(format, "422")) {
+					width /= 2
+				}
+				if plane > 0 && strings.Contains(format, "420") {
+					height /= 2
+				}
+				if strings.HasSuffix(format, "10le") {
+					width *= 2
+				}
+				for y := range height {
+					result = append(result, f.Bytes(plane)[y*f.Linesize(plane):][:width]...)
+				}
+			}
+			return result
+		}
+		for _, format := range formats {
+			if format == ff.AV_PIX_FMT_NV12 {
+				format = ff.AV_PIX_FMT_YUV420P // As it's decoded
+			}
+			frames := sourceOf(t, "256x256", format.String())
+			path := filepath.Join(t.TempDir(), "out.mkv")
+			w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"), writer.WithHardware(device),
+				writer.WithProfile(0, encodes(t, name, profile.OptionPixelFormat, format.String())))
+			require.NoError(t, err, format)
+			for _, f := range frames {
+				require.NoError(t, w.Encode(f))
+			}
+			require.NoError(t, w.Close())
+
+			r, err := reader.Open(t.Context(), path)
+			require.NoError(t, err)
+			defer r.Close()
+			n := 0
+			d, err := reader.NewDecoder(func(f frame.Frame) error {
+				got := f.(*frame.VideoFrame)
+				require.Equal(t, format, got.PixFmt())
+				require.Less(t, n, len(frames))
+				assert.True(t, bytes.Equal(samples(frames[n]), samples(got)), "%v: frame %d isn't the same", format, n)
+				n++
+				return nil
+			})
+			require.NoError(t, err)
+			require.NoError(t, d.Add(0))
+			require.NoError(t, r.Decode(t.Context(), nil, d))
+			assert.Equal(t, len(frames), n, format)
 		}
 	})
 }
