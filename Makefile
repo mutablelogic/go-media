@@ -226,7 +226,8 @@ ffmpeg-configure: mkdir pkconfig-dep ${BUILD_DIR}/${FFMPEG_VERSION} libass ffmpe
 
 # Which hardware acceleration FFmpeg is configured with, and which it isn't, as what's
 # needed to build it wasn't found. It's installed with FFmpeg. Its configuration doesn't
-# have spirv_compiler, which compiles Vulkan's shaders, so that's from what needs it
+# have spirv_compiler, which compiles Vulkan's shaders, so that's from whether it has
+# anything which configure says needs it
 FFMPEG_HARDWARE_LIST = ${BUILD_DIR}/${FFMPEG_VERSION}/hardware.txt
 FFMPEG_HARDWARE_INSTALLED = ${PREFIX}/share/go-media/hardware.txt
 ifeq ($(OS),darwin)
@@ -240,7 +241,8 @@ endif
 ffmpeg-hardware-list:
 	@found=""; missing=""; \
 	for name in ${FFMPEG_HARDWARE}; do \
-		config=$$name; test $$name != spirv_compiler || config="(ffv1|prores)_vulkan_(encoder|hwaccel)|(avgblur|bwdif)_vulkan_filter"; \
+		config=$$name; test $$name != spirv_compiler || \
+			config="$$(sed -nE 's/^([a-z0-9_]+)_(deps|select)=".*spirv_compiler.*/\1/p' ${BUILD_DIR}/${FFMPEG_VERSION}/configure | paste -sd '|' -)"; \
 		if grep -qiE "^#define CONFIG_($$config) 1" ${BUILD_DIR}/${FFMPEG_VERSION}/config.h ${BUILD_DIR}/${FFMPEG_VERSION}/config_components.h; then \
 			found="$$found $$name"; \
 		else \
