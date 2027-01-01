@@ -127,6 +127,9 @@ func (f *VideoFrame) UploadTo(frames *ff.AVBufferRef) (*VideoFrame, error) {
 	}
 	dst.SetWidth(f.Width())
 	dst.SetHeight(f.Height())
+	if color := pool.ColorRange(); color != ff.AVCOL_RANGE_UNSPECIFIED {
+		dst.SetColorRange(color) // The frame may not have said
+	}
 	return dst, nil
 }
 

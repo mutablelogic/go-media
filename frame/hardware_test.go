@@ -269,10 +269,22 @@ func TestHardware_ColorRange(t *testing.T) {
 		for _, color := range []ff.AVColorRange{ff.AVCOL_RANGE_MPEG, ff.AVCOL_RANGE_JPEG} {
 			src := pattern(t, ff.AV_PIX_FMT_NV12, 320, 240)
 			src.SetColorRange(color)
-			up, err := src.Upload(device)
+			one, err := src.Upload(device)
+			require.NoError(t, err)
+			assert.Equal(t, color, one.ColorRange())
+			if device.Type() == hardware.VideoToolbox {
+				assert.Equal(t, color, ff.AVUtil_hwframe_ctx(one.HWFramesContext()).ColorRange())
+			}
+			require.NoError(t, one.Close())
+
+			// Two are used at once, which is the most for some devices
+			frames, err := device.FramesContext(ff.AV_PIX_FMT_NV12, 320, 240, 2, hardware.WithColorRange(color))
+			require.NoError(t, err)
+			defer ff.AVUtil_buffer_unref(frames)
+			up, err := src.UploadTo(frames)
 			require.NoError(t, err)
 			defer up.Close()
-			pool := ff.AVUtil_hwframe_ctx(up.HWFramesContext())
+			pool := ff.AVUtil_hwframe_ctx(frames)
 			if device.Type() == hardware.VideoToolbox {
 				assert.Equal(t, color, pool.ColorRange())
 			} else {
@@ -286,11 +298,12 @@ func TestHardware_ColorRange(t *testing.T) {
 
 			// A frame with no range goes to any, and the other range only where each has its own
 			src.SetColorRange(ff.AVCOL_RANGE_UNSPECIFIED)
-			again, err := src.UploadTo(up.HWFramesContext())
+			again, err := src.UploadTo(frames)
 			require.NoError(t, err)
+			assert.Equal(t, pool.ColorRange(), again.ColorRange())
 			require.NoError(t, again.Close())
 			src.SetColorRange(ff.AVCOL_RANGE_MPEG + ff.AVCOL_RANGE_JPEG - color)
-			if again, err = src.UploadTo(up.HWFramesContext()); device.Type() == hardware.VideoToolbox {
+			if again, err = src.UploadTo(frames); device.Type() == hardware.VideoToolbox {
 				assert.ErrorIs(t, err, gomedia.ErrBadParameter)
 			} else if assert.NoError(t, err) {
 				require.NoError(t, again.Close())
