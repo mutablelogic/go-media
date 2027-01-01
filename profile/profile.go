@@ -262,6 +262,8 @@ const (
 	OptionChannelLayout = "channel_layout"
 
 	// Video options
+	OptionHardware     = "hardware" // HardwareNone, HardwareAuto, HardwareRequired, or a type of device
+	OptionDevice       = "device"   // Which one, such as "/dev/dri/renderD128"
 	OptionVideoBitrate = "video_bitrate"
 	OptionVideoProfile = "video_profile"
 	OptionWidth        = "width"

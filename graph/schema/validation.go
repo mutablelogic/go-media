@@ -23,11 +23,13 @@ type Validation struct {
 
 // TargetProfile is how a target's stream is encoded
 type TargetProfile struct {
-	Pad     Pad             `json:"pad" help:"The target's input pad." example:"out:0"`
-	Codec   string          `json:"codec" help:"The encoder." example:"libx264"`
-	Bitrate int64           `json:"bitrate,omitempty" help:"Bits a second, or left out for the encoder's default." example:"2000000"`
-	Format  Format          `json:"format" help:"The format the encoder is given."`
-	Options json.RawMessage `json:"options,omitempty" help:"The encoder's own options."`
+	Pad      Pad             `json:"pad" help:"The target's input pad." example:"out:0"`
+	Codec    string          `json:"codec" help:"The encoder." example:"libx264"`
+	Hardware string          `json:"hardware,omitempty" help:"The type of device it's on, or none for software, when the encoder was chosen." example:"vaapi"`
+	Device   string          `json:"device,omitempty" help:"Which device, when the encoder was chosen." example:"/dev/dri/renderD128"`
+	Bitrate  int64           `json:"bitrate,omitempty" help:"Bits a second, or left out for the encoder's default." example:"2000000"`
+	Format   Format          `json:"format" help:"The format the encoder is given."`
+	Options  json.RawMessage `json:"options,omitempty" help:"The encoder's own options."`
 }
 
 // Problem is a reason a graph can't run

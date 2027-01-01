@@ -43,6 +43,41 @@ What a profile needs depends on what it's for:
   frame rate of video
 - A [graph](../graph/README.md#targets) only needs the codec, as the rest is from its frames
 
+## Hardware
+
+The codec of a `VideoProfile` is an encoder, such as `libx264`, or what to encode, such as `h264`. The encoder is
+then chosen when the profile is used, in software or on a [device](../hardware/README.md):
+
+```go
+func anywhere() (*profile.VideoProfile, error) {
+	p, err := profile.NewVideoProfile("h264")
+	if err != nil {
+		return nil, err
+	}
+	return p, errors.Join(
+		p.Set(profile.OptionHardware, profile.HardwareAuto),
+		p.Set(profile.OptionVideoBitrate, 4_000_000),
+		p.SetFor("libx264", "preset", "fast"),
+		p.SetFor("h264_nvenc", "preset", "p4"),
+	)
+}
+```
+
+| `OptionHardware` | Encodes |
+| --- | --- |
+| `none`, or not set | In software |
+| `auto` | On a device if one can, or in software |
+| `required` | On a device, or it's an error |
+| A type, such as `vaapi` | On that type of device, or it's an error |
+
+- `OptionDevice` is which device, such as `/dev/dri/renderD128` or a GPU's index
+- `Encoders` returns the profiles which are tried, in order. A [writer](../writer/README.md#encoding-on-a-device) or a
+  [graph](../graph/README.md#targets) uses the first which opens, with the profile's size and options
+- Options which mean the same to every encoder, such as the bitrate, size and keyframe interval, are set with `Set`, and
+  those of one encoder with `SetFor`. An option which the encoder doesn't have is an error, and the next isn't tried
+- With `libx264` and `auto`, it's the encoder in software. A hardware encoder, such as `h264_nvenc`, is the only one for
+  a device
+
 ## Outputs
 
 An `Output` is the format of a file which is written:
@@ -161,7 +196,18 @@ func create(ctx context.Context, path, settings string) (*writer.Writer, error) 
 }
 ```
 
-- `options` has the codec's or format's own options, by FFmpeg's names
+- `options` has the codec's or format's own options, by FFmpeg's names. When the encoder is chosen, those of each are
+  by its name, and ones which aren't built in are left out:
+
+  ```json
+  {
+    "codec": "h264",
+    "hardware": "auto",
+    "video_bitrate": 4000000,
+    "options": {"libx264": {"preset": "fast", "crf": 23}, "h264_nvenc": {"preset": "p4"}}
+  }
+  ```
+
 - Reading is an error when the codec or format isn't built in, or the codec is of another type, such as
   a video codec for an `AudioProfile`
 - An option which the codec or format doesn't have is an error when the writer is created, not when

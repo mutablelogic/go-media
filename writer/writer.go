@@ -302,7 +302,7 @@ func (w *Writer) Open(ctx context.Context, streams map[int]profile.Profile) erro
 			return gomedia.ErrBadParameter.Withf("stream %d: the id must be non-negative", id)
 		} else if isNil(p) {
 			return gomedia.ErrBadParameter.Withf("stream %d: the profile is nil", id)
-		} else if codec := p.Codec(); copied(p) == nil && (codec == nil || codec.Context() == nil) {
+		} else if codec := p.Codec(); copied(p) == nil && (codec == nil || (codec.Context() == nil && !chooses(p))) {
 			return gomedia.ErrBadParameter.Withf("stream %d: the profile has no codec", id)
 		}
 	}
@@ -330,8 +330,9 @@ func (w *Writer) Output() *profile.Output {
 	return w.format
 }
 
-// Streams returns the profile of each stream, by its id. There are none
-// before Open, for a writer which was made without any.
+// Streams returns the profile of each stream, by its id. When its encoder was chosen,
+// it's the one with the encoder and the device. There are none before Open, for a
+// writer which was made without any.
 func (w *Writer) Streams() map[int]profile.Profile {
 	w.Lock()
 	defer w.Unlock()
@@ -526,6 +527,10 @@ func (writer *Writer) open() (*Writer, error) {
 		if err := writer.Encoder.Add(id, profile, codecFlags...); err != nil {
 			result = errors.Join(result, err)
 			continue
+		}
+		if chosen, _ := writer.Encoder.Chosen(id); chosen != nil {
+			profile = chosen
+			writer.streams[id] = chosen
 		}
 
 		// Build a resampler for audio/video streams, so Writer.Encode can

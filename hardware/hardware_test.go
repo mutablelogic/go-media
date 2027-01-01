@@ -57,7 +57,7 @@ func TestTypes(t *testing.T) {
 		require.NotEmpty(t, types)
 	}
 	var want []hardware.Type
-	for _, p := range hardware.Preferred(runtime.GOOS) {
+	for _, p := range hardware.PreferredFor(runtime.GOOS) {
 		for _, typ := range types {
 			if typ == p {
 				want = append(want, typ)
@@ -180,7 +180,7 @@ func TestDefault(t *testing.T) {
 	}
 	defer device.Close()
 	assert.False(t, device.Info().Software)
-	assert.Contains(t, hardware.Preferred(runtime.GOOS), device.Type())
+	assert.Contains(t, hardware.PreferredFor(runtime.GOOS), device.Type())
 	assert.Contains(t, device.String(), device.Type().String())
 }
 

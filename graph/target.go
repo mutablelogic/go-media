@@ -34,6 +34,9 @@ type encoding struct {
 	media   schema.MediaType
 	writer  *writer.Writer
 	open    bool // What the profile doesn't set comes from the graph
+
+	// Other encoders to try, when the profile's is one of some
+	others []*profile.VideoProfile
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -69,7 +72,7 @@ func WithProfile(p profile.Profile) TargetOpt {
 			}
 		case *profile.VideoProfile:
 			media = schema.MediaVideo
-			if v == nil || v.Codec() == nil {
+			if v == nil || v.Codec() == nil { // It has one when its encoder is still to choose
 				return gomedia.ErrBadParameter.With("the video profile has no codec")
 			}
 		default:
@@ -162,11 +165,78 @@ func (n *Node) encoding(pad schema.Pad, media schema.MediaType) (*encoding, erro
 	}
 
 	// Whether the container has the codec, when it's known
-	if codec := e.codec(); ff.AVFormat_query_codec(output.Context(), codec.ID(), ff.FF_COMPLIANCE_NORMAL) == 0 {
+	if ff.AVFormat_query_codec(output.Context(), e.profile.Par().CodecID(), ff.FF_COMPLIANCE_NORMAL) == 0 {
 		e.release()
-		return nil, fmt.Errorf("%s input %s: %s can't have %s", media, pad.Pad, output.Format, codec.Name())
+		return nil, fmt.Errorf("%s input %s: %s can't have %s", media, pad.Pad, output.Format, e.profile.Codec().Name)
+	}
+	if v, ok := e.profile.(*profile.VideoProfile); ok && v.Chooses() {
+		if err := e.choose(v); err != nil {
+			e.release()
+			return nil, fmt.Errorf("%s input %s: %w", media, pad.Pad, err)
+		}
 	}
 	return e, nil
+}
+
+// choose sets the profile to that of the first of its encoders which opens, as the format
+// of the graph's frames depends on it, and keeps the rest for if it doesn't take their size
+func (e *encoding) choose(p *profile.VideoProfile) error {
+	profiles, err := e.writer.Encoders(p)
+	if err != nil {
+		return err
+	}
+	var failed []error
+	for i, p := range profiles {
+		chosen, err := e.try(p)
+		if errors.Is(err, gomedia.ErrBadParameter) {
+			return fmt.Errorf("%s: %w", p.Name, err) // Such as an option it doesn't have
+		} else if err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", p.Name, err))
+			continue
+		}
+		p.Device = chosen.Device
+		e.profile, e.others = p, profiles[i+1:]
+		return nil
+	}
+	return errors.Join(failed...)
+}
+
+// try opens a profile's encoder, with a size and frame rate when it has none, and
+// returns the profile it was opened with
+func (e *encoding) try(p *profile.VideoProfile) (*profile.VideoProfile, error) {
+	try, err := p.Clone()
+	if err != nil {
+		return nil, err
+	}
+	var options []any
+	if p.Width == nil {
+		options = append(options, profile.OptionWidth, 256)
+	}
+	if p.Height == nil {
+		options = append(options, profile.OptionHeight, 256)
+	}
+	if p.FrameRate == nil {
+		rate := 25.0
+		if rates := p.Codec().Context().SupportedFramerates(); len(rates) > 0 {
+			rate = ff.AVUtil_rational_q2d(rates[0])
+		}
+		options = append(options, profile.OptionFrameRate, rate)
+	}
+	if formats := p.Codec().Context().PixelFormats(); p.PixelFormat == nil {
+		if i := slices.IndexFunc(formats, func(f ff.AVPixelFormat) bool { return !ff.AVUtil_pix_fmt_is_hwaccel(f) }); i >= 0 {
+			options = append(options, profile.OptionPixelFormat, ff.AVUtil_get_pix_fmt_name(formats[i]))
+		}
+	}
+	for i := 0; i < len(options); i += 2 {
+		if err := try.Set(options[i].(string), options[i+1]); err != nil {
+			return nil, err
+		}
+	}
+	chosen, err := e.writer.TryEncoder(try)
+	if err != nil {
+		return nil, err
+	}
+	return chosen.(*profile.VideoProfile), nil
 }
 
 func (e *encoding) codec() *ff.AVCodec {
@@ -376,6 +446,7 @@ func (e *encoding) schema(pad schema.Pad) schema.TargetProfile {
 			p.Format.ChromaLocation = ff.AVUtil_chroma_location_name(v)
 		}
 		if v, ok := e.profile.(*profile.VideoProfile); ok {
+			p.Hardware, p.Device = v.Hardware, v.Device
 			p.Format.MasteringDisplay = types.Value(v.MasteringDisplay)
 			p.Format.ContentLight = types.Value(v.ContentLight)
 		}
@@ -398,7 +469,27 @@ func (e *encoding) tryOpen() error {
 	if !e.open {
 		return nil
 	}
-	return e.writer.CheckEncoder(e.profile)
+	err := e.writer.CheckEncoder(e.profile)
+	if err == nil || len(e.others) == 0 || errors.Is(err, gomedia.ErrBadParameter) {
+		return err
+	}
+
+	// Others may take the size, and the format which the graph has for this one
+	failed := []error{err}
+	from := e.profile.(*profile.VideoProfile)
+	for _, p := range e.others {
+		err := p.Complete(from)
+		if err == nil {
+			var chosen profile.Profile
+			if chosen, err = e.writer.TryEncoder(p); err == nil {
+				p.Device = chosen.(*profile.VideoProfile).Device
+				e.profile, e.others = p, nil
+				return nil
+			}
+		}
+		failed = append(failed, fmt.Errorf("%s: %w", p.Name, err))
+	}
+	return errors.Join(failed...)
 }
 
 // release frees what a profile which came from the graph holds, which isn't

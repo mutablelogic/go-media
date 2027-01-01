@@ -95,6 +95,7 @@ type Encoder struct {
 	subtitles map[int]*subtitles
 	surfaces  map[int]*surfaces // of the streams whose encoders take a device's frames
 	device    *hardware.Device  // or nil for the default one for an encoder which needs it
+	chosen    map[int]chosen    // of the streams whose encoder was chosen from some
 	fn        PacketFn
 }
 
@@ -108,7 +109,7 @@ func NewEncoder(fn PacketFn) (*Encoder, error) {
 	if fn == nil {
 		return nil, gomedia.ErrBadParameter.With("nil callback function")
 	}
-	return &Encoder{codecs: make(map[int]*ff.AVCodecContext), subtitles: make(map[int]*subtitles), surfaces: make(map[int]*surfaces), fn: fn}, nil
+	return &Encoder{codecs: make(map[int]*ff.AVCodecContext), subtitles: make(map[int]*subtitles), surfaces: make(map[int]*surfaces), chosen: make(map[int]chosen), fn: fn}, nil
 }
 
 // SetHardware sets the device which hardware encoders use, for the streams which are
@@ -130,6 +131,9 @@ func (e *Encoder) SetHardware(device *hardware.Device) {
 // AV_CODEC_FLAG_GLOBAL_HEADER, which muxers like mp4/mov require so the
 // codec emits extradata instead of repeating headers in-band) are set on
 // the codec context before it is opened.
+//
+// When a video profile's encoder is chosen, by its codec being such as "h264" or its
+// hardware option, each of its Encoders is opened until one can be: see Chosen.
 func (e *Encoder) Add(streamID int, p profile.Profile, flags ...ff.AVCodecFlag) error {
 	e.Lock()
 	defer e.Unlock()
@@ -137,7 +141,14 @@ func (e *Encoder) Add(streamID int, p profile.Profile, flags ...ff.AVCodecFlag) 
 	if p == nil {
 		return gomedia.ErrBadParameter.With("nil profile")
 	}
+	if v, ok := p.(*profile.VideoProfile); ok && v != nil && v.Chooses() {
+		return e.addChosen(streamID, v, flags)
+	}
+	return e.add(streamID, p, e.device, flags)
+}
 
+// add opens the encoder of a profile, which uses the device, if any
+func (e *Encoder) add(streamID int, p profile.Profile, device *hardware.Device, flags []ff.AVCodecFlag) error {
 	codec := p.Codec().Context()
 	if codec == nil {
 		return gomedia.ErrBadParameter.With("profile has no resolved codec")
@@ -151,10 +162,10 @@ func (e *Encoder) Add(streamID int, p profile.Profile, flags ...ff.AVCodecFlag) 
 	var ctx *ff.AVCodecContext
 	var err error
 	if codec.IsEncoder() && p.Type() == profile.CodecType(ff.AVMEDIA_TYPE_VIDEO) {
-		s, err := openSurfaces(codec, p.Par(), e.device, func(s *surfaces, format ff.AVPixelFormat, device *ff.AVBufferRef) (err error) {
+		s, err := openSurfaces(codec, p.Par(), device, func(s *surfaces, format ff.AVPixelFormat, ref *ff.AVBufferRef) (err error) {
 			ctx, err = openCodec(streamID, codec, p, flags, func(ctx *ff.AVCodecContext) error {
 				ctx.SetPixFmt(format)
-				return errors.Join(ctx.SetHWDeviceContext(device), ctx.SetHWFramesContext(s.pool))
+				return errors.Join(ctx.SetHWDeviceContext(ref), ctx.SetHWFramesContext(s.pool))
 			})
 			return err
 		})
@@ -180,14 +191,26 @@ func (e *Encoder) Add(streamID int, p profile.Profile, flags ...ff.AVCodecFlag) 
 // has, such as a size which is odd. It opens the encoder, on the device of SetHardware
 // when it uses one, and closes it.
 func (e *Encoder) CheckEncoder(p profile.Profile) error {
+	_, err := e.TryEncoder(p)
+	return err
+}
+
+// TryEncoder is CheckEncoder, and returns the profile which Chosen would
+func (e *Encoder) TryEncoder(p profile.Profile) (profile.Profile, error) {
 	check, err := NewEncoder(func(*ff.AVPacket) error { return nil })
 	if err != nil {
-		return err
+		return nil, err
 	}
+	defer check.Close()
 	e.RLock()
 	check.device = e.device
 	e.RUnlock()
-	return errors.Join(check.Add(0, p), check.Close())
+	if err := check.Add(0, p); err != nil {
+		return nil, err
+	} else if c, exists := check.chosen[0]; exists {
+		return c.profile, nil
+	}
+	return p, nil
 }
 
 // Close releases every codec context this Encoder owns, and any subtitle which
@@ -207,7 +230,7 @@ func (e *Encoder) Close() error {
 			ff.AVCodec_packet_free(packet.AVPacket)
 		}
 	}
-	e.codecs, e.subtitles, e.surfaces = nil, nil, nil
+	e.codecs, e.subtitles, e.surfaces, e.chosen = nil, nil, nil, nil
 	return nil
 }
 

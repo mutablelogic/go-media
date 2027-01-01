@@ -83,8 +83,12 @@ func (e *Encoder) PixelFormats(p *profile.VideoProfile) ([]ff.AVPixelFormat, err
 	}
 	codec := p.Codec().Context()
 	e.RLock()
-	device := e.device
+	device, closeDevice, err := e.deviceFor(p)
 	e.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	defer closeDevice()
 
 	formats := slices.DeleteFunc(slices.Clone(codec.PixelFormats()), ff.AVUtil_pix_fmt_is_hwaccel)
 	if surfacesOnly(codec) {

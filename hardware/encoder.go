@@ -36,6 +36,38 @@ func DefaultEncoder(codec *ff.AVCodec) (*Device, error) {
 	return first(t, Open)
 }
 
+// Encoders returns the encoders for a codec, such as AV_CODEC_ID_H264, which take the
+// frames of a type of device. There may be no such device here.
+func Encoders(id ff.AVCodecID, t Type) []*ff.AVCodec {
+	var result []*ff.AVCodec
+	var opaque uintptr
+	for codec := ff.AVCodec_iterate(&opaque); codec != nil; codec = ff.AVCodec_iterate(&opaque) {
+		if codec.ID() == id && encoderFormat(codec, t) != ff.AV_PIX_FMT_NONE {
+			result = append(result, codec)
+		}
+	}
+	return result
+}
+
+// CodecTypes returns the types of device which an encoder or a decoder can use, in the
+// order of Types. There may be no such device here.
+func CodecTypes(codec *ff.AVCodec) []Type {
+	if codec == nil || ff.AVCodec_get_hw_config(codec, 0) == nil {
+		return nil
+	}
+	method := ff.AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX
+	if codec.IsEncoder() {
+		method = ff.AV_CODEC_HW_CONFIG_METHOD_HW_FRAMES_CTX
+	}
+	var result []Type
+	for _, t := range Types() {
+		if codecFormat(codec, ff.AVHWDeviceType(t), method) != ff.AV_PIX_FMT_NONE {
+			result = append(result, t)
+		}
+	}
+	return result
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
 

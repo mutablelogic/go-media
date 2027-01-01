@@ -9,8 +9,8 @@ import (
 )
 
 var (
-	Preferred = preferred
-	Missing   = missing
+	PreferredFor = preferred
+	Missing      = missing
 
 	FramesError = framesError
 )
