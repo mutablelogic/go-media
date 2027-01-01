@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -219,11 +218,7 @@ func (d *Device) FramesContext(format ff.AVPixelFormat, width, height, frames in
 	}
 	pool, err := newPool(ref, constraints.Formats()[0], format, width, height, frames)
 	if err != nil {
-		kind := gomedia.ErrInternalError
-		if errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EINVAL) {
-			kind = gomedia.ErrNotImplemented
-		}
-		return nil, fmt.Errorf("%w: %v can't make %dx%d frames of %v: %w", kind, d.info.Type, width, height, format, err)
+		return nil, fmt.Errorf("%w: %v can't make %dx%d frames of %v: %w", framesError(err), d.info.Type, width, height, format, err)
 	}
 	return pool, nil
 }
@@ -383,6 +378,16 @@ func newPool(device *ff.AVBufferRef, format, software ff.AVPixelFormat, width, h
 		return nil, err
 	}
 	return pool, nil
+}
+
+// framesError returns what kind of error FFmpeg's is, when it can't make frames:
+// ErrNotImplemented for those which the device never has
+func framesError(err error) error {
+	var code ff.AVError
+	if errors.As(err, &code) && (code.IsENOSYS() || code.IsEINVAL()) {
+		return gomedia.ErrNotImplemented
+	}
+	return gomedia.ErrInternalError
 }
 
 // openError returns why a device can't be used, from what FFmpeg logged, as its own error

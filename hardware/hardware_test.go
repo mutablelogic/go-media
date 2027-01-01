@@ -139,6 +139,15 @@ func TestOpenError(t *testing.T) {
 	assert.EqualError(t, hardware.OpenError(info, external, append(verbose, line(ff.AV_LOG_ERROR, "Failed"))...), prefix+"Failed")
 }
 
+// Only frames which a device never has aren't implemented
+func TestFramesError(t *testing.T) {
+	// These are the same on every platform
+	const ENOMEM, EINVAL = 12, 22
+	assert.Equal(t, gomedia.ErrNotImplemented, hardware.FramesError(ff.AVError(-EINVAL)))
+	assert.Equal(t, gomedia.ErrInternalError, hardware.FramesError(ff.AVError(-ENOMEM)))
+	assert.Equal(t, gomedia.ErrInternalError, hardware.FramesError(ff.AVError(ff.AVERROR_EXTERNAL)))
+}
+
 func TestOpenErrors(t *testing.T) {
 	_, err := hardware.Open(hardware.Type(ff.AV_HWDEVICE_TYPE_NONE), "")
 	assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
