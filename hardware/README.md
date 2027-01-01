@@ -46,6 +46,8 @@ func main() {
 
 - A device's name is a GPU's index, such as `"0"`, or for VAAPI a file, such as `"/dev/dri/renderD128"`
 - A GPU is in `Devices` once for each type it can be used as
+- `Devices` has one device for `QSV`, which is the first Intel GPU. To open another, name it with an option:
+  `Open(hardware.QSV, "", hardware.WithOption("child_device", "/dev/dri/renderD129"))`
 - A device is tested by making a frame on it, as some open but can't. FFmpeg can't say which frames a few types make, such
   as `dxva2`, so those aren't tested
 - `Default` leaves out a driver which uses the CPU, such as Mesa's `llvmpipe`. `Devices` has it, with `Software` set
