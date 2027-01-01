@@ -69,4 +69,5 @@ and Motion JPEG isn't found. Each is the first frame of FFmpeg's `testsrc`, 256 
 ## Sharing a Device
 
 Any decoder, filter or encoder which uses a device keeps it open, so `Close` can be called before they're closed. `Context`
-returns FFmpeg's device, for use with the [bindings](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/ffmpeg80).
+returns a reference to FFmpeg's device, for use with the
+[bindings](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/ffmpeg80). Release it with `AVUtil_buffer_unref`.

@@ -153,7 +153,7 @@ func TestOpenErrors(t *testing.T) {
 	assert.ErrorIs(t, err, gomedia.ErrBadParameter)
 	for _, typ := range types {
 		switch typ {
-		case hardware.CUDA, hardware.Vulkan, hardware.VAAPI, hardware.VideoToolbox:
+		case hardware.CUDA, hardware.Vulkan, hardware.VAAPI, hardware.VideoToolbox, hardware.D3D11VA, hardware.D3D12VA:
 			_, err := hardware.Open(typ, "99")
 			require.ErrorIs(t, err, gomedia.ErrNotFound)
 			assert.Contains(t, err.Error(), typ.String()+` "99"`)
@@ -192,8 +192,10 @@ func TestClose(t *testing.T) {
 		ctx := ff.AVCodec_alloc_context(codec)
 		require.NotNil(t, ctx)
 		defer ff.AVCodec_free_context(ctx)
-		require.NoError(t, ctx.SetHWDeviceContext(device.Context()))
-		assert.Equal(t, 2, ff.AVUtil_buffer_get_ref_count(device.Context()))
+		ref := device.Context()
+		require.NoError(t, ctx.SetHWDeviceContext(ref))
+		assert.Equal(t, 3, ff.AVUtil_buffer_get_ref_count(ref), "the device's, the codec's and this")
+		ff.AVUtil_buffer_unref(ref)
 
 		require.NoError(t, device.Close())
 		require.NoError(t, device.Close())
@@ -216,7 +218,9 @@ func TestCodecs(t *testing.T) {
 		for _, result := range results {
 			assert.Equal(t, results[0], result)
 		}
-		assert.Equal(t, 1, ff.AVUtil_buffer_get_ref_count(device.Context()), "a codec still uses the device")
+		ref := device.Context()
+		assert.Equal(t, 2, ff.AVUtil_buffer_get_ref_count(ref), "a codec still uses the device")
+		ff.AVUtil_buffer_unref(ref)
 
 		for _, codec := range results[0] {
 			t.Log(codec)

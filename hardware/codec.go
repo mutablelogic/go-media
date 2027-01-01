@@ -63,9 +63,7 @@ func (c Codec) String() string {
 // decoder of anything else isn't found, and nor is prores_ks_vulkan, which can crash.
 func (d *Device) Codecs() []Codec {
 	// Close can't then release it while it's used
-	d.mu.Lock()
-	ref := ff.AVUtil_buffer_ref(d.ref)
-	d.mu.Unlock()
+	ref := d.Context()
 	if ref == nil {
 		return nil
 	}

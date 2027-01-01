@@ -41,6 +41,9 @@ func fake(devices []Info) openFunc {
 		if i < 0 {
 			return nil, gomedia.ErrNotFound.Withf("no %v device %q", t, name)
 		}
+		if missing(devices[i]) {
+			return nil, openError(devices[i], errMissing, nil)
+		}
 		return &Device{info: devices[i]}, nil
 	}
 }

@@ -64,6 +64,9 @@ const (
 // errFrames is when a device opens, but has no frames
 var errFrames = errors.New("can't make frames")
 
+// errMissing is when Direct3D opens its default device, for an index there isn't
+var errMissing = errors.New("there's no device with that index")
+
 // What FFmpeg logs when it opens a device
 var (
 	reVulkan = regexp.MustCompile(`^Device \d+ selected: (.+) \(([a-z]+)\) \(0x[0-9a-f]+\)$`)
@@ -120,11 +123,14 @@ func Open(t Type, device string, opt ...Opt) (*Device, error) {
 			err = testFrames(d.ref)
 		}
 	})
+	d.info.Description, d.info.Software = describe(lines)
+	if d.ref != nil && missing(d.info) {
+		err = errMissing
+	}
 	if err != nil {
 		d.Close()
 		return nil, openError(d.info, err, lines)
 	}
-	d.info.Description, d.info.Software = describe(lines)
 	return d, nil
 }
 
@@ -173,13 +179,13 @@ func (d *Device) Type() Type {
 	return d.info.Type
 }
 
-// Context returns FFmpeg's device, for the bindings, or nil once it's closed. It's
-// released by Close, so whatever uses it for longer needs a reference of its own, which
-// SetHWDeviceContext makes.
+// Context returns a new reference to FFmpeg's device, for the bindings, or nil once it's
+// closed. It keeps the device open until the caller releases it with AVUtil_buffer_unref,
+// which can be as soon as something else has its own, such as from SetHWDeviceContext.
 func (d *Device) Context() *ff.AVBufferRef {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.ref
+	return ff.AVUtil_buffer_ref(d.ref)
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -245,8 +251,7 @@ func openEach(t Type, open openFunc) iter.Seq2[*Device, error] {
 	return func(yield func(*Device, error) bool) {
 		for _, name := range candidates(t) {
 			device, err := open(t, name)
-			if err == nil && missing(device.info) {
-				device.Close()
+			if errors.Is(err, errMissing) {
 				return
 			}
 			if !yield(device, err) {
@@ -347,6 +352,9 @@ func openError(info Info, err error, lines []ff.AVLogLine) error {
 	name := info.Type.String()
 	if info.Device != "" {
 		name += " " + strconv.Quote(info.Device)
+	}
+	if errors.Is(err, errMissing) {
+		return fmt.Errorf("%w: no %s device: %w", gomedia.ErrNotFound, name, err)
 	}
 	var reasons, others []string
 	for _, line := range lines {
