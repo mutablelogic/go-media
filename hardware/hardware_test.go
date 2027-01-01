@@ -228,7 +228,7 @@ func TestCodecs(t *testing.T) {
 			assert.Equal(t, results[0], result)
 		}
 		ref := device.Context()
-		if device.Type() != hardware.QSV { // FFmpeg's decoders for it each leak a pool of frames
+		if device.Type() != hardware.QSV { // Its decoders each leak a pool of frames in FFmpeg 8.0 to 8.0.3
 			assert.Equal(t, 2, ff.AVUtil_buffer_get_ref_count(ref), "a codec still uses the device")
 		}
 		ff.AVUtil_buffer_unref(ref)
