@@ -2,6 +2,7 @@ package profile
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -320,7 +321,12 @@ func VideoOptionsForCodec(codec *ff.AVCodec) []Option {
 		Description: "Video pixel format.",
 		Type:        "string",
 	}
-	for i, format := range codec.PixelFormats() {
+	formats := codec.PixelFormats()
+	if !slices.ContainsFunc(formats, func(f ff.AVPixelFormat) bool { return !ff.AVUtil_pix_fmt_is_hwaccel(f) }) {
+		// It's of the pixels on a device, which has its own formats
+		formats = nil
+	}
+	for i, format := range formats {
 		name := strings.TrimSpace(ff.AVUtil_get_pix_fmt_name(format))
 		if i == 0 {
 			pixel_format.Default = name

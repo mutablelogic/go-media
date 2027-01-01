@@ -181,11 +181,12 @@ func (e *encoding) limit(sink *ff.AVFilterContext) error {
 	if e.media == schema.MediaVideo {
 		formats := []ff.AVPixelFormat{par.PixelFormat()}
 		if v, ok := e.profile.(*profile.VideoProfile); e.open && ok && v.PixelFormat == nil {
-			// Frames are in memory, not a device's
+			// Frames are in memory, and the writer copies them to a device for an encoder
+			// which only takes those
 			all := codec.PixelFormats()
 			formats = slices.DeleteFunc(slices.Clone(all), ff.AVUtil_pix_fmt_is_hwaccel)
 			if len(formats) == 0 && len(all) > 0 {
-				return fmt.Errorf("%s only encodes a device's frames", codec.Name())
+				formats = []ff.AVPixelFormat{ff.AV_PIX_FMT_NV12}
 			}
 		}
 		if space := par.ColorSpace(); space != ff.AVCOL_SPC_UNSPECIFIED {
