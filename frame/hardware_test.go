@@ -1,6 +1,7 @@
 package frame_test
 
 import (
+	"errors"
 	"image"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 	require "github.com/stretchr/testify/require"
 )
 
-// eachDevice runs a test with each device there is here
+// eachDevice runs a test with each device there is here which FFmpeg can make frames for
 func eachDevice(t *testing.T, fn func(*testing.T, *hardware.Device)) {
 	t.Helper()
 	devices := hardware.Devices()
@@ -25,6 +26,12 @@ func eachDevice(t *testing.T, fn func(*testing.T, *hardware.Device)) {
 			device, err := hardware.Open(info.Type, info.Device)
 			require.NoError(t, err)
 			defer device.Close()
+			pool, err := device.FramesContext(ff.AV_PIX_FMT_NV12, 320, 240, 1)
+			if errors.Is(err, gomedia.ErrNotImplemented) {
+				t.Skip(err)
+			}
+			require.NoError(t, err)
+			ff.AVUtil_buffer_unref(pool)
 			fn(t, device)
 		})
 	}
@@ -176,6 +183,26 @@ func TestHardware_UploadTo(t *testing.T) {
 		assert.ErrorIs(t, err, gomedia.ErrBadParameter)
 		_, err = pattern(t, ff.AV_PIX_FMT_RGB24, 320, 240).UploadTo(pool)
 		assert.ErrorIs(t, err, gomedia.ErrNotImplemented)
+	})
+}
+
+// What a decoder couldn't crop is cropped once the frame is in memory
+func TestHardware_Crop(t *testing.T) {
+	eachDevice(t, func(t *testing.T, device *hardware.Device) {
+		src := pattern(t, ff.AV_PIX_FMT_NV12, 320, 240)
+		up, err := src.Upload(device)
+		require.NoError(t, err)
+		defer up.Close()
+		up.SetCrop(8, 4, 16, 2)
+		down, err := up.Download()
+		require.NoError(t, err)
+		defer down.Close()
+		assert.Equal(t, 320-24, down.Width())
+		assert.Equal(t, 240-6, down.Height())
+		assert.Equal(t, src.Bytes(0)[4*src.Linesize(0)+8:][:296], down.Bytes(0)[:296])
+		assert.Equal(t, src.Bytes(1)[2*src.Linesize(1)+8:][:296], down.Bytes(1)[:296])
+		left, top, right, bottom := down.Crop()
+		assert.Equal(t, [4]int{}, [4]int{left, top, right, bottom})
 	})
 }
 

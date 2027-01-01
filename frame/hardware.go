@@ -105,18 +105,57 @@ func (f *VideoFrame) UploadTo(frames *ff.AVBufferRef) (*VideoFrame, error) {
 		dst.Close()
 		return nil, err
 	}
-	dst.SetWidth(f.Width())
-	dst.SetHeight(f.Height())
+
+	// FFmpeg needs the buffers of both to be the same size
+	src := f
+	if f.Width() != pool.Width() || f.Height() != pool.Height() {
+		if src, err = f.pad(pool.Width(), pool.Height()); err != nil {
+			dst.Close()
+			return nil, err
+		}
+		defer src.Close()
+	}
+
 	// The colors are copied first, as some devices keep them with the pixels
-	if err := errors.Join(ff.AVUtil_frame_copy_props(dst.AVFrame, f.AVFrame), ff.AVUtil_hwframe_transfer_data(dst.AVFrame, f.AVFrame)); err != nil {
+	if err := errors.Join(ff.AVUtil_frame_copy_props(dst.AVFrame, f.AVFrame), ff.AVUtil_hwframe_transfer_data(dst.AVFrame, src.AVFrame)); err != nil {
 		dst.Close()
 		return nil, err
 	}
+	dst.SetWidth(f.Width())
+	dst.SetHeight(f.Height())
 	return dst, nil
 }
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// pad returns a copy of a frame in memory whose buffers are larger, with the picture at
+// the top left
+func (f *VideoFrame) pad(width, height int) (*VideoFrame, error) {
+	dst, err := NewVideoFrame(f.Stream())
+	if err != nil {
+		return nil, err
+	}
+	dst.SetPixFmt(f.PixFmt())
+	dst.SetWidth(width)
+	dst.SetHeight(height)
+	if err := dst.AllocateBuffers(); err != nil {
+		dst.Close()
+		return nil, err
+	}
+	for plane := range ff.AVUtil_pix_fmt_count_planes(f.PixFmt()) {
+		clear(dst.Bytes(plane))
+	}
+	dst.SetWidth(f.Width())
+	dst.SetHeight(f.Height())
+	if err := ff.AVUtil_frame_copy(dst.AVFrame, f.AVFrame); err != nil {
+		dst.Close()
+		return nil, err
+	}
+	dst.SetWidth(width)
+	dst.SetHeight(height)
+	return dst, nil
+}
 
 // pool returns the frames which a frame on a device is from, or nil
 func (f *VideoFrame) pool() *ff.AVHWFramesContext {
@@ -180,6 +219,12 @@ func (f *VideoFrame) download(format ff.AVPixelFormat) (*VideoFrame, error) {
 	// FFmpeg makes the frame's buffers, and clears the rest of it
 	dst.SetPixFmt(format)
 	if err := errors.Join(ff.AVUtil_hwframe_transfer_data(dst.AVFrame, f.AVFrame), ff.AVUtil_frame_copy_props(dst.AVFrame, f.AVFrame)); err != nil {
+		dst.Close()
+		return nil, err
+	}
+
+	// A decoder can't take the left and top off a frame which is on a device
+	if err := ff.AVUtil_frame_apply_cropping(dst.AVFrame); err != nil {
 		dst.Close()
 		return nil, err
 	}

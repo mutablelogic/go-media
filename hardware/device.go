@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
@@ -195,7 +196,8 @@ func (d *Device) Context() *ff.AVBufferRef {
 // as AV_PIX_FMT_NV12, and a size. The caller releases it with AVUtil_buffer_unref, and
 // any frame from it keeps it, and the device, until it's closed. The number of frames is
 // how many there are to start with, which for QSV, and some others, is the most which can
-// be used at once.
+// be used at once. The error is ErrNotImplemented when the device has no such frames, rather
+// than for something which may pass, such as having no memory left.
 func (d *Device) FramesContext(format ff.AVPixelFormat, width, height, frames int) (*ff.AVBufferRef, error) {
 	if width <= 0 || height <= 0 || frames < 0 {
 		return nil, gomedia.ErrBadParameter.Withf("invalid size %dx%d, for %d frames", width, height, frames)
@@ -217,7 +219,11 @@ func (d *Device) FramesContext(format ff.AVPixelFormat, width, height, frames in
 	}
 	pool, err := newPool(ref, constraints.Formats()[0], format, width, height, frames)
 	if err != nil {
-		return nil, gomedia.ErrNotImplemented.Withf("%v can't make %dx%d frames of %v: %v", d.info.Type, width, height, format, err)
+		kind := gomedia.ErrInternalError
+		if errors.Is(err, syscall.ENOSYS) || errors.Is(err, syscall.EINVAL) {
+			kind = gomedia.ErrNotImplemented
+		}
+		return nil, fmt.Errorf("%w: %v can't make %dx%d frames of %v: %w", kind, d.info.Type, width, height, format, err)
 	}
 	return pool, nil
 }

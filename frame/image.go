@@ -116,10 +116,10 @@ func (f *VideoFrame) Image(opt ...ImageOpt) (image.Image, error) {
 		}
 		defer memory.Close()
 		img, err := memory.image(o)
-		if err != nil {
-			return nil, err
+		if err != nil || o.rgb || o.scale || !memory.viewable() {
+			return img, err
 		}
-		return cloneImage(img), nil
+		return cloneImage(img), nil // It shares the pixels of what's closed
 	}
 	return f.image(o)
 }

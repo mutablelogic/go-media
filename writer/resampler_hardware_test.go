@@ -2,9 +2,11 @@ package writer
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
 	// Packages
+	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	hardware "github.com/mutablelogic/go-media/hardware"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
@@ -40,6 +42,9 @@ func TestVideoRescaler_Hardware(t *testing.T) {
 			require.NoError(t, err)
 			defer device.Close()
 			up, err := src.Upload(device)
+			if errors.Is(err, gomedia.ErrNotImplemented) {
+				t.Skip(err)
+			}
 			require.NoError(t, err)
 			defer up.Close()
 
@@ -72,6 +77,41 @@ func TestVideoRescaler_Hardware(t *testing.T) {
 				assert.True(t, bytes.Equal(rows[0], rows[1]), format)
 			}
 			assert.True(t, up.IsHardware())
+
+			// An encoder which takes frames on the device is given the frame as it is, unless
+			// it's another size or range, which can't be converted there
+			for _, test := range []struct {
+				width         int
+				frame, target ff.AVColorRange
+				match         bool
+			}{
+				{320, limited, noRange, true},
+				{320, noRange, limited, true},
+				{320, full, full, true},
+				{320, full, noRange, false},
+				{640, limited, noRange, false},
+			} {
+				par := ff.AVCodec_parameters_alloc()
+				defer ff.AVCodec_parameters_free(par)
+				par.SetCodecType(ff.AVMEDIA_TYPE_VIDEO)
+				par.SetPixelFormat(up.PixFmt())
+				par.SetWidth(test.width)
+				par.SetHeight(240)
+				par.SetColorRange(test.target)
+				up.SetColorRange(test.frame)
+				r, err := NewResampler(par, 0, ff.AVUtil_rational(1, 25))
+				require.NoError(t, err)
+				defer r.Close()
+				var got frame.Frame
+				err = r.Process(up, func(f frame.Frame) error { got = f; return nil })
+				if test.match {
+					require.NoError(t, err, test)
+					assert.Same(t, up, got)
+				} else {
+					assert.ErrorIs(t, err, gomedia.ErrNotImplemented, test)
+					assert.Nil(t, got)
+				}
+			}
 		})
 	}
 }
