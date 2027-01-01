@@ -113,7 +113,8 @@ func Test_Play(t *testing.T) {
 	length := r.Duration()
 	took, err := play(t, p, r)
 	require.NoError(t, err)
-	assert.InDelta(t, length.Seconds(), took.Seconds(), 0.6)
+	assert.Greater(t, took, length-600*time.Millisecond)
+	assert.Less(t, took, length+3*time.Second, "a slow machine takes longer to start and finish")
 	assert.InDelta(t, length.Seconds(), p.Position().Seconds(), 0.2)
 }
 

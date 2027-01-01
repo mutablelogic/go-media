@@ -69,6 +69,7 @@ The [examples](examples/README.md) are small programs, each with one job, and th
 | [profile](profile/README.md) | How a stream is encoded, output formats, and lists of the codecs, formats and devices there are |
 | [graph](graph/README.md) | Passes media through FFmpeg's filters, such as to scale, overlay, mix or join it |
 | [segmenter](segmenter/README.md) | Cuts audio at silence or near given times, and classifies it as speech, music, silence or noise |
+| [hardware](hardware/README.md) | Finds the GPUs and other devices there are, and the codecs which work with each |
 | [player](player/README.md) | Plays video and audio in a window, with subtitles |
 | [thumbnailer](https://pkg.go.dev/github.com/mutablelogic/go-media/thumbnailer) | Finds the scenes of a video, and its best thumbnails |
 
