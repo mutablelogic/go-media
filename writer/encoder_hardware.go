@@ -3,11 +3,13 @@ package writer
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	hardware "github.com/mutablelogic/go-media/hardware"
+	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
@@ -34,6 +36,17 @@ type surfaces struct {
 // needed, which is before 2.9. It's as many as an encoder keeps, with a few to spare.
 const fixedFrames = 32
 
+// amfSuffix is of the encoders which end the program with a Direct3D 11 frame from
+// another pool
+const amfSuffix = "_amf"
+
+// losslessFormats are those which FFV1 encodes from a device's frames. Other encoders may
+// open with more than 4:2:0, and then fail, or have the wrong pictures, so a profile has to
+// set it.
+var losslessFormats = []ff.AVPixelFormat{
+	ff.AV_PIX_FMT_NV12, ff.AV_PIX_FMT_YUV422P, ff.AV_PIX_FMT_YUV444P, ff.AV_PIX_FMT_BGR0,
+}
+
 // deviceFormats are the formats which devices have in place of others with the same pixels
 var deviceFormats = map[ff.AVPixelFormat]ff.AVPixelFormat{
 	ff.AV_PIX_FMT_YUV420P:     ff.AV_PIX_FMT_NV12,
@@ -54,8 +67,101 @@ func (e *Encoder) Hardware(streamID int) (hardware.Info, bool) {
 	return hardware.Info{}, false
 }
 
+// PixelFormats returns the formats of frames in memory which a profile's encoder takes, or
+// nil for any. With a device, they're those which it has too. An encoder which only takes
+// frames on a device has NV12, and P010LE when it opens with it. The profile doesn't need a
+// size or a frame rate.
+func (e *Encoder) PixelFormats(p *profile.VideoProfile) ([]ff.AVPixelFormat, error) {
+	codec := p.Codec().Context()
+	if codec == nil {
+		return nil, gomedia.ErrBadParameter.With("profile has no resolved codec")
+	}
+	e.RLock()
+	device := e.device
+	e.RUnlock()
+
+	formats := slices.DeleteFunc(slices.Clone(codec.PixelFormats()), ff.AVUtil_pix_fmt_is_hwaccel)
+	if surfacesOnly(codec) {
+		if device == nil {
+			var err error
+			if device, err = hardware.DefaultEncoder(codec); err != nil {
+				return []ff.AVPixelFormat{ff.AV_PIX_FMT_NV12}, nil
+			}
+			defer device.Close()
+		}
+		return surfacePixels(p, device)
+	}
+	if device == nil || device.Encoder(codec) == ff.AV_PIX_FMT_NONE {
+		return formats, nil
+	}
+	has := device.Formats()
+	if len(has) == 0 {
+		return formats, nil
+	}
+	both := slices.DeleteFunc(slices.Clone(formats), func(f ff.AVPixelFormat) bool {
+		if f == ff.AV_PIX_FMT_BGRA && codec.ID().Name() == "mjpeg" {
+			return true // mjpeg_qsv has no pictures with these on a device
+		}
+		other, exists := deviceFormats[f]
+		return !slices.Contains(has, f) && !(exists && slices.Contains(has, other))
+	})
+	if len(both) == 0 {
+		return formats, nil
+	}
+	return both, nil
+}
+
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// surfacePixels returns the formats for an encoder which only takes frames on a device, as
+// FFmpeg doesn't say: NV12, and P010LE if it opens with it, as not every encoder can
+func surfacePixels(p *profile.VideoProfile, device *hardware.Device) ([]ff.AVPixelFormat, error) {
+	has := device.Formats()
+	if p.Codec().Context().ID().Name() == "ffv1" {
+		return slices.DeleteFunc(slices.Clone(losslessFormats), func(f ff.AVPixelFormat) bool {
+			return f != ff.AV_PIX_FMT_NV12 && !slices.Contains(has, f)
+		}), nil
+	}
+	formats := []ff.AVPixelFormat{ff.AV_PIX_FMT_NV12}
+	if !slices.Contains(has, ff.AV_PIX_FMT_P010LE) {
+		return formats, nil
+	}
+	try, err := p.Clone()
+	if err != nil {
+		return nil, err
+	}
+	for _, option := range []struct {
+		name  string
+		value any
+		set   bool
+	}{
+		{profile.OptionWidth, 256, p.Width != nil},
+		{profile.OptionHeight, 256, p.Height != nil},
+		{profile.OptionFrameRate, 25.0, p.FrameRate != nil},
+		{profile.OptionPixelFormat, ff.AV_PIX_FMT_P010LE.String(), false},
+	} {
+		if !option.set {
+			if err := try.Set(option.name, option.value); err != nil {
+				return nil, err
+			}
+		}
+	}
+	e, err := NewEncoder(func(*ff.AVPacket) error { return nil })
+	if err != nil {
+		return nil, err
+	}
+	defer e.Close()
+	e.SetHardware(device)
+
+	// It isn't worth logging when it doesn't
+	ff.AVUtil_log_capture_only(ff.AV_LOG_PANIC, func() {
+		if e.CheckEncoder(try) == nil {
+			formats = append(formats, ff.AV_PIX_FMT_P010LE)
+		}
+	})
+	return formats, nil
+}
 
 // surfacesOnly returns whether an encoder only takes frames which are on a device
 func surfacesOnly(codec *ff.AVCodec) bool {
@@ -114,7 +220,7 @@ func openSurfaces(codec *ff.AVCodec, par *ff.AVCodecParameters, device *hardware
 		for _, pixels := range formats {
 			pool, err := device.FramesContext(pixels, par.Width(), par.Height(), frames, hardware.WithColorRange(par.ColorRange()))
 			if err == nil {
-				s := &surfaces{info: device.Info(), pool: pool, format: pixels, from: from, fixed: frames > 0}
+				s := &surfaces{info: device.Info(), pool: pool, format: pixels, from: from, fixed: frames > 0 || strings.HasSuffix(codec.Name(), amfSuffix)}
 				if err = open(s, format, ref); err == nil {
 					return s, nil
 				}

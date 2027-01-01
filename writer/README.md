@@ -165,6 +165,8 @@ func transcode(ctx context.Context, r *reader.Reader, to string, video *profile.
 - Software encoders don't use the device, and it's an error when it isn't of a type which the encoder needs
 - The profile's pixel format is that of the pixels, such as `nv12`, or `p010le` for 10-bit, and is `nv12` in place of
   `yuv420p`
+- A graph's target gives an encoder which only takes frames on a device `nv12`, or `p010le` for 10-bit if it can encode
+  it, and FFV1 some others. To keep more color, such as 4:4:4, set the profile's pixel format
 - The writer's `Hardware(stream)` returns the device whose frames an encoder takes
 - `Codecs` of a device lists the encoders which work with it
 

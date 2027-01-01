@@ -216,6 +216,22 @@ func (d *Device) Context() *ff.AVBufferRef {
 	return ff.AVUtil_buffer_ref(d.ref)
 }
 
+// Formats returns the pixel formats in memory which there can be frames of on the device,
+// or nil when it's closed, or FFmpeg doesn't say. An encoder may not take them all.
+func (d *Device) Formats() []ff.AVPixelFormat {
+	ref := d.Context()
+	if ref == nil {
+		return nil
+	}
+	defer ff.AVUtil_buffer_unref(ref)
+	constraints := ff.AVUtil_hwdevice_get_hwframe_constraints(ref)
+	if constraints == nil {
+		return nil
+	}
+	defer ff.AVUtil_hwframe_constraints_free(constraints)
+	return slices.Clone(constraints.SoftwareFormats())
+}
+
 // FramesContext returns a pool of frames on the device, whose pixels have a format, such
 // as AV_PIX_FMT_NV12, and a size. The caller releases it with AVUtil_buffer_unref, and
 // any frame from it keeps it, and the device, until it's closed. The number of frames is

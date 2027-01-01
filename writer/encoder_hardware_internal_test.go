@@ -74,6 +74,9 @@ func TestWriter_Hardware_Passthrough(t *testing.T) {
 			assert.True(t, same(up))
 			up.SetCrop(2, 2, 0, 0)
 			assert.False(t, same(up), "cropped")
+			s.fixed = true
+			assert.False(t, same(up), "another pool, which the encoder can't take")
+			s.fixed = false
 			up.SetCrop(0, 0, 16, 0)
 			assert.False(t, same(up), "cropped at the right")
 			up.SetCrop(0, 0, 0, 0)
