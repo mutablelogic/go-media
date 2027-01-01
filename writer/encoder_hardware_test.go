@@ -221,7 +221,14 @@ func Test_EncoderHardware_Encoder(t *testing.T) {
 		require.NoError(t, err)
 		defer up.Close()
 		up.SetPts(1)
-		require.NoError(t, e.Encode(up))
+		want := 2
+		if e.Fixed(0) {
+			// Such as QSV's with an older runtime
+			assert.ErrorIs(t, e.Encode(up), gomedia.ErrBadParameter)
+			want = 1
+		} else {
+			require.NoError(t, e.Encode(up))
+		}
 
 		up.SetCrop(2, 2, 0, 0)
 		assert.ErrorIs(t, e.Encode(up), gomedia.ErrBadParameter)
@@ -243,7 +250,7 @@ func Test_EncoderHardware_Encoder(t *testing.T) {
 
 		// In the profile's format, yuv420p, which the device has in another order
 		require.NoError(t, e.Flush(0))
-		assert.Equal(t, 2, packets)
+		assert.Equal(t, want, packets)
 		require.NoError(t, e.Add(1, encodes(t, name)))
 		for i, f := range frames[:3] {
 			f.SetStream(1)
@@ -254,7 +261,7 @@ func Test_EncoderHardware_Encoder(t *testing.T) {
 			assert.Equal(t, int64(i)+100, f.Pts())
 		}
 		require.NoError(t, e.Flush(1))
-		assert.Equal(t, 5, packets)
+		assert.Equal(t, want+3, packets)
 		assert.Equal(t, []int64{100, 101, 102}, times)
 	})
 }
@@ -265,13 +272,11 @@ func Test_EncoderHardware_Transcode(t *testing.T) {
 	eachEncoder(t, func(t *testing.T, device *hardware.Device, name string) {
 		for _, color := range []string{"tv", "pc"} {
 			from, to := filepath.Join(t.TempDir(), "from.mkv"), filepath.Join(t.TempDir(), "to.mkv")
-			w, err := writer.Create(t.Context(), from, profile.OutputWithName("matroska"),
-				writer.WithProfile(0, encodes(t, "mpeg4", profile.OptionVideoBitrate, 8000000)))
-			if slices.ContainsFunc(profile.ListCodecs(profile.CodecListRequest{}), func(c *profile.Codec) bool { return c.Name == "libx264" && c.IsEncoder }) {
-				require.NoError(t, w.Close())
-				w, err = writer.Create(t.Context(), from, profile.OutputWithName("matroska"),
-					writer.WithProfile(0, encodes(t, "libx264", profile.OptionPixelFormat, "yuv420p", profile.OptionColorRange, color)))
+			p := encodes(t, "mpeg4", profile.OptionVideoBitrate, 8000000)
+			if ff.AVCodec_find_encoder_by_name("libx264") != nil {
+				p = encodes(t, "libx264", profile.OptionPixelFormat, "yuv420p", profile.OptionColorRange, color)
 			}
+			w, err := writer.Create(t.Context(), from, profile.OutputWithName("matroska"), writer.WithProfile(0, p))
 			require.NoError(t, err)
 			for _, f := range frames {
 				require.NoError(t, w.Encode(f))
