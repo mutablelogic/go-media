@@ -58,6 +58,10 @@ const (
 	Subtitle = CodecType(ff.AVMEDIA_TYPE_SUBTITLE)
 )
 
+// privateProfile is FFmpeg's name for the codec profile of an encoder which has it as an
+// option of its own, which is OptionVideoProfile or OptionAudioProfile here
+const privateProfile = "profile"
+
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
@@ -463,7 +467,7 @@ func OptionsForCodec(codec *ff.AVCodec) []Option {
 			// below - letting the codec's own option dict take over for
 			// codecs that declare no static codec.Profiles() list (see the
 			// "profile" case in AudioProfileMeta.Set / VideoProfileMeta.Set).
-			if name == "profile" {
+			if name == privateProfile {
 				switch codec.Type() {
 				case ff.AVMEDIA_TYPE_AUDIO:
 					name = OptionAudioProfile

@@ -181,7 +181,7 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 			if len(r.codec.Profiles()) > 0 {
 				r.Profile = nil
 			} else {
-				delete(opts, name)
+				delete(opts, privateProfile)
 			}
 		case OptionWidth:
 			r.Width = nil
@@ -215,7 +215,7 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 			if len(r.codec.Profiles()) > 0 {
 				r.Profile, err = optionString(name, value)
 			} else {
-				opts[name] = value
+				opts[privateProfile] = value
 			}
 		case OptionWidth:
 			r.Width, err = optionUint(name, value, math.MaxInt32)
