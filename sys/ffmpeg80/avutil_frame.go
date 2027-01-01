@@ -429,7 +429,20 @@ func (ctx *AVFrame) Linesize(plane int) int {
 	return int(ctx.linesize[plane])
 }
 
-// Return size of a plane in bytes
+// HWFramesContext returns the pool of frames which a frame on a device is from, or nil.
+// It's owned by the frame.
+func (ctx *AVFrame) HWFramesContext() *AVBufferRef {
+	return (*AVBufferRef)(ctx.hw_frames_ctx)
+}
+
+// SetHWFramesContext sets the pool of frames which a frame on a device is from, or none
+// when it's nil. The frame has its own reference to it.
+func (ctx *AVFrame) SetHWFramesContext(frames *AVBufferRef) error {
+	return hwSetRef(&ctx.hw_frames_ctx, frames)
+}
+
+// Return size of a plane in bytes, which is zero for a frame on a device, as its data
+// isn't in memory
 func (ctx *AVFrame) Planesize(plane int) int {
 	if plane < 0 || plane >= int(C.AV_NUM_DATA_POINTERS) {
 		return 0
@@ -448,7 +461,7 @@ func (ctx *AVFrame) Planesize(plane int) int {
 				return 0
 			}
 		}
-	} else if ctx.Height() > 0 && ctx.PixFmt() != AV_PIX_FMT_NONE {
+	} else if ctx.Height() > 0 && ctx.PixFmt() != AV_PIX_FMT_NONE && !AVUtil_pix_fmt_is_hwaccel(ctx.PixFmt()) {
 		h := ctx.Height()
 		if plane == 1 || plane == 2 {
 			if desc := AVUtil_get_pix_fmt_desc(ctx.PixFmt()); desc != nil {

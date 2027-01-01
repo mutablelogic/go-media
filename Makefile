@@ -609,7 +609,7 @@ test-heif: libheif
 
 .PHONY: test-ffmpeg
 test-ffmpeg: go-dep go-tidy ffmpeg
-	@echo ... test sys/${SYS_VERSION} reader writer frame thumbnailer graph
+	@echo ... test sys/${SYS_VERSION} reader writer frame thumbnailer graph hardware
 	@${CGO_ENV} ${GO} test ${ARGS} ./sys/${SYS_VERSION}
 	@${CGO_ENV} ${GO} test ${ARGS} ./internal/... ./log
 	@${CGO_ENV} ${GO} test ${ARGS} ./reader/...
@@ -617,6 +617,7 @@ test-ffmpeg: go-dep go-tidy ffmpeg
 	@${CGO_ENV} ${GO} test ${ARGS} ./frame/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./thumbnailer/...
 	@${CGO_ENV} ${GO} test ${ARGS} ./graph/...
+	@${CGO_ENV} ${GO} test ${ARGS} ./hardware/...
 
 .PHONY: test-profile
 test-profile: ffmpeg

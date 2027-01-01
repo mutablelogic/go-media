@@ -22,9 +22,6 @@ import "C"
 // buffer source. Those which aren't set don't change the buffer source.
 type AVBufferSrcParameters C.AVBufferSrcParameters
 
-// AVBufferRef is a reference to a buffer
-type AVBufferRef C.AVBufferRef
-
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 

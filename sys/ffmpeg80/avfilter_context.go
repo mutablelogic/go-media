@@ -64,6 +64,19 @@ func (c *AVFilterContext) NumOutputs() uint {
 	return uint(c.nb_outputs)
 }
 
+// HWDeviceContext returns the device which the filter uses, or nil. It's owned by the
+// filter.
+func (c *AVFilterContext) HWDeviceContext() *AVBufferRef {
+	return (*AVBufferRef)(c.hw_device_ctx)
+}
+
+// SetHWDeviceContext sets the device which the filter uses, or none when it's nil,
+// before the filter is initialized. The filter has its own reference to it. It's for
+// filters with AVFILTER_FLAG_HWDEVICE, such as hwupload.
+func (c *AVFilterContext) SetHWDeviceContext(device *AVBufferRef) error {
+	return hwSetRef(&c.hw_device_ctx, device)
+}
+
 // Initialize a filter allocated with AVFilterGraph_alloc_filter, with options as
 // text, as in "640:-2:flags=bicubic". Options may also be set before it, with
 // AVUtil_opt_set and AV_OPT_SEARCH_CHILDREN, as plain values.
