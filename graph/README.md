@@ -156,7 +156,9 @@ Each type of device has its own filters:
 - Frames are copied to the device, or to memory, where a filter needs them to be: `hwupload` and `hwdownload` are
   added. A copy takes time, so put filters for the device next to each other
 - Filters which only change a frame's time, or choose frames, such as `fps`, `trim`, `setpts` and `split`, take them
-  where they are
+  where they are. `select` takes them in memory when it uses `scene`
+- `hwmap=derive_device=opencl` maps frames to another type of device, whose filters can follow it, and
+  `hwmap=derive_device=vaapi:reverse=1` maps them back to the graph's, when the drivers can
 - A source is decoded on the device when everything it's linked to takes its frames there, and the device has a
   decoder for its codec. Video which is turned upright is decoded in memory, unless `WithoutRotation` is given
 - A target's writer uses the graph's device, unless it has its own

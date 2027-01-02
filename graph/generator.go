@@ -71,8 +71,14 @@ func (b *build) addGenerators(s *state, threads int, v *schema.Validation) {
 	// A filter may make frames in the format which those after it need, such
 	// as one which has transparency, so find which it is in the whole graph.
 	// That's closed first, as a filter's input, such as a device, may only be
-	// opened once at a time.
+	// opened once at a time. It may have to be built again, as newChecked does.
 	whole := newBuild(s, 1, true, b.hints, v)
+	for whole != nil && whole.again {
+		whole.release()
+		whole.close()
+		b.hints.reset()
+		whole = newBuild(s, 1, true, b.hints, v)
+	}
 	if whole == nil {
 		return
 	}

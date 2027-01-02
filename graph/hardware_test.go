@@ -3,6 +3,8 @@ package graph_test
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	// Packages
@@ -131,6 +133,7 @@ func Test_Hardware_Run(t *testing.T) {
 			{"[in:v]" + small + ",hwdownload,format=nv12,hflip,hflip[out:0]", encoder, []string{"device", "device", "memory", "memory", "memory", "memory"}},
 			{"[in:v]format=nv12,hwupload," + small + "[out:0]", encoder, []string{"memory", "memory", "device", "device"}},
 			{"[in:v]split[a][b];[a]nullsink;[b]" + small + "[out:0]", encoder, nil},
+			{"[in:v]select='gte(scene,0)'," + small + "[out:0]", encoder, []string{"memory", "memory>device", "device"}},
 		} {
 			if test.codec == "" {
 				continue
@@ -202,6 +205,14 @@ func Test_Hardware_Errors(t *testing.T) {
 		for _, other := range []string{"scale_vaapi", "scale_qsv", "scale_vulkan", "scale_cuda"} {
 			if other != scale && ff.AVFilter_get_by_name(other) != nil {
 				assert.ErrorContains(t, validate(other+"=w=160:h=120", graph.WithHardware(device)), "the graph's device is "+device.Type().String())
+			}
+		}
+		for _, other := range []string{"avgblur_opencl", "avgblur_vulkan"} {
+			if other := ff.AVFilter_get_by_name(other); other != nil && !strings.HasSuffix(other.Name(), device.Type().String()) {
+				to := strings.TrimPrefix(other.Name(), "avgblur_")
+				if err := validate(scale+"=w=160:h=120,hwmap=derive_device="+to+","+other.Name(), graph.WithHardware(device)); err != nil {
+					assert.NotContains(t, err.Error(), "the graph's device is") // The drivers may not
+				}
 			}
 		}
 		closed, err := hardware.Open(device.Type(), device.Info().Device)
@@ -403,14 +414,25 @@ func Test_Hardware_Settle(t *testing.T) {
 			require.NoError(t, err)
 			defer ff.AVUtil_buffer_unref(pool)
 			var frames []*frame.VideoFrame
-			for i := range 3 {
+			for i := range 5 {
 				f := newPicture(t, format, 320, 240, byte(50+40*i))
 				defer f.Close()
+				if i >= 2 {
+					f.SetColorRange(ff.AVCOL_RANGE_MPEG) // It makes a new scaler
+				}
 				f.SetPts(int64(1000 + i))
 				frames = append(frames, f)
 			}
 			require.NoError(t, graph.Settle(pool, ff.AVUtil_rational(1, 25), frames, func(i int, f *frame.VideoFrame) error {
 				require.True(t, f.IsHardware())
+
+				// Anything which was freed is used again, for something else
+				for range 20 {
+					par := ff.AVCodec_parameters_alloc()
+					defer ff.AVCodec_parameters_free(par)
+					par.SetCodecType(ff.AVMEDIA_TYPE_AUDIO)
+					par.SetPixelFormat(ff.AVPixelFormat(100000))
+				}
 				assert.EqualValues(t, 1000+i, f.Pts(), format)
 				got, err := f.DownloadAs(ff.AV_PIX_FMT_NV12)
 				require.NoError(t, err)
@@ -458,4 +480,87 @@ func newPicture(t *testing.T, format ff.AVPixelFormat, width, height int, luma b
 		}
 	}
 	return f
+}
+
+// Frames are in memory for an encoder which doesn't take the device's format, also when the
+// graph has a filter with no inputs, whose frames' format is found first
+func Test_Hardware_Generator(t *testing.T) {
+	eachDevice(t, func(t *testing.T, device *hardware.Device, _, _ string) {
+		found := false
+		if device.Info().Software {
+			t.Skip("it's slow")
+		}
+		for _, codec := range device.Codecs() {
+			for _, format := range []ff.AVPixelFormat{ff.AV_PIX_FMT_P010LE, ff.AV_PIX_FMT_YUV444P} {
+				if found || !codec.Encoder || !slices.Contains(codec.Formats, ff.AVUtil_get_pix_fmt_name(format)) {
+					continue
+				}
+				video, err := profile.NewVideoProfile(codec.Name)
+				require.NoError(t, err)
+				if video.Set(profile.OptionPixelFormat, ff.AVUtil_get_pix_fmt_name(format)) != nil {
+					continue
+				}
+				found = true
+				g := graph.New(graph.WithHardware(device))
+				defer g.Close()
+				r, err := reader.Open(t.Context(), "../etc/test/sample.mp4")
+				require.NoError(t, err)
+				_, err = g.AddSource("in", r)
+				require.NoError(t, err)
+				path := filepath.Join(t.TempDir(), "out.mkv")
+				w, err := writer.Create(t.Context(), path, profile.OutputWithName("matroska"))
+				require.NoError(t, err)
+				audio, err := profile.NewAudioProfile("flac")
+				require.NoError(t, err)
+				_, err = g.AddTarget("out", w, graph.WithProfile(video), graph.WithProfile(audio))
+				require.NoError(t, err)
+				require.NoError(t, g.Parse("[in:v]trim=end_frame=20[out:0];anullsrc=duration=1[out:1]"))
+				_, err = g.Validate()
+				require.NoError(t, err)
+				require.NoError(t, g.Run(t.Context()), codec.Name)
+				assert.Len(t, lumas(t, path), 20)
+			}
+		}
+		if !found {
+			t.Skip("there's no encoder with another format")
+		}
+	})
+}
+
+// Frames can be mapped to another type of device and back
+func Test_Hardware_Map(t *testing.T) {
+	eachDevice(t, func(t *testing.T, device *hardware.Device, scale, encoder string) {
+		if device.Type() != hardware.VAAPI || ff.AVFilter_get_by_name("hflip_vulkan") == nil {
+			t.Skip("it's for VAAPI, with Vulkan's filters")
+		}
+		want := lumas(t, "../etc/test/sample.mp4")
+		for _, text := range []string{
+			"[in:v]" + scale + "=w=320:h=240,hwmap=derive_device=vulkan,hflip_vulkan,hflip_vulkan,hwmap=derive_device=vaapi:reverse=1[out:0]",
+			"[in:v]hwmap=derive_device=vulkan,hflip_vulkan,hflip_vulkan,hwmap=derive_device=vaapi:reverse=1[out:0]",
+		} {
+			links, _, got := hardwareRun(t, device, text, encoder)
+			assert.NotContains(t, links, "memory", text)
+			require.InDelta(t, len(want), len(got), 1)
+			assert.InDelta(t, want[50], got[50], 6)
+		}
+	})
+}
+
+// Filters for a device move the chroma samples, as those in memory do
+func Test_Hardware_Location(t *testing.T) {
+	eachDevice(t, func(t *testing.T, device *hardware.Device, _, _ string) {
+		for filter, want := range map[string]string{
+			"null": "left", "hflip_vulkan": "", "vflip_vulkan": "", "flip_vulkan": "", "transpose_vaapi": "", "transpose_vt": "",
+			"scale_vulkan=w=160:h=120": "left", "scale_vaapi=w=160:h=120": "left", "scale_vaapi=w=160:h=120:out_chroma_location=center": "",
+		} {
+			name, _, _ := strings.Cut(filter, "=")
+			if ff.AVFilter_get_by_name(name) == nil {
+				continue
+			} else if _, suffix, ok := strings.Cut(name, "_"); ok && suffix != device.Type().String() && !(suffix == "vt" && device.Type() == hardware.VideoToolbox) {
+				continue
+			}
+			_, v, _ := hardwareRun(t, device, "[in:v]"+filter+"[out:0]", "mpeg4")
+			assert.Equal(t, want, v.Profiles[0].Format.ChromaLocation, filter)
+		}
+	})
 }

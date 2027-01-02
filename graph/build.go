@@ -102,10 +102,7 @@ func newChecked(s *state, threads int, check bool, v *schema.Validation) *build 
 		if len(v.Problems) > 0 {
 			return nil
 		}
-
-		// Where frames are depends on the encoders
-		clear(hints.sources)
-		clear(hints.downloads)
+		hints.reset()
 	}
 }
 

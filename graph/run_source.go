@@ -43,13 +43,14 @@ type source struct {
 type sourcePad struct {
 	pad      schema.Pad
 	ctx      *ff.AVFilterContext
-	timebase ff.AVRational     // The buffer source's
-	rate     ff.AVRational     // Of video's frames, or 0/1 when it isn't known
-	clock    *clock            // The source's
-	next     int64             // When the last frame ends, in the timebase
-	pool     *ff.AVBufferRef   // Of frames on a device, which the build has, or nil
-	convert  *writer.Resampler // For frames which a decoder didn't have on the device
-	upright  bool              // The graph turns its frames, so their display matrix isn't theirs
+	timebase ff.AVRational         // The buffer source's
+	rate     ff.AVRational         // Of video's frames, or 0/1 when it isn't known
+	clock    *clock                // The source's
+	next     int64                 // When the last frame ends, in the timebase
+	pool     *ff.AVBufferRef       // Of frames on a device, which the build has, or nil
+	convert  *writer.Resampler     // For frames which a decoder didn't have on the device
+	par      *ff.AVCodecParameters // What it converts them to
+	upright  bool                  // The graph turns its frames, so their display matrix isn't theirs
 	closed   bool
 }
 

@@ -101,6 +101,13 @@ func newHints() *hints {
 	}
 }
 
+// reset removes where frames are, before a graph is built again, as that depends on the
+// encoders
+func (h *hints) reset() {
+	clear(h.sources)
+	clear(h.downloads)
+}
+
 // deviceType returns the type of device which a filter's frames are on, or false
 func deviceType(filter string) (hardware.Type, bool) {
 	if filter == "hwupload_cuda" {
@@ -116,12 +123,7 @@ func deviceType(filter string) (hardware.Type, bool) {
 // checkDevice returns an error when a filter needs a device which the graph doesn't have
 func (s *state) checkDevice(n *Node) error {
 	t, exists := deviceType(n.node.Filter)
-	if !exists {
-		return nil
-	} else if s.device != nil {
-		if s.device.Type() != t {
-			return fmt.Errorf("%s is for %v, and the graph's device is %v", n.node.Filter, t, s.device.Type())
-		}
+	if !exists || (s.device != nil && s.device.Type() == t) {
 		return nil
 	}
 
@@ -131,14 +133,49 @@ func (s *state) checkDevice(n *Node) error {
 	}) {
 		return nil
 	}
+	if s.device != nil {
+		return fmt.Errorf("%s is for %v, and the graph's device is %v", n.node.Filter, t, s.device.Type())
+	}
 	return fmt.Errorf("%s needs a %v device: make the graph with WithHardware", n.node.Filter, t)
+}
+
+// isOther returns whether a filter's frames are on another type of device than the
+// graph's, which "hwmap" maps them to
+func (s *state) isOther(filter string) bool {
+	t, exists := deviceType(filter)
+	return exists && s.device != nil && s.device.Type() != t
+}
+
+// isPlaceless returns whether a filter takes its frames where they are
+func isPlaceless(node *schema.Node) bool {
+	if !slices.Contains(placelessFilters, node.Filter) {
+		return false
+	} else if node.Filter != "select" {
+		return true
+	}
+
+	// It compares the pictures, in memory, when its expression has the "scene" variable
+	opts, err := ResolveOptions(*node)
+	return err == nil && !slices.ContainsFunc(opts, func(opt schema.Option) bool { return strings.Contains(opt.Value, "scene") })
+}
+
+// mapsTo returns the type of device which "hwmap" derives from that of its frames, or
+// empty
+func mapsTo(node *schema.Node) string {
+	opts, _ := ResolveOptions(*node)
+	for _, opt := range opts {
+		if opt.Name == "derive_device" {
+			return opt.Value
+		}
+	}
+	return ""
 }
 
 // setDevice gives a filter the graph's device, before it's initialized
 func (s *state) setDevice(ctx *ff.AVFilterContext, filter string) error {
 	if s.device == nil || !ctx.Filter().Flags().Is(ff.AVFILTER_FLAG_HWDEVICE) {
 		return nil
-	} else if filter == "libplacebo" && s.device.Type() != hardware.Vulkan {
+	} else if s.isOther(filter) || (filter == "libplacebo" && s.device.Type() != hardware.Vulkan) {
 		return nil
 	}
 	ref := s.device.Context()
@@ -162,8 +199,13 @@ func (b *build) output(s *state, pad schema.Pad) place {
 	case filter == "hwupload" || filter == "hwupload_cuda":
 		return onDevice
 	case filter == "hwmap":
+		if s.device != nil && mapsTo(n.node) == s.device.Type().String() {
+			return onDevice // Back from another type
+		}
 		return elsewhere
-	case slices.Contains(placelessFilters, filter):
+	case s.isOther(filter):
+		return elsewhere
+	case isPlaceless(n.node):
 		// They're where its input's are
 		for _, link := range s.schema.Links {
 			if link.To.Node == pad.Node {
@@ -191,8 +233,13 @@ func (b *build) input(s *state, pad schema.Pad) place {
 	case filter == "hwdownload":
 		return onDevice
 	case filter == "hwmap":
+		if to := mapsTo(n.node); s.device != nil && to != "" && to != s.device.Type().String() {
+			return onDevice // To another type
+		}
 		return elsewhere
-	case slices.Contains(placelessFilters, filter):
+	case s.isOther(filter):
+		return elsewhere
+	case isPlaceless(n.node):
 		return anyPlace
 	default:
 		if _, exists := deviceType(filter); exists {
@@ -453,15 +500,19 @@ func (p *sourcePad) settle(f *frame.VideoFrame) (result *frame.VideoFrame, err e
 	}
 	if src.PixFmt() != pool.SoftwareFormat() {
 		if p.convert == nil {
-			par := ff.AVCodec_parameters_alloc()
-			defer ff.AVCodec_parameters_free(par)
-			par.SetCodecType(ff.AVMEDIA_TYPE_VIDEO)
-			par.SetPixelFormat(pool.SoftwareFormat())
-			par.SetWidth(pool.Width())
-			par.SetHeight(pool.Height())
-			par.SetColorRange(src.ColorRange())
-			par.SetColorSpace(src.Colorspace())
-			if p.convert, err = writer.NewResampler(par, 0, p.timebase); err != nil {
+			// The resampler uses them until it's closed
+			if p.par == nil {
+				if p.par = ff.AVCodec_parameters_alloc(); p.par == nil {
+					return nil, gomedia.ErrInternalError.With("unable to allocate codec parameters")
+				}
+			}
+			p.par.SetCodecType(ff.AVMEDIA_TYPE_VIDEO)
+			p.par.SetPixelFormat(pool.SoftwareFormat())
+			p.par.SetWidth(pool.Width())
+			p.par.SetHeight(pool.Height())
+			p.par.SetColorRange(src.ColorRange())
+			p.par.SetColorSpace(src.Colorspace())
+			if p.convert, err = writer.NewResampler(p.par, 0, p.timebase); err != nil {
 				return nil, err
 			}
 		}
@@ -483,10 +534,16 @@ func (p *sourcePad) settle(f *frame.VideoFrame) (result *frame.VideoFrame, err e
 
 // close frees what settle uses
 func (p *sourcePad) close() error {
-	if p.convert == nil {
-		return nil
+	var err error
+	if p.convert != nil {
+		err = p.convert.Close()
+		p.convert = nil
 	}
-	return p.convert.Close()
+	if p.par != nil {
+		ff.AVCodec_parameters_free(p.par)
+		p.par = nil
+	}
+	return err
 }
 
 // inEncoder returns a frame which a target's encoder takes, and a function to close it
