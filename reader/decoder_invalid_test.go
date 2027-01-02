@@ -24,11 +24,11 @@ func newInvalidDecoder(t *testing.T) *Decoder {
 func TestDecoder_SkipInvalid_Limit(t *testing.T) {
 	d := newInvalidDecoder(t)
 	for i := 1; i < maxInvalidPackets; i++ {
-		if !d.skipInvalid(0) {
+		if !d.skipInvalid(nil, 0) {
 			t.Fatalf("rejected packet %d isn't skipped, want it skipped", i)
 		}
 	}
-	if d.skipInvalid(0) {
+	if d.skipInvalid(nil, 0) {
 		t.Fatalf("rejected packet %d is skipped, want decoding to fail", maxInvalidPackets)
 	}
 }
@@ -38,17 +38,17 @@ func TestDecoder_SkipInvalid_Limit(t *testing.T) {
 func TestDecoder_SkipInvalid_Reset(t *testing.T) {
 	d := newInvalidDecoder(t)
 	for i := 1; i < maxInvalidPackets; i++ {
-		if !d.skipInvalid(0) {
+		if !d.skipInvalid(nil, 0) {
 			t.Fatalf("rejected packet %d isn't skipped, want it skipped", i)
 		}
 	}
-	d.validPacket(0)
+	d.validPacket(nil, 0)
 	for i := 1; i < maxInvalidPackets; i++ {
-		if !d.skipInvalid(0) {
+		if !d.skipInvalid(nil, 0) {
 			t.Fatalf("rejected packet %d after an accepted one isn't skipped, want it skipped", i)
 		}
 	}
-	if d.skipInvalid(0) {
+	if d.skipInvalid(nil, 0) {
 		t.Fatalf("rejected packet %d after an accepted one is skipped, want decoding to fail", maxInvalidPackets)
 	}
 }
@@ -59,15 +59,15 @@ func TestDecoder_SkipInvalid_Reset(t *testing.T) {
 func TestDecoder_SkipInvalid_Streams(t *testing.T) {
 	d := newInvalidDecoder(t)
 	for i := 1; i < maxInvalidPackets; i++ {
-		if !d.skipInvalid(0) || !d.skipInvalid(1) {
+		if !d.skipInvalid(nil, 0) || !d.skipInvalid(nil, 1) {
 			t.Fatalf("rejected packet %d of a stream isn't skipped, want it skipped", i)
 		}
 	}
-	d.validPacket(1)
-	if !d.skipInvalid(1) {
+	d.validPacket(nil, 1)
+	if !d.skipInvalid(nil, 1) {
 		t.Fatal("rejected packet of stream 1 after an accepted one isn't skipped, want it skipped")
 	}
-	if d.skipInvalid(0) {
+	if d.skipInvalid(nil, 0) {
 		t.Fatalf("rejected packet %d of stream 0 is skipped, want decoding to fail", maxInvalidPackets)
 	}
 }

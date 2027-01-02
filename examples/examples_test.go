@@ -173,6 +173,11 @@ func Test_Frames(t *testing.T) {
 	files, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Len(t, files, 40)
+
+	// On a device, or in software when there's none
+	dir = t.TempDir()
+	run(t, "frames", "-every", "2s", "-hardware", media+"sample.mp4", dir)
+	size(t, filepath.Join(dir, "frame-0004.000s.jpg"), 1280, 720)
 }
 
 // size checks the size of a JPEG

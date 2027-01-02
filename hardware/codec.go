@@ -79,8 +79,38 @@ func (d *Device) Codecs() []Codec {
 	return result
 }
 
+// Decoder returns FFmpeg's decoder for a codec which uses the device's type, and the
+// pixel format of its frames, for the bindings, or nil when there's none. It may not be
+// the one which FFmpeg decodes with in software, such as for AV1. The device itself may
+// not be able to decode the codec, or not every profile and size of it.
+func (d *Device) Decoder(codec ff.AVCodecID) (*ff.AVCodec, ff.AVPixelFormat) {
+	return findDecoder(codec, d.info.Type)
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// findDecoder returns the first decoder for a codec which uses a type of device, and the
+// format of its frames. FFmpeg's choice for the codec is before any others.
+func findDecoder(id ff.AVCodecID, t Type) (*ff.AVCodec, ff.AVPixelFormat) {
+	format := func(codec *ff.AVCodec) ff.AVPixelFormat {
+		return codecFormat(codec, ff.AVHWDeviceType(t), ff.AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)
+	}
+	if codec := ff.AVCodec_find_decoder(id); codec == nil {
+		return nil, ff.AV_PIX_FMT_NONE
+	} else if f := format(codec); f != ff.AV_PIX_FMT_NONE {
+		return codec, f
+	}
+	var opaque uintptr
+	for codec := ff.AVCodec_iterate(&opaque); codec != nil; codec = ff.AVCodec_iterate(&opaque) {
+		if codec.ID() != id || !ff.AVCodec_is_decoder(codec) {
+			continue
+		} else if f := format(codec); f != ff.AV_PIX_FMT_NONE {
+			return codec, f
+		}
+	}
+	return nil, ff.AV_PIX_FMT_NONE
+}
 
 // findCodecs returns the codecs which work with a device
 func findCodecs(device *ff.AVBufferRef, t ff.AVHWDeviceType) []Codec {

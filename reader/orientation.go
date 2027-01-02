@@ -238,8 +238,8 @@ func (r *Reader) lookAhead(ctx context.Context, stream int) (result picture) {
 		}
 
 		// Its picture, without waiting for those which are displayed before it
-		if err := decoder.decode(stream, packet); err == nil {
-			err = decoder.decode(stream, nil)
+		if err := decoder.decode(ctx, stream, packet); err == nil {
+			err = decoder.decode(ctx, stream, nil)
 			if err != nil && !errors.Is(err, io.EOF) {
 				break
 			}

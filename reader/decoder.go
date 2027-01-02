@@ -1,9 +1,11 @@
 package reader
 
 import (
+	"context"
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -11,6 +13,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	hardware "github.com/mutablelogic/go-media/hardware"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
 
@@ -41,11 +44,14 @@ type FrameFn func(frame.Frame) error
 type Decoder struct {
 	sync.RWMutex
 	fn      FrameFn
+	opts    decoderOpts
 	include map[int]bool
 	options map[int][]string // codec options for each stream, as key=value
 	codecs  map[int]*ff.AVCodecContext
 	headers map[int]string // of the subtitle streams, which have their styles
 	invalid map[int]int    // packets in a row which each stream's codec rejected as invalid data
+	accel   map[int]*accel // the streams which are given to a device
+	with    map[int]decodedWith
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -61,12 +67,22 @@ const maxInvalidPackets = 100
 
 // NewDecoder creates an empty Decoder that passes every frame it decodes to
 // fn. Use Add to register which streams should be decoded before passing
-// the Decoder to Reader.Decode.
-func NewDecoder(fn FrameFn) (*Decoder, error) {
+// the Decoder to Reader.Decode. It decodes in software, unless there's the
+// option WithHardware.
+func NewDecoder(fn FrameFn, opts ...DecoderOpt) (*Decoder, error) {
 	if fn == nil {
 		return nil, gomedia.ErrBadParameter.With("nil callback function")
 	}
-	return &Decoder{fn: fn, include: make(map[int]bool), options: make(map[int][]string)}, nil
+	d := &Decoder{fn: fn, include: make(map[int]bool), options: make(map[int][]string)}
+	for _, opt := range opts {
+		if err := opt(&d.opts); err != nil {
+			return nil, err
+		}
+	}
+	if d.opts.required && !d.opts.hardware {
+		return nil, gomedia.ErrBadParameter.With("WithRequired needs WithHardware")
+	}
+	return d, nil
 }
 
 // Add registers stream for decoding. Streams which are never registered
@@ -74,6 +90,10 @@ func NewDecoder(fn FrameFn) (*Decoder, error) {
 // frame decoding without affecting the PacketFn. The options are codec
 // options as key=value pairs, such as "skip_frame=nokey" to only decode
 // keyframes.
+//
+// With hardware, the options can be of any of FFmpeg's decoders for the codec, and only
+// have an effect when it's the one which is used. AV1 has others on a device than in
+// software.
 func (d *Decoder) Add(stream int, opts ...string) error {
 	d.Lock()
 	defer d.Unlock()
@@ -108,38 +128,36 @@ func (d *Decoder) open(input *ff.AVFormatContext) error {
 	d.codecs = make(map[int]*ff.AVCodecContext, len(d.include))
 	d.headers = make(map[int]string)
 	d.invalid = make(map[int]int, len(d.include))
+	d.accel = make(map[int]*accel)
+	d.with = make(map[int]decodedWith)
+
+	// The codecs keep the devices open
+	var devices []*hardware.Device
+	defer func() {
+		for _, device := range devices {
+			device.Close()
+		}
+	}()
 	for _, stream := range input.Streams() {
 		index := stream.Index()
 		if !d.include[index] {
 			continue
 		}
-
-		par := stream.CodecPar()
-		codec := ff.AVCodec_find_decoder(par.CodecID())
-		if codec == nil {
-			return gomedia.ErrBadParameter.Withf("no decoder found for stream %d", index)
+		if d.opts.wants(index) && stream.CodecPar().CodecType() != ff.AVMEDIA_TYPE_VIDEO {
+			d.with[index] = decodedWith{reason: gomedia.ErrNotImplemented.Withf("stream %d isn't video", index)}
+		} else if d.opts.wants(index) {
+			err := d.openHardware(stream, &devices)
+			if err == nil {
+				continue
+			} else if d.opts.required || errors.Is(err, errClosed) {
+				return err
+			}
+			d.with[index] = decodedWith{reason: err}
 		}
-
-		ctx := ff.AVCodec_alloc_context(codec)
-		if ctx == nil {
-			return gomedia.ErrInternalError.With("failed to allocate codec context")
-		}
-
-		if err := ff.AVCodec_parameters_to_context(ctx, par); err != nil {
-			ff.AVCodec_free_context(ctx)
+		ctx, err := d.openSoftware(stream)
+		if err != nil {
 			return err
 		}
-		ctx.SetTimeBase(stream.TimeBase())
-		if ctx.CodecType() == ff.AVMEDIA_TYPE_SUBTITLE {
-			// A subtitle's time and duration are from its packet's
-			ctx.SetPktTimeBase(stream.TimeBase())
-		}
-
-		if err := d.openCodec(ctx, codec, d.options[index]); err != nil {
-			ff.AVCodec_free_context(ctx)
-			return err
-		}
-
 		d.codecs[index] = ctx
 		if ctx.CodecType() == ff.AVMEDIA_TYPE_SUBTITLE {
 			d.headers[index] = ctx.SubtitleHeader()
@@ -148,9 +166,50 @@ func (d *Decoder) open(input *ff.AVFormatContext) error {
 	return nil
 }
 
+// openSoftware opens the codec which FFmpeg decodes a stream with
+func (d *Decoder) openSoftware(stream *ff.AVStream) (*ff.AVCodecContext, error) {
+	codec := ff.AVCodec_find_decoder(stream.CodecPar().CodecID())
+	if codec == nil {
+		return nil, gomedia.ErrBadParameter.Withf("no decoder found for stream %d", stream.Index())
+	}
+	return d.openStream(stream, codec, nil)
+}
+
+// openStream opens a codec for a stream, with the stream's codec options. The
+// function, if any, is called before it's opened.
+func (d *Decoder) openStream(stream *ff.AVStream, codec *ff.AVCodec, fn func(*ff.AVCodecContext) error) (*ff.AVCodecContext, error) {
+	ctx := ff.AVCodec_alloc_context(codec)
+	if ctx == nil {
+		return nil, gomedia.ErrInternalError.With("failed to allocate codec context")
+	}
+	if err := ff.AVCodec_parameters_to_context(ctx, stream.CodecPar()); err != nil {
+		ff.AVCodec_free_context(ctx)
+		return nil, err
+	}
+	ctx.SetTimeBase(stream.TimeBase())
+	if kind := ctx.CodecType(); kind == ff.AVMEDIA_TYPE_SUBTITLE || kind == ff.AVMEDIA_TYPE_VIDEO {
+		// A subtitle's time and duration are from its packet's, and so are those of the
+		// fields which some devices make frames of
+		ctx.SetPktTimeBase(stream.TimeBase())
+	}
+	if fn != nil {
+		if err := fn(ctx); err != nil {
+			ff.AVCodec_free_context(ctx)
+			return nil, err
+		}
+	}
+	if err := d.openCodec(ctx, codec, d.options[stream.Index()]); err != nil {
+		ff.AVCodec_free_context(ctx)
+		return nil, err
+	}
+	return ctx, nil
+}
+
 // openCodec opens a codec context with codec options as key=value pairs,
 // each split at its first "=", so a value can contain spaces. An option the
-// codec doesn't recognise is an error, as FFmpeg leaves it in the dictionary
+// codec doesn't recognise is an error, as FFmpeg leaves it in the dictionary. With
+// hardware, it's only one when no other decoder of the codec has it either, as the
+// device's decoder may not be software's.
 func (d *Decoder) openCodec(ctx *ff.AVCodecContext, codec *ff.AVCodec, opts []string) error {
 	if len(opts) == 0 {
 		return ff.AVCodec_open(ctx, codec, nil)
@@ -169,7 +228,11 @@ func (d *Decoder) openCodec(ctx *ff.AVCodecContext, codec *ff.AVCodec, opts []st
 	if err := ff.AVCodec_open(ctx, codec, dict); err != nil {
 		return err
 	}
-	if keys := ff.AVUtil_dict_keys(dict); len(keys) > 0 {
+	keys := ff.AVUtil_dict_keys(dict)
+	if d.opts.hardware {
+		keys = slices.DeleteFunc(keys, func(key string) bool { return isDecoderOption(codec.ID(), key) })
+	}
+	if len(keys) > 0 {
 		return gomedia.ErrBadParameter.Withf("invalid codec options for %s: %v", codec.Name(), keys)
 	}
 	return nil
@@ -183,43 +246,58 @@ func (d *Decoder) close() error {
 	for _, ctx := range d.codecs {
 		ff.AVCodec_free_context(ctx)
 	}
-	d.codecs, d.headers, d.invalid = nil, nil, nil
+	for _, a := range d.accel {
+		a.release()
+	}
+	d.codecs, d.headers, d.invalid, d.accel = nil, nil, nil, nil
 	return nil
 }
 
 // decode sends packet (or nil, to flush) to the codec registered for
 // stream and passes any resulting frames to fn. If stream has no
 // registered codec, this is a no-op - the stream was discarded via Add.
-func (d *Decoder) decode(stream int, packet *ff.AVPacket) error {
+func (d *Decoder) decode(ctx context.Context, stream int, packet *ff.AVPacket) error {
 	d.RLock()
-	ctx, ok := d.codecs[stream]
+	codec, ok := d.codecs[stream]
 	included := d.include[stream]
+	a := d.accel[stream]
 	d.RUnlock()
 	if !ok || !included {
 		return nil
 	}
 
-	if ctx.CodecType() == ff.AVMEDIA_TYPE_SUBTITLE {
-		return d.decodeSubtitle(ctx, stream, packet)
+	if codec.CodecType() == ff.AVMEDIA_TYPE_SUBTITLE {
+		return d.decodeSubtitle(codec, stream, packet)
 	}
-	return d.decodeFrame(ctx, stream, packet)
+	if a != nil && !a.decoded {
+		return d.decodeHardware(ctx, a, codec, stream, packet)
+	}
+	return d.decodeFrame(codec, stream, packet)
 }
 
 // skipInvalid counts a packet of the stream which its codec rejected as
 // invalid data, and returns whether it's skipped, which it is unless it's
 // the maxInvalidPackets'th in a row
-func (d *Decoder) skipInvalid(stream int) bool {
+func (d *Decoder) skipInvalid(ctx *ff.AVCodecContext, stream int) bool {
 	d.Lock()
 	defer d.Unlock()
+	if a := d.accel[stream]; a != nil && ctx == a.software {
+		a.invalid++
+		return a.invalid < maxInvalidPackets
+	}
 	d.invalid[stream]++
 	return d.invalid[stream] < maxInvalidPackets
 }
 
 // validPacket resets the count of packets in a row of the stream which its
 // codec rejected as invalid data
-func (d *Decoder) validPacket(stream int) {
+func (d *Decoder) validPacket(ctx *ff.AVCodecContext, stream int) {
 	d.Lock()
 	defer d.Unlock()
+	if a := d.accel[stream]; a != nil && ctx == a.software {
+		a.invalid = 0
+		return
+	}
 	if d.invalid[stream] > 0 {
 		d.invalid[stream] = 0
 	}
@@ -231,16 +309,19 @@ func (d *Decoder) validPacket(stream int) {
 // in a row are, when the stream can't be decoded.
 func (d *Decoder) decodeFrame(ctx *ff.AVCodecContext, stream int, packet *ff.AVPacket) error {
 	if err := ff.AVCodec_send_packet(ctx, packet); errors.Is(err, ff.AVError(ff.AVERROR_INVALIDDATA)) && packet != nil {
-		if d.skipInvalid(stream) {
+		if d.skipInvalid(ctx, stream) {
 			return nil
 		}
 		return err
 	} else if err != nil {
 		return err
 	}
-	d.validPacket(stream)
+	d.validPacket(ctx, stream)
 
 	isVideo := ctx.CodecType() == ff.AVMEDIA_TYPE_VIDEO
+	d.RLock()
+	a := d.accel[stream]
+	d.RUnlock()
 
 	for {
 		var f frame.Frame
@@ -268,6 +349,21 @@ func (d *Decoder) decodeFrame(ctx *ff.AVCodecContext, stream int, packet *ff.AVP
 			return err
 		}
 		raw.SetTimeBase(ctx.TimeBase())
+		if a != nil && ctx == a.software {
+			// Software can decode what the device hasn't
+			if err := d.useSoftware(a); err != nil {
+				f.Close()
+				return err
+			}
+			a = nil
+		}
+		if a != nil {
+			vf, err := d.prepare(a, f.(*frame.VideoFrame))
+			if err != nil {
+				return err
+			}
+			f = vf
+		}
 
 		err := d.fn(f)
 		f.Close()
@@ -372,7 +468,7 @@ func (d *Decoder) decodeCaptions(ctx *ff.AVCodecContext, stream int, packet *ff.
 
 // flush drains any frames buffered by every registered codec, at end of
 // stream.
-func (d *Decoder) flush() error {
+func (d *Decoder) flush(ctx context.Context) error {
 	d.RLock()
 	streams := make([]int, 0, len(d.codecs))
 	for stream := range d.codecs {
@@ -381,7 +477,7 @@ func (d *Decoder) flush() error {
 	d.RUnlock()
 
 	for _, stream := range streams {
-		if err := d.decode(stream, nil); err != nil {
+		if err := d.decode(ctx, stream, nil); err != nil {
 			return err
 		}
 	}

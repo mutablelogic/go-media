@@ -728,7 +728,7 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 		}
 
 		if decoder != nil {
-			if err := decoder.decode(packet.StreamIndex(), packet); err != nil {
+			if err := decoder.decode(ctx, packet.StreamIndex(), packet); err != nil {
 				if errors.Is(err, io.EOF) {
 					return nil
 				}
@@ -740,7 +740,7 @@ func (r *Reader) Decode(ctx context.Context, packetfn PacketFn, decoder *Decoder
 	// End of stream: drain any frames buffered by the decoder, which can
 	// also be stopped early
 	if decoder != nil {
-		if err := decoder.flush(); err != nil && !errors.Is(err, io.EOF) {
+		if err := decoder.flush(ctx); err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
 	}
