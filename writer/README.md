@@ -168,6 +168,7 @@ func transcode(ctx context.Context, r *reader.Reader, to string, video *profile.
 - A graph's target gives an encoder which only takes frames on a device `nv12`, or `p010le` for 10-bit if it can encode
   it, and FFV1 some others. To keep more color, such as 4:4:4, set the profile's pixel format
 - The writer's `Hardware(stream)` returns the device whose frames an encoder takes
+- `Accepts(stream, frame)` returns whether an encoder takes a device's frame as it is, without a copy
 - `Codecs` of a device lists the encoders which work with it
 
 A profile can also [choose its encoder](../profile/README.md#hardware), such as `h264` with `auto`. The writer opens

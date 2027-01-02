@@ -125,6 +125,13 @@ func (e *Encoder) SetHardware(device *hardware.Device) {
 	e.device = device
 }
 
+// Device returns the device of SetHardware, or nil
+func (e *Encoder) Device() *hardware.Device {
+	e.RLock()
+	defer e.RUnlock()
+	return e.device
+}
+
 // Add opens a codec context for streamID from the given profile. Codec-
 // specific options come from profile.Options(), applied the same way
 // Writer applies Output.Opts to the format context. Any flags (e.g.

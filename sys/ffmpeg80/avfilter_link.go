@@ -76,6 +76,12 @@ func (l *AVFilterLink) ColorRange() AVColorRange {
 	return AVColorRange(l.color_range)
 }
 
+// Return a new reference to the pool of video frames which are on a device, or nil, which
+// the caller frees with AVUtil_buffer_unref
+func (l *AVFilterLink) HWFramesContext() *AVBufferRef {
+	return (*AVBufferRef)(C.avfilter_link_get_hw_frames_ctx((*C.AVFilterLink)(l)))
+}
+
 // Return the sample format of audio frames
 func (l *AVFilterLink) SampleFormat() AVSampleFormat {
 	return AVSampleFormat(l.format)

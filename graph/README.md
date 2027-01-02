@@ -120,6 +120,51 @@ g.AddFrameTarget("loudness", func(f frame.Frame) error {
 g.Parse("[in:a]ebur128=metadata=1[loudness:0]")
 ```
 
+## Using a Device
+
+With `WithHardware`, a graph can use the filters for a [device](../hardware/README.md), such as a GPU, and
+decode and encode video there, without copying frames to memory:
+
+```go
+device, err := hardware.Default()
+if err != nil {
+	return err
+}
+defer device.Close() // After the graph
+
+g := graph.New(graph.WithHardware(device))
+defer g.Close()
+...
+video, err := profile.NewVideoProfile("h264")
+...
+video.Set(profile.OptionHardware, profile.HardwareAuto)
+g.AddTarget("out", w, graph.WithProfile(video))
+g.Parse("[in:v]scale_vaapi=w=1280:h=720[out:0]")
+```
+
+Each type of device has its own filters:
+
+| Device | Filters end with |
+| --- | --- |
+| CUDA | `_cuda`, `_npp` |
+| VAAPI | `_vaapi` |
+| Quick Sync | `_qsv` |
+| VideoToolbox | `_vt`, `_videotoolbox` |
+| Vulkan | `_vulkan` |
+| Direct3D | `_d3d11`, `_d3d12` |
+
+- Frames are copied to the device, or to memory, where a filter needs them to be: `hwupload` and `hwdownload` are
+  added. A copy takes time, so put filters for the device next to each other
+- Filters which only change a frame's time, or choose frames, such as `fps`, `trim`, `setpts` and `split`, take them
+  where they are. `select` takes them in memory when it uses `scene`
+- `hwmap=derive_device=opencl` maps frames to another type of device, whose filters can follow it, and
+  `hwmap=derive_device=vaapi:reverse=1` maps them back to the graph's, when the drivers can
+- A source is decoded on the device when everything it's linked to takes its frames there, and the device has a
+  decoder for its codec. Video which is turned upright is decoded in memory, unless `WithoutRotation` is given
+- A target's writer uses the graph's device, unless it has its own
+- `AddFrameTarget` has frames in memory
+- A link's `Hardware` from `Validate` is the type of device its frames are on, or empty for memory
+
 ## Storing as JSON
 
 `Schema` returns a graph's structure, which `encoding/json` writes and reads:
@@ -199,5 +244,5 @@ if err := g.Run(ctx); err != ctx.Err() {
   reading
 - A photo, or video whose rotation is only in its frames, isn't turned upright when it's from an input
   which can't seek, such as a pipe
-- Frames are decoded, filtered and encoded by the CPU
+- The CPU does the work, unless the graph has a [device](#using-a-device)
 - Which filters there are depends on how FFmpeg was built: `drawtext` needs FreeType, and `subtitles` needs libass, for example
