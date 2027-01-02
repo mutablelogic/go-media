@@ -1,4 +1,5 @@
-// linkcheck is linked with each of the libraries, and prints their versions.
+// linkcheck is linked with each of the libraries, and prints their versions, and
+// the GPUs and other devices which can be used.
 // It's run where a program which uses them would be, such as in the runtime
 // image, as it doesn't start when what they link with isn't there.
 package main
@@ -8,6 +9,7 @@ import (
 	"os"
 
 	// Packages
+	hardware "github.com/mutablelogic/go-media/hardware"
 	chromaprint "github.com/mutablelogic/go-media/sys/chromaprint"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 	libass "github.com/mutablelogic/go-media/sys/libass"
@@ -42,4 +44,13 @@ func main() {
 	libexif.Exif_content_unref(content)
 	vad.Free()
 	fmt.Println("libexif, libfvad")
+
+	// There may be none, or only a driver which uses the CPU, such as Mesa's llvmpipe
+	for _, device := range hardware.Devices() {
+		kind := "device"
+		if device.Software {
+			kind = "software"
+		}
+		fmt.Println(kind, device.Type, device.Device, device.Description)
+	}
 }

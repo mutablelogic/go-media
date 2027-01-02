@@ -6,7 +6,7 @@
 #            tools and headers to build with them. It has no Go, so a project
 #            uses its own version of Go to build on it.
 #   runtime  Debian, with only the packages which a program linked with the
-#            libraries needs to run.
+#            libraries needs to run, and the drivers of AMD's and Intel's GPUs.
 #   linkcheck
 #            A program linked with the libraries, built on dev and run on
 #            runtime, to check them. It isn't published.
@@ -75,15 +75,24 @@ ARG LICENSE
 ARG SPDX
 ARG SOURCE
 
-# Install the shared libraries which the static libraries link with
+# Install the shared libraries which the static libraries link with, and GPU
+# drivers, of which Intel's is in Debian's non-free section
 COPY etc/docker/packages.sh /usr/local/bin/go-media-packages
-RUN set -x && apt-get update -y \
+RUN set -x && sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update -y \
     && apt-get install -y --no-install-recommends $(go-media-packages runtime ${LICENSE}) \
     && rm -rf /var/lib/apt/lists/*
 
 # The licenses: go-media is Apache 2.0, and the libraries are linked with
 # FFmpeg under the GPL or LGPL version 3 (see NOTICE)
 COPY LICENSE NOTICE etc/licenses/GPL-3.0.txt /usr/share/doc/go-media/
+
+# What NVIDIA's Container Toolkit adds to a container from the host's driver:
+# its default leaves out encoding and decoding (video), and Vulkan (graphics)
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,video,graphics
+
+# Where Mesa keeps compiled shaders, as a user may have no home folder
+ENV MESA_SHADER_CACHE_DIR=/tmp/mesa
 
 LABEL org.opencontainers.image.source=${SOURCE}
 LABEL org.opencontainers.image.licenses=${SPDX}
