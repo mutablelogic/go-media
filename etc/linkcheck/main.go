@@ -45,8 +45,12 @@ func main() {
 	vad.Free()
 	fmt.Println("libexif, libfvad")
 
-	// There may be none
+	// There may be none, or only a driver which uses the CPU, such as Mesa's llvmpipe
 	for _, device := range hardware.Devices() {
-		fmt.Println("device", device.Type, device.Device, device.Description)
+		kind := "device"
+		if device.Software {
+			kind = "software"
+		}
+		fmt.Println(kind, device.Type, device.Device, device.Description)
 	}
 }

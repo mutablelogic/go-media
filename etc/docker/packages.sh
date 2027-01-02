@@ -47,11 +47,12 @@ runtime)
 	# types with, such as Go's mime package. Mesa's drivers are for AMD's GPUs, and
 	# for Vulkan on Intel's, whose own is for VAAPI. Its free version can't encode
 	# at a bitrate on some GPUs, so it's the one in Debian's non-free section,
-	# which apt's sources need. NVIDIA's are the host's
+	# which apt's sources need. NVIDIA's are the host's, and its Vulkan driver
+	# needs libxext6 and libegl1
 	common="ca-certificates libde265-0 libaom3 libdav1d7 libxml2 liblzma5 zlib1g \
 		libssl3t64 libzstd1 libstdc++6 libgomp1 libfreetype6 libfribidi0 libharfbuzz0b \
 		libfontconfig1 fonts-dejavu-core libunibreak6 libva2 libva-drm2 libdrm2 libvulkan1 \
-		mesa-va-drivers mesa-vulkan-drivers media-types shared-mime-info"
+		mesa-va-drivers mesa-vulkan-drivers libxext6 libegl1 media-types shared-mime-info"
 	if [ "$(dpkg --print-architecture 2>/dev/null)" = amd64 ]; then
 		common="$common intel-media-va-driver-non-free"
 	fi

@@ -224,7 +224,7 @@ The libraries have NVIDIA, VAAPI and Vulkan acceleration. To use a GPU in a cont
 
 A container which doesn't run as root also needs the group of the host's device:
 `--group-add $(stat -c %g /dev/dri/renderD128)`. `hardware.Devices` returns the [devices](../hardware/README.md)
-which a program can use.
+which a program can use. It always has Mesa's `llvmpipe` for Vulkan, which is the CPU and has `Software` set.
 
 The runtime images have the DejaVu font for subtitles, which doesn't have Chinese, Japanese or Korean. Install
 another, such as `fonts-noto-cjk`, to draw those.
