@@ -35,8 +35,15 @@ type encoding struct {
 	writer  *writer.Writer
 	open    bool // What the profile doesn't set comes from the graph
 
-	// Other encoders to try, when the profile's is one of some
+	// When the profile's encoder is one of some
+	choice
+}
+
+// choice is the encoders which are left to try for a target's pad, and why those before
+// them couldn't be used
+type choice struct {
 	others []*profile.VideoProfile
+	failed []error
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -117,7 +124,9 @@ func (n *Node) release() {
 // encoding returns the profile for a target's pad, which is nil for a frame
 // target: the writer's, or when it was made without any, the target's, or one
 // with the default codec of the writer's container
-func (n *Node) encoding(pad schema.Pad, media schema.MediaType) (*encoding, error) {
+//
+// When its encoder is chosen, it's from those of the choice, if there is one.
+func (n *Node) encoding(pad schema.Pad, media schema.MediaType, from *choice) (*encoding, error) {
 	if n.writer == nil {
 		return nil, nil
 	}
@@ -170,7 +179,7 @@ func (n *Node) encoding(pad schema.Pad, media schema.MediaType) (*encoding, erro
 		return nil, fmt.Errorf("%s input %s: %s can't have %s", media, pad.Pad, output.Format, e.profile.Codec().Name)
 	}
 	if v, ok := e.profile.(*profile.VideoProfile); ok && v.Chooses() {
-		if err := e.choose(v); err != nil {
+		if err := e.choose(v, from); err != nil {
 			e.release()
 			return nil, fmt.Errorf("%s input %s: %w", media, pad.Pad, err)
 		}
@@ -180,13 +189,16 @@ func (n *Node) encoding(pad schema.Pad, media schema.MediaType) (*encoding, erro
 
 // choose sets the profile to that of the first of its encoders which opens, as the format
 // of the graph's frames depends on it, and keeps the rest for if it doesn't take their size
-func (e *encoding) choose(p *profile.VideoProfile) error {
-	profiles, err := e.writer.Encoders(p)
-	if err != nil {
-		return err
+func (e *encoding) choose(p *profile.VideoProfile, from *choice) error {
+	if from == nil {
+		profiles, err := e.writer.Encoders(p)
+		if err != nil {
+			return err
+		}
+		from = &choice{others: profiles}
 	}
-	var failed []error
-	for i, p := range profiles {
+	failed := slices.Clone(from.failed)
+	for i, p := range from.others {
 		chosen, err := e.try(p)
 		if errors.Is(err, gomedia.ErrBadParameter) {
 			return fmt.Errorf("%s: %w", p.Name, err) // Such as an option it doesn't have
@@ -194,8 +206,11 @@ func (e *encoding) choose(p *profile.VideoProfile) error {
 			failed = append(failed, fmt.Errorf("%s: %w", p.Name, err))
 			continue
 		}
+		if p, err = p.Clone(); err != nil { // As the graph sets what it doesn't have
+			return err
+		}
 		p.Device = chosen.Device
-		e.profile, e.others = p, profiles[i+1:]
+		e.profile, e.choice = p, choice{others: from.others[i+1:], failed: failed}
 		return nil
 	}
 	return errors.Join(failed...)
@@ -469,27 +484,7 @@ func (e *encoding) tryOpen() error {
 	if !e.open {
 		return nil
 	}
-	err := e.writer.CheckEncoder(e.profile)
-	if err == nil || len(e.others) == 0 || errors.Is(err, gomedia.ErrBadParameter) {
-		return err
-	}
-
-	// Others may take the size, and the format which the graph has for this one
-	failed := []error{err}
-	from := e.profile.(*profile.VideoProfile)
-	for _, p := range e.others {
-		err := p.Complete(from)
-		if err == nil {
-			var chosen profile.Profile
-			if chosen, err = e.writer.TryEncoder(p); err == nil {
-				p.Device = chosen.(*profile.VideoProfile).Device
-				e.profile, e.others = p, nil
-				return nil
-			}
-		}
-		failed = append(failed, fmt.Errorf("%s: %w", p.Name, err))
-	}
-	return errors.Join(failed...)
+	return e.writer.CheckEncoder(e.profile)
 }
 
 // release frees what a profile which came from the graph holds, which isn't

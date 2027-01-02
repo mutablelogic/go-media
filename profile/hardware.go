@@ -41,7 +41,8 @@ func (r *VideoProfile) Chooses() bool {
 // Encoders returns a profile for each encoder which may be used, in the order to try
 // them: those for a device, and then software. Each has the name of its encoder, the type
 // of its device, and the options which are for it. A device isn't opened to find out if
-// it's there. Types of device which are given are before others.
+// it's there. Types of device which are given are before others, and can be ones which
+// aren't otherwise tried.
 //
 // It's only the profile itself when it doesn't choose. The error is ErrNotFound when
 // FFmpeg isn't built with any.
@@ -71,6 +72,11 @@ func (r *VideoProfile) Encoders(first ...hardware.Type) ([]*VideoProfile, error)
 		}
 	case HardwareAuto, HardwareRequired:
 		types = hardware.Preferred()
+		for _, t := range first {
+			if !slices.Contains(types, t) {
+				types = append(types, t)
+			}
+		}
 	default:
 		var t hardware.Type
 		if err := t.UnmarshalText([]byte(want)); err != nil {
@@ -99,10 +105,14 @@ func (r *VideoProfile) Encoders(first ...hardware.Type) ([]*VideoProfile, error)
 		result = append(result, p)
 	}
 	for _, t := range types {
-		for _, codec := range hardware.Encoders(r.id(), t) {
-			if !named || codec.Name() == r.Name {
-				add(codec, t.String())
+		if named {
+			if slices.Contains(hardware.CodecTypes(r.codec), t) {
+				add(r.codec, t.String())
 			}
+			continue
+		}
+		for _, codec := range hardware.Encoders(r.id(), t) {
+			add(codec, t.String())
 		}
 	}
 	if software {
@@ -117,18 +127,6 @@ func (r *VideoProfile) Encoders(first ...hardware.Type) ([]*VideoProfile, error)
 		return nil, gomedia.ErrNotFound.Withf("FFmpeg isn't built with an encoder for %s, whose hardware is %q", r.Name, want)
 	}
 	return result, nil
-}
-
-// Complete sets what the profile doesn't, such as the size, from another one's. An encoder
-// can have a pixel format in place of the other's, with the same samples.
-func (r *VideoProfile) Complete(from *VideoProfile) error {
-	meta := r.ProfileMetaVideo
-	err := r.complete(from)
-	if err != nil {
-		r.ProfileMetaVideo = meta
-		return errors.Join(err, r.setPar())
-	}
-	return nil
 }
 
 // SetFor sets an option of one of the encoders which may be chosen, such as the "preset"
@@ -267,9 +265,14 @@ func (r *VideoProfile) with(codec *ff.AVCodec, hw string, shared, group map[stri
 		return nil, err
 	}
 
-	// Encoders don't have the same of these
-	if v := types.Value(r.Profile); v != "" {
-		if err := p.Set(OptionVideoProfile, v); err != nil {
+	// Encoders don't have the same of these, and the codec profile may be an option of the
+	// profile's own encoder
+	want := types.Value(r.Profile)
+	if v, ok := shared[privateProfile].(string); ok && codec != r.codec {
+		want = v
+	}
+	if _, exists := group[privateProfile]; want != "" && !exists {
+		if err := p.Set(OptionVideoProfile, want); err != nil {
 			return nil, gomedia.ErrBadParameter.Withf("%s: %w", codec.Name(), err)
 		}
 	}
@@ -279,28 +282,6 @@ func (r *VideoProfile) with(codec *ff.AVCodec, hw string, shared, group map[stri
 		}
 	}
 	return p, nil
-}
-
-func (r *VideoProfile) complete(from *VideoProfile) error {
-	fill(&r.Width, from.Width)
-	fill(&r.Height, from.Height)
-	fill(&r.FrameRate, from.FrameRate)
-	fill(&r.SampleAspectRatio, from.SampleAspectRatio)
-	for _, name := range []string{OptionColorSpace, OptionColorRange, OptionColorPrimaries, OptionColorTransfer,
-		OptionChromaLocation, OptionMasteringDisplay, OptionContentLight} {
-		fill(r.Color.option(name), *from.Color.option(name))
-	}
-	if format := types.Value(from.PixelFormat); r.PixelFormat == nil && format != "" {
-		return r.setPixelFormat(format)
-	}
-	return r.setPar()
-}
-
-// fill sets a value which isn't set
-func fill[T any](to **T, from *T) {
-	if *to == nil {
-		*to = from
-	}
 }
 
 // setPixelFormat sets a pixel format, or the one with the same samples when the encoder

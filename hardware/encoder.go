@@ -37,11 +37,15 @@ func DefaultEncoder(codec *ff.AVCodec) (*Device, error) {
 }
 
 // Encoders returns the encoders for a codec, such as AV_CODEC_ID_H264, which take the
-// frames of a type of device. There may be no such device here.
+// frames of a type of device. There may be no such device here. As for Codecs, it doesn't
+// have prores_ks_vulkan, which can crash.
 func Encoders(id ff.AVCodecID, t Type) []*ff.AVCodec {
 	var result []*ff.AVCodec
 	var opaque uintptr
 	for codec := ff.AVCodec_iterate(&opaque); codec != nil; codec = ff.AVCodec_iterate(&opaque) {
+		if slices.Contains(skipped, codec.Name()) {
+			continue
+		}
 		if codec.ID() == id && encoderFormat(codec, t) != ff.AV_PIX_FMT_NONE {
 			result = append(result, codec)
 		}

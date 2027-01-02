@@ -124,6 +124,14 @@ func Test_EncoderChoose_Graph(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, v.Problems)
 		require.Len(t, v.Profiles, 1)
+
+		// The graph has the format of the encoder which was chosen in the end
+		require.Len(t, v.Links, 1)
+		format := v.Links[0].Format
+		if v.Links[0].Converted != nil {
+			format = *v.Links[0].Converted
+		}
+		assert.Equal(t, v.Profiles[0].Format.PixelFormat, format.PixelFormat)
 		require.NoError(t, g.Run(t.Context()))
 		if size == "256x256" {
 			assertEncoded(t, path, frames)
@@ -142,6 +150,23 @@ func Test_EncoderChoose_Graph(t *testing.T) {
 
 		// Or a largest one
 		run(t, chosenFrom(t, `{"codec":"h264","hardware":"auto"}`), "16000x32")
+
+		// An option which the next encoder doesn't have is an error too
+		p := chosenFrom(t, `{"codec":"h264","hardware":"auto","options":{"libx264":{"nothing":1}}}`)
+		w, err := writer.Create(t.Context(), filepath.Join(t.TempDir(), "out.mkv"), profile.OutputWithName("matroska"))
+		require.NoError(t, err)
+		g := graph.New()
+		defer g.Close()
+		_, err = g.AddTarget("out", w, graph.WithProfile(p))
+		require.NoError(t, err)
+		require.NoError(t, g.Parse("testsrc2=size=16000x32:rate=25:duration=0.4[out:0]"))
+		_, err = g.Validate()
+		assert.ErrorContains(t, err, "nothing")
+	}
+	if ff.AVCodec_find_encoder_by_name("libx265") != nil {
+		// It doesn't take NV12, which devices do
+		name, _, _ := run(t, chosenFrom(t, `{"codec":"hevc","hardware":"auto"}`), "20000x64")
+		assert.Equal(t, "libx265", name)
 	}
 	eachEncoder(t, func(t *testing.T, device *hardware.Device, name string) {
 		info, codec := device.Info(), ff.AVCodec_find_encoder_by_name(name)

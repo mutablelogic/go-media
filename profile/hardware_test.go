@@ -95,6 +95,15 @@ func Test_Hardware_Family(t *testing.T) {
 		}
 	}
 
+	// Also when it isn't otherwise tried
+	for _, typ := range hardware.Types() {
+		encoders, err := p.Encoders(typ)
+		require.NoError(t, err)
+		if codecs := hardware.Encoders(ff.AV_CODEC_ID_H264, typ); len(codecs) > 0 {
+			assert.Equal(t, [2]string{codecs[0].Name(), typ.String()}, encoderNames(encoders)[0])
+		}
+	}
+
 	// A copy is its own
 	clone, err := p.Clone()
 	require.NoError(t, err)
@@ -209,6 +218,47 @@ func Test_Hardware_Errors(t *testing.T) {
 	require.NoError(t, p.Set(profile.OptionHardware, nil))
 	assert.Empty(t, p.Hardware)
 	assert.JSONEq(t, `{"g":10,"libx264":{"preset":"fast"}}`, string(p.Options()))
+}
+
+// The codec profile is for each encoder, although it's an option of libx264's own
+func Test_Hardware_VideoProfile(t *testing.T) {
+	hasEncoder(t, "libx264")
+	p, err := profile.NewVideoProfile("libx264")
+	require.NoError(t, err)
+	require.NoError(t, p.Set(profile.OptionVideoProfile, "high"))
+	require.NoError(t, p.Set(profile.OptionHardware, profile.HardwareAuto))
+	encoders, err := p.Encoders()
+	require.NoError(t, err)
+	for _, p := range encoders {
+		switch p.Name {
+		case "libx264", "h264_nvenc", "h264_videotoolbox", "h264_vaapi":
+			assert.Contains(t, string(p.Options()), `"profile":"high"`, p.Name)
+		}
+	}
+
+	// Unless it has its own
+	p = videoProfile(t, `{"codec":"h264","video_profile":"high","options":{"libx264":{"profile":"main"}}}`)
+	encoders, err = p.Encoders()
+	require.NoError(t, err)
+	require.Len(t, encoders, 1)
+	assert.JSONEq(t, `{"profile":"main"}`, string(encoders[0].Options()))
+}
+
+// An encoder which can crash isn't chosen, and can be named
+func Test_Hardware_Skipped(t *testing.T) {
+	hasEncoder(t, "prores_ks_vulkan")
+	id := ff.AVCodec_find_encoder_by_name("prores_ks_vulkan").ID()
+	for _, codec := range hardware.Encoders(id, hardware.Vulkan) {
+		assert.NotEqual(t, "prores_ks_vulkan", codec.Name())
+	}
+	encoders, err := videoProfile(t, `{"codec":"prores","hardware":"auto"}`).Encoders(hardware.Vulkan)
+	require.NoError(t, err)
+	for _, p := range encoders {
+		assert.NotEqual(t, "prores_ks_vulkan", p.Name)
+	}
+	encoders, err = videoProfile(t, `{"codec":"prores_ks_vulkan","hardware":"vulkan"}`).Encoders()
+	require.NoError(t, err)
+	assert.Equal(t, [][2]string{{"prores_ks_vulkan", "vulkan"}}, encoderNames(encoders))
 }
 
 // A pixel format is the one which each encoder has for the same samples

@@ -72,7 +72,7 @@ func (b *build) addGenerators(s *state, threads int, v *schema.Validation) {
 	// as one which has transparency, so find which it is in the whole graph.
 	// That's closed first, as a filter's input, such as a device, may only be
 	// opened once at a time.
-	whole := newBuild(s, 1, true, v)
+	whole := newBuild(s, 1, true, b.choices, v)
 	if whole == nil {
 		return
 	}

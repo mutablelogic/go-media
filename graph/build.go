@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	// Packages
+	gomedia "github.com/mutablelogic/go-media"
 	schema "github.com/mutablelogic/go-media/graph/schema"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
@@ -34,6 +35,7 @@ type build struct {
 	upright    map[schema.Pad]*ff.AVFilterContext // After those whose video is turned
 	sinks      map[schema.Pad]*ff.AVFilterContext // Each target pad's
 	targets    map[schema.Pad]*encoding           // Each target pad's, for a writer
+	choices    map[schema.Pad]*choice             // Which encoders are left, after another build
 	links      []buildLink                        // For each of the graph's
 	nodes      map[unsafe.Pointer]string          // The node each context is for
 }
@@ -74,11 +76,33 @@ var fileOptions = map[string]string{
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
+// newChecked is newBuild, and opens the encoder of each target. When one of some which
+// can be chosen doesn't take the size of the graph's frames, it's built again for the next,
+// as that may have other formats.
+func newChecked(s *state, threads int, check bool, v *schema.Validation) *build {
+	choices := make(map[schema.Pad]*choice)
+	for {
+		b := newBuild(s, threads, check, choices, v)
+		if b == nil {
+			return nil
+		}
+		again := b.checkEncoders(s, v)
+		if len(v.Problems) == 0 && !again {
+			return b
+		}
+		b.release()
+		b.close()
+		if len(v.Problems) > 0 {
+			return nil
+		}
+	}
+}
+
 // newBuild builds and configures the FFmpeg graph, with a number of threads
 // for its filters. When it's only to be checked, its filters don't write files.
 // The problems it has are added to the validation, and it's nil when there are
 // any.
-func newBuild(s *state, threads int, check bool, v *schema.Validation) *build {
+func newBuild(s *state, threads int, check bool, choices map[schema.Pad]*choice, v *schema.Validation) *build {
 	b := &build{
 		graph:      ff.AVFilterGraph_alloc(),
 		generators: make(map[string]*generator),
@@ -87,6 +111,7 @@ func newBuild(s *state, threads int, check bool, v *schema.Validation) *build {
 		upright:    make(map[schema.Pad]*ff.AVFilterContext),
 		sinks:      make(map[schema.Pad]*ff.AVFilterContext),
 		targets:    make(map[schema.Pad]*encoding),
+		choices:    choices,
 		nodes:      make(map[unsafe.Pointer]string),
 	}
 	if b.graph == nil {
@@ -250,7 +275,7 @@ func (b *build) addNodes(s *state, check bool, v *schema.Validation) {
 					return err
 				}
 				b.sinks[link.To] = ctx
-				if e, err := to.encoding(link.To, pad.Type); err != nil {
+				if e, err := to.encoding(link.To, pad.Type, b.choices[link.To]); err != nil {
 					return err
 				} else if e != nil {
 					b.targets[link.To] = e
@@ -421,13 +446,28 @@ func (b *build) addProfiles(s *state, v *schema.Validation) {
 	})
 }
 
-// checkEncoders adds the profiles which their encoder doesn't take
-func (b *build) checkEncoders(s *state, v *schema.Validation) {
+// checkEncoders adds the profiles which their encoder doesn't take, or returns true when
+// there are others to build the graph again for
+func (b *build) checkEncoders(s *state, v *schema.Validation) (again bool) {
 	b.eachTarget(s, func(pad schema.Pad, e *encoding) {
-		if err := logged(e.tryOpen); err != nil {
-			v.Add(pad.Node, fmt.Sprintf("%s input %s: %s: %v", e.media, pad.Pad, e.codec().Name(), err))
+		invalid := false
+		err := logged(func() error {
+			err := e.tryOpen()
+			invalid = errors.Is(err, gomedia.ErrBadParameter) // Such as an option it doesn't have
+			return err
+		})
+		if err == nil {
+			return
 		}
+		err = fmt.Errorf("%s: %w", e.codec().Name(), err)
+		if len(e.others) > 0 && !invalid {
+			b.choices[pad] = &choice{others: e.others, failed: append(slices.Clone(e.failed), err)}
+			again = true
+			return
+		}
+		v.Add(pad.Node, fmt.Sprintf("%s input %s: %v", e.media, pad.Pad, errors.Join(append(slices.Clone(e.failed), err)...)))
 	})
+	return again
 }
 
 // eachTarget calls a function with the profile of each target's pad, in the
