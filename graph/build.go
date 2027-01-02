@@ -450,17 +450,12 @@ func (b *build) addProfiles(s *state, v *schema.Validation) {
 // there are others to build the graph again for
 func (b *build) checkEncoders(s *state, v *schema.Validation) (again bool) {
 	b.eachTarget(s, func(pad schema.Pad, e *encoding) {
-		invalid := false
-		err := logged(func() error {
-			err := e.tryOpen()
-			invalid = errors.Is(err, gomedia.ErrBadParameter) // Such as an option it doesn't have
-			return err
-		})
+		err := tried(e.tryOpen)
 		if err == nil {
 			return
 		}
 		err = fmt.Errorf("%s: %w", e.codec().Name(), err)
-		if len(e.others) > 0 && !invalid {
+		if len(e.others) > 0 && !errors.Is(err, gomedia.ErrBadParameter) {
 			b.choices[pad] = &choice{others: e.others, failed: append(slices.Clone(e.failed), err)}
 			again = true
 			return

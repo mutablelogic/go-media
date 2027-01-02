@@ -310,6 +310,17 @@ func logged(fn func() error) error {
 	return logError(err, lines)
 }
 
+// tried calls a function which opens an encoder as logged does, except that an error of
+// the profile's own, such as an option which the encoder doesn't have, is returned as it is
+func tried(fn func() error) error {
+	var err error
+	lines := quiet(func() { err = fn() })
+	if errors.Is(err, gomedia.ErrBadParameter) {
+		return err
+	}
+	return logError(err, lines)
+}
+
 // reported calls a function as logged does, but only for the errors which
 // FFmpeg logs: the rest, such as an encoder's warnings, are logged as usual
 func reported(fn func() error) error {

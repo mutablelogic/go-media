@@ -199,9 +199,13 @@ func (e *encoding) choose(p *profile.VideoProfile, from *choice) error {
 	}
 	failed := slices.Clone(from.failed)
 	for i, p := range from.others {
-		chosen, err := e.try(p)
+		var chosen *profile.VideoProfile
+		err := tried(func() (err error) {
+			chosen, err = e.try(p)
+			return err
+		})
 		if errors.Is(err, gomedia.ErrBadParameter) {
-			return fmt.Errorf("%s: %w", p.Name, err) // Such as an option it doesn't have
+			return fmt.Errorf("%s: %w", p.Name, err)
 		} else if err != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", p.Name, err))
 			continue
