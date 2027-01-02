@@ -15,12 +15,15 @@ import (
 // TYPES
 
 type VideoProfileMeta struct {
-	Name string `json:"codec"` // "libx264", "libx265", "copy", ...
+	Name     string `json:"codec"`              // An encoder, such as "libx264", or what to encode, such as "h264"
+	Hardware string `json:"hardware,omitempty"` // "none", "auto", "required", or a type of device, such as "vaapi"
+	Device   string `json:"device,omitempty"`   // Which device, such as "/dev/dri/renderD128", or a GPU's index
 	ProfileMetaVideo
-	Opts json.RawMessage `json:"options,omitempty"` // Additional codec options
+	Opts json.RawMessage `json:"options,omitempty"` // The encoder's own options, or those of each encoder by its name
 
 	// Unexported fields
-	codec    *ff.AVCodec          `json:"-"` // Internal codec
+	codec    *ff.AVCodec          `json:"-"` // Internal codec, or nil for a family
+	family   ff.AVCodecID         `json:"-"` // What to encode, when there's no codec
 	par      ff.AVCodecParameters `json:"-"` // Internal parameters
 	timebase ff.AVRational        `json:"-"` // Internal timebase
 	opts     map[string]Option    `json:"-"` // Internal codec options
@@ -35,25 +38,13 @@ var _ Profile = (*VideoProfile)(nil)
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
+// NewVideoProfile returns a profile for an encoder, such as "libx264" or "h264_vaapi", or
+// for what to encode, such as "h264", whose encoder is chosen when the profile is used. It's
+// a software one unless OptionHardware is set. A name which is both, such as "mpeg4", is the
+// encoder, and with OptionHardware, others for the same codec are tried first.
 func NewVideoProfile(codec string) (*VideoProfile, error) {
-	// Create a new video profile with default values
-	encoder := ff.AVCodec_find_encoder_by_name(codec)
-	if encoder == nil {
-		return nil, gomedia.ErrBadParameter.Withf("codec %q is not found", codec)
-	} else if encoder.Type() != ff.AVMEDIA_TYPE_VIDEO || encoder.IsEncoder() == false {
-		return nil, gomedia.ErrBadParameter.Withf("codec %q is not a video encoding codec", codec)
-	}
-
-	self := &VideoProfile{
-		VideoProfileMeta: VideoProfileMeta{
-			Name:  encoder.Name(),
-			codec: encoder,
-			opts:  optionsForCodec(encoder),
-		},
-	}
-
-	// Update internal codec parameters and timebase
-	if err := self.setPar(); err != nil {
+	self := &VideoProfile{VideoProfileMeta: VideoProfileMeta{Name: codec}}
+	if err := self.setCodec(); err != nil {
 		return nil, err
 	}
 
@@ -77,16 +68,10 @@ func (r *VideoProfile) UnmarshalJSON(data []byte) error {
 		return err
 	}
 
-	encoder := ff.AVCodec_find_encoder_by_name(r.Name)
-	if encoder == nil {
-		return gomedia.ErrBadParameter.Withf("codec %q is not found", r.Name)
-	} else if encoder.Type() != ff.AVMEDIA_TYPE_VIDEO || encoder.IsEncoder() == false {
-		return gomedia.ErrBadParameter.Withf("codec %q is not a video encoding codec", r.Name)
+	if err := validHardware(r.Hardware); err != nil {
+		return err
 	}
-	r.codec = encoder
-	r.opts = optionsForCodec(encoder)
-
-	return r.setPar()
+	return r.setCodec()
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -100,14 +85,21 @@ func (r VideoProfile) String() string {
 // PUBLIC METHODS - PROFILE INTERFACE
 
 func (r VideoProfile) Type() CodecType {
-	if r.codec == nil {
+	if r.family != ff.AV_CODEC_ID_NONE {
+		return Video
+	} else if r.codec == nil {
 		return CodecType(ff.AVMEDIA_TYPE_UNKNOWN)
 	}
 	return CodecType(r.codec.Type())
 }
 
+// Codec returns the encoder, or for a family such as "h264", what it encodes, which has no
+// context for the bindings
 func (r VideoProfile) Codec() *Codec {
-	if r.codec == nil {
+	if r.family != ff.AV_CODEC_ID_NONE {
+		opts := append(videoOptions(nil), familyOptions()[OptionVideoProfile])
+		return &Codec{CodecMeta: CodecMeta{Name: r.Name, Description: r.family.LongName(), Type: Video}, IsEncoder: true, Opts: opts}
+	} else if r.codec == nil {
 		return nil
 	}
 	return NewCodec(r.codec)
@@ -145,10 +137,10 @@ func (r *VideoProfile) Clone() (*VideoProfile, error) {
 // Set a video profile option. If value is nil, the option is removed. The
 // profile is unchanged when there's an error.
 func (r *VideoProfileMeta) Set(name string, value any) error {
-	meta, opts := r.ProfileMetaVideo, r.Opts
+	meta, opts, hw, device := r.ProfileMetaVideo, r.Opts, r.Hardware, r.Device
 	err := r.set(name, value)
 	if err != nil {
-		r.ProfileMetaVideo, r.Opts = meta, opts
+		r.ProfileMetaVideo, r.Opts, r.Hardware, r.Device = meta, opts, hw, device
 		return errors.Join(err, r.setPar())
 	}
 	return nil
@@ -175,13 +167,17 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 	// Remove existing option
 	if value == nil {
 		switch name {
+		case OptionHardware:
+			r.Hardware = ""
+		case OptionDevice:
+			r.Device = ""
 		case OptionVideoBitrate:
 			r.Bitrate = nil
 		case OptionVideoProfile:
-			if len(r.codec.Profiles()) > 0 {
+			if r.codec == nil || len(r.codec.Profiles()) > 0 {
 				r.Profile = nil
 			} else {
-				delete(opts, name)
+				delete(opts, privateProfile)
 			}
 		case OptionWidth:
 			r.Width = nil
@@ -204,6 +200,15 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 	} else {
 		// Set the option value
 		switch name {
+		case OptionHardware, OptionDevice:
+			var v *string
+			if v, err = optionString(name, value); err != nil {
+				return err
+			} else if name == OptionDevice {
+				r.Device = *v
+			} else if err = validHardware(*v); err == nil {
+				r.Hardware = *v
+			}
 		case OptionVideoBitrate:
 			r.Bitrate, err = optionUint(name, value, math.MaxInt64)
 		case OptionVideoProfile:
@@ -212,10 +217,10 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 			// AVCodecParameters.profile field, and don't declare anything
 			// in codec.Profiles() — for those, defer to the codec's own
 			// option dict instead of the dedicated numeric field.
-			if len(r.codec.Profiles()) > 0 {
+			if r.codec == nil || len(r.codec.Profiles()) > 0 {
 				r.Profile, err = optionString(name, value)
 			} else {
-				opts[name] = value
+				opts[privateProfile] = value
 			}
 		case OptionWidth:
 			r.Width, err = optionUint(name, value, math.MaxInt32)
@@ -254,19 +259,37 @@ func (r *VideoProfileMeta) set(name string, value any) error {
 	return nil
 }
 
+// setCodec finds the encoder from its name, or what to encode, and sets the parameters
+func (r *VideoProfileMeta) setCodec() error {
+	r.codec, r.family = ff.AVCodec_find_encoder_by_name(r.Name), ff.AV_CODEC_ID_NONE
+	if r.codec == nil {
+		if r.family = findFamily(r.Name); r.family == ff.AV_CODEC_ID_NONE {
+			return gomedia.ErrBadParameter.Withf("codec %q is not found", r.Name)
+		}
+		r.opts = familyOptions()
+	} else if r.codec.Type() != ff.AVMEDIA_TYPE_VIDEO || !r.codec.IsEncoder() {
+		return gomedia.ErrBadParameter.Withf("codec %q is not a video encoding codec", r.Name)
+	} else {
+		r.opts = optionsForCodec(r.codec)
+	}
+	return r.setPar()
+}
+
 func (r *VideoProfileMeta) setPar() error {
 	// Check for codec
-	if r.codec == nil {
+	if r.id() == ff.AV_CODEC_ID_NONE {
 		return gomedia.ErrInternalError.With("codec is not set")
 	}
 
 	// Start again, so an option which is removed has no value
 	r.par, r.timebase = newPar(), ff.AVRational{}
-	r.par.SetCodecType(r.codec.Type())
-	r.par.SetCodecID(r.codec.ID())
+	r.par.SetCodecType(ff.AVMEDIA_TYPE_VIDEO)
+	r.par.SetCodecID(r.id())
 
-	// Profile
-	if id, err := resolveProfileID(r.codec, types.Value(r.Profile)); err != nil {
+	// Profile, whose number depends on the encoder
+	if r.codec == nil {
+		r.par.SetProfile(ff.AV_PROFILE_UNKNOWN)
+	} else if id, err := resolveProfileID(r.codec, types.Value(r.Profile)); err != nil {
 		return err
 	} else {
 		r.par.SetProfile(id)

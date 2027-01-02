@@ -8,6 +8,7 @@ import (
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	hardware "github.com/mutablelogic/go-media/hardware"
 	types "github.com/mutablelogic/go-media/internal/types"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
@@ -29,11 +30,12 @@ type CodecMeta struct {
 
 type Codec struct {
 	CodecMeta
-	IsEncoder  bool        `json:"is_encoder"`            // Whether this codec can encode
-	IsDecoder  bool        `json:"is_decoder"`            // Whether this codec can decode
-	IsHardware bool        `json:"is_hardware,omitempty"` // Whether this codec is hardware-accelerated
-	Opts       []Option    `json:"opts,omitempty"`        // Codec options
-	ctx        *ff.AVCodec `json:"-"`                     // Internal codec
+	IsEncoder  bool            `json:"is_encoder"`            // Whether this codec can encode
+	IsDecoder  bool            `json:"is_decoder"`            // Whether this codec can decode
+	IsHardware bool            `json:"is_hardware,omitempty"` // Whether this codec is only for hardware, which "h264" isn't, as it's the decoder for software too
+	Hardware   []hardware.Type `json:"hardware,omitempty"`    // The types of device which it can use, whether or not there's one here
+	Opts       []Option        `json:"opts,omitempty"`        // Codec options
+	ctx        *ff.AVCodec     `json:"-"`                     // Internal codec
 }
 
 type CodecListRequest struct {
@@ -58,6 +60,10 @@ const (
 	Subtitle = CodecType(ff.AVMEDIA_TYPE_SUBTITLE)
 )
 
+// privateProfile is FFmpeg's name for the codec profile of an encoder which has it as an
+// option of its own, which is OptionVideoProfile or OptionAudioProfile here
+const privateProfile = "profile"
+
 ////////////////////////////////////////////////////////////////////////////////
 // LIFECYCLE
 
@@ -73,7 +79,8 @@ func NewCodec(codec *ff.AVCodec) *Codec {
 		},
 		IsEncoder:  codec.IsEncoder(),
 		IsDecoder:  codec.IsDecoder(),
-		IsHardware: codec.Capabilities().Is(ff.AV_CODEC_CAP_HARDWARE),
+		IsHardware: isHardware(codec),
+		Hardware:   hardware.CodecTypes(codec),
 		Opts:       OptionsForCodec(codec),
 		ctx:        codec,
 	}
@@ -165,7 +172,7 @@ func ListCodecs(req CodecListRequest) CodecList {
 		if req.IsDecoder != nil && ff.AVCodec_is_decoder(c) != types.Value(req.IsDecoder) {
 			return false
 		}
-		if req.IsHardware != nil && c.Capabilities().Is(ff.AV_CODEC_CAP_HARDWARE) != types.Value(req.IsHardware) {
+		if req.IsHardware != nil && isHardware(c) != types.Value(req.IsHardware) {
 			return false
 		}
 		if req.Type != nil && c.Type() != ff.AVMediaType(types.Value(req.Type)) {
@@ -290,6 +297,18 @@ func VideoOptionsForCodec(codec *ff.AVCodec) []Option {
 	if codec == nil {
 		return nil
 	}
+	return videoOptions(codec)
+}
+
+// videoOptions returns the options of every video encoder, with the values which an
+// encoder takes, if there is one
+func videoOptions(codec *ff.AVCodec) []Option {
+	var formats []ff.AVPixelFormat
+	var rates []ff.AVRational
+	var profiles []ff.AVProfile
+	if codec != nil {
+		formats, rates, profiles = codec.PixelFormats(), codec.SupportedFramerates(), codec.Profiles()
+	}
 
 	// Bitrate Option
 	bitrate := Option{
@@ -321,7 +340,6 @@ func VideoOptionsForCodec(codec *ff.AVCodec) []Option {
 		Description: "Video pixel format.",
 		Type:        "string",
 	}
-	formats := codec.PixelFormats()
 	if !slices.ContainsFunc(formats, func(f ff.AVPixelFormat) bool { return !ff.AVUtil_pix_fmt_is_hwaccel(f) }) {
 		// It's of the pixels on a device, which has its own formats
 		formats = nil
@@ -344,7 +362,7 @@ func VideoOptionsForCodec(codec *ff.AVCodec) []Option {
 		Type:        "double",
 		Unit:        "fps",
 	}
-	for i, rate := range codec.SupportedFramerates() {
+	for i, rate := range rates {
 		fps := ff.AVUtil_rational_q2d(rate)
 		if i == 0 {
 			frame_rate.Default = fps
@@ -373,7 +391,7 @@ func VideoOptionsForCodec(codec *ff.AVCodec) []Option {
 	}
 
 	result := []Option{bitrate}
-	if len(codec.Profiles()) > 0 {
+	if len(profiles) > 0 {
 		// Only advertise "profile" for codecs that actually declare one —
 		// many codecs (e.g. rawvideo, mpeg4) have no concept of it at all.
 		// Codecs that expose profile only as their own private option
@@ -382,6 +400,7 @@ func VideoOptionsForCodec(codec *ff.AVCodec) []Option {
 		result = append(result, profileOptionForCodec(codec, OptionVideoProfile))
 	}
 	result = append(result, width, height, pixel_format, frame_rate, sample_aspect_ratio, keyframe_interval)
+	result = append(result, hardwareOptions()...)
 	return append(result, colorOptions()...)
 }
 
@@ -463,7 +482,7 @@ func OptionsForCodec(codec *ff.AVCodec) []Option {
 			// below - letting the codec's own option dict take over for
 			// codecs that declare no static codec.Profiles() list (see the
 			// "profile" case in AudioProfileMeta.Set / VideoProfileMeta.Set).
-			if name == "profile" {
+			if name == privateProfile {
 				switch codec.Type() {
 				case ff.AVMEDIA_TYPE_AUDIO:
 					name = OptionAudioProfile

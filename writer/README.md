@@ -170,6 +170,10 @@ func transcode(ctx context.Context, r *reader.Reader, to string, video *profile.
 - The writer's `Hardware(stream)` returns the device whose frames an encoder takes
 - `Codecs` of a device lists the encoders which work with it
 
+A profile can also [choose its encoder](../profile/README.md#hardware), such as `h264` with `auto`. The writer opens
+each until one can be, those for the device of `WithHardware` first. `Streams` has the profile with the encoder and device
+which were chosen, and `Chosen(stream)` also why others weren't.
+
 ### Subtitles
 
 Text [subtitles](../frame/README.md#subtitles) are encoded with the format's own codec, whether they're made or

@@ -34,6 +34,16 @@ type encoding struct {
 	media   schema.MediaType
 	writer  *writer.Writer
 	open    bool // What the profile doesn't set comes from the graph
+
+	// When the profile's encoder is one of some
+	choice
+}
+
+// choice is the encoders which are left to try for a target's pad, and why those before
+// them couldn't be used
+type choice struct {
+	others []*profile.VideoProfile
+	failed []error
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -69,7 +79,7 @@ func WithProfile(p profile.Profile) TargetOpt {
 			}
 		case *profile.VideoProfile:
 			media = schema.MediaVideo
-			if v == nil || v.Codec() == nil {
+			if v == nil || v.Codec() == nil { // It has one when its encoder is still to choose
 				return gomedia.ErrBadParameter.With("the video profile has no codec")
 			}
 		default:
@@ -114,7 +124,9 @@ func (n *Node) release() {
 // encoding returns the profile for a target's pad, which is nil for a frame
 // target: the writer's, or when it was made without any, the target's, or one
 // with the default codec of the writer's container
-func (n *Node) encoding(pad schema.Pad, media schema.MediaType) (*encoding, error) {
+//
+// When its encoder is chosen, it's from those of the choice, if there is one.
+func (n *Node) encoding(pad schema.Pad, media schema.MediaType, from *choice) (*encoding, error) {
 	if n.writer == nil {
 		return nil, nil
 	}
@@ -162,11 +174,88 @@ func (n *Node) encoding(pad schema.Pad, media schema.MediaType) (*encoding, erro
 	}
 
 	// Whether the container has the codec, when it's known
-	if codec := e.codec(); ff.AVFormat_query_codec(output.Context(), codec.ID(), ff.FF_COMPLIANCE_NORMAL) == 0 {
+	if ff.AVFormat_query_codec(output.Context(), e.profile.Par().CodecID(), ff.FF_COMPLIANCE_NORMAL) == 0 {
 		e.release()
-		return nil, fmt.Errorf("%s input %s: %s can't have %s", media, pad.Pad, output.Format, codec.Name())
+		return nil, fmt.Errorf("%s input %s: %s can't have %s", media, pad.Pad, output.Format, e.profile.Codec().Name)
+	}
+	if v, ok := e.profile.(*profile.VideoProfile); ok && v.Chooses() {
+		if err := e.choose(v, from); err != nil {
+			e.release()
+			return nil, fmt.Errorf("%s input %s: %w", media, pad.Pad, err)
+		}
 	}
 	return e, nil
+}
+
+// choose sets the profile to that of the first of its encoders which opens, as the format
+// of the graph's frames depends on it, and keeps the rest for if it doesn't take their size
+func (e *encoding) choose(p *profile.VideoProfile, from *choice) error {
+	if from == nil {
+		profiles, err := e.writer.Encoders(p)
+		if err != nil {
+			return err
+		}
+		from = &choice{others: profiles}
+	}
+	failed := slices.Clone(from.failed)
+	for i, p := range from.others {
+		var chosen *profile.VideoProfile
+		err := tried(func() (err error) {
+			chosen, err = e.try(p)
+			return err
+		})
+		if errors.Is(err, gomedia.ErrBadParameter) {
+			return fmt.Errorf("%s: %w", p.Name, err)
+		} else if err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", p.Name, err))
+			continue
+		}
+		if p, err = p.Clone(); err != nil { // As the graph sets what it doesn't have
+			return err
+		}
+		p.Device = chosen.Device
+		e.profile, e.choice = p, choice{others: from.others[i+1:], failed: failed}
+		return nil
+	}
+	return errors.Join(failed...)
+}
+
+// try opens a profile's encoder, with a size and frame rate when it has none, and
+// returns the profile it was opened with
+func (e *encoding) try(p *profile.VideoProfile) (*profile.VideoProfile, error) {
+	try, err := p.Clone()
+	if err != nil {
+		return nil, err
+	}
+	var options []any
+	if p.Width == nil {
+		options = append(options, profile.OptionWidth, 256)
+	}
+	if p.Height == nil {
+		options = append(options, profile.OptionHeight, 256)
+	}
+	if p.FrameRate == nil {
+		rate := 25.0
+		if rates := p.Codec().Context().SupportedFramerates(); len(rates) > 0 {
+			rate = ff.AVUtil_rational_q2d(rates[0])
+		}
+		options = append(options, profile.OptionFrameRate, rate)
+	}
+	if formats := p.Codec().Context().PixelFormats(); p.PixelFormat == nil {
+		if i := slices.IndexFunc(formats, func(f ff.AVPixelFormat) bool { return !ff.AVUtil_pix_fmt_is_hwaccel(f) }); i >= 0 {
+			options = append(options, profile.OptionPixelFormat, ff.AVUtil_get_pix_fmt_name(formats[i]))
+		}
+	}
+	for i := 0; i < len(options); i += 2 {
+		if err := try.Set(options[i].(string), options[i+1]); err != nil {
+			return nil, err
+		}
+	}
+	chosen, err := e.writer.TryEncoder(try)
+	if err != nil {
+		return nil, err
+	}
+	return chosen.(*profile.VideoProfile), nil
 }
 
 func (e *encoding) codec() *ff.AVCodec {
@@ -376,6 +465,7 @@ func (e *encoding) schema(pad schema.Pad) schema.TargetProfile {
 			p.Format.ChromaLocation = ff.AVUtil_chroma_location_name(v)
 		}
 		if v, ok := e.profile.(*profile.VideoProfile); ok {
+			p.Hardware, p.Device = v.Hardware, v.Device
 			p.Format.MasteringDisplay = types.Value(v.MasteringDisplay)
 			p.Format.ContentLight = types.Value(v.ContentLight)
 		}

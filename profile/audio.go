@@ -187,7 +187,7 @@ func (r *AudioProfileMeta) set(name string, value any) error {
 			if len(r.codec.Profiles()) > 0 {
 				r.Profile = nil
 			} else {
-				delete(opts, name)
+				delete(opts, privateProfile)
 			}
 		case OptionSampleRate:
 			r.SampleRate = nil
@@ -214,7 +214,7 @@ func (r *AudioProfileMeta) set(name string, value any) error {
 			if len(r.codec.Profiles()) > 0 {
 				r.Profile, err = optionString(name, value)
 			} else {
-				opts[name] = value
+				opts[privateProfile] = value
 			}
 		case OptionSampleRate:
 			r.SampleRate, err = optionUint(name, value, math.MaxInt32)

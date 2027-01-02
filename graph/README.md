@@ -94,6 +94,9 @@ video, err := profile.NewVideoProfile("libx264")
 g.AddTarget("out", w, graph.WithProfile(video))
 ```
 
+A profile which [chooses its encoder](../profile/README.md#hardware), such as `h264` with `auto`, has the first which
+opens with what the graph produces. `Validate` has which one, and its device.
+
 A target ends when all of its streams have. With `WithShortest`, it ends with the first of them, such
 as the sound of a recording when its picture ends.
 

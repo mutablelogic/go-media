@@ -51,16 +51,14 @@ func (g *Graph) Validate() (*schema.Validation, error) {
 // formats and profiles
 func (s *state) check(v *schema.Validation) {
 	// No frames pass through it, so it has one thread
-	b := newBuild(s, 1, true, v)
+	b := newChecked(s, 1, true, v)
 	if b == nil {
 		return
 	}
-	if b.checkEncoders(s, v); len(v.Problems) == 0 {
-		v.Links = b.formats()
-		b.eachTarget(s, func(pad schema.Pad, e *encoding) {
-			v.Profiles = append(v.Profiles, e.schema(pad))
-		})
-	}
+	v.Links = b.formats()
+	b.eachTarget(s, func(pad schema.Pad, e *encoding) {
+		v.Profiles = append(v.Profiles, e.schema(pad))
+	})
 	b.release()
 	b.close()
 }

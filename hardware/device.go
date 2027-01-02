@@ -152,12 +152,21 @@ func Open(t Type, device string, opt ...Opt) (*Device, error) {
 	return d, nil
 }
 
-// Default opens the first device which can be used, in the order of Types. It isn't one
-// which uses the CPU, as software is faster without it, nor of a type which is only for
-// other things than video. The error is ErrNotFound when there's none, and says why for
+// Preferred returns the types which Default tries, in order: those for video on this
+// platform, which FFmpeg is built with
+func Preferred() []Type {
+	return defaults()
+}
+
+// Default opens the first device which can be used, in the order of Types, or of the types
+// which are given. It isn't one which uses the CPU, as software is faster without it, nor by
+// default of a type which is only for other things than video. The error is ErrNotFound when there's none, and says why for
 // each type.
-func Default() (*Device, error) {
-	return first(defaults(), Open)
+func Default(types ...Type) (*Device, error) {
+	if len(types) == 0 {
+		types = defaults()
+	}
+	return first(types, Open)
 }
 
 // DefaultDecoder is Default for a device of a type which FFmpeg can decode a codec with.
