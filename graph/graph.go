@@ -9,6 +9,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	hardware "github.com/mutablelogic/go-media/hardware"
 	types "github.com/mutablelogic/go-media/internal/types"
 	reader "github.com/mutablelogic/go-media/reader"
 	writer "github.com/mutablelogic/go-media/writer"
@@ -39,6 +40,8 @@ type Opt func(*Graph)
 type state struct {
 	schema *schema.Graph
 	nodes  map[string]*Node
+	device *hardware.Device // For filters, decoders and encoders, or nil
+	part   bool             // It's only the nodes which the frames of one come from
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -73,7 +76,7 @@ func (g *Graph) Close() error {
 		g.mu.Lock()
 	}
 	nodes := g.list()
-	g.state = state{schema: schema.New(), nodes: make(map[string]*Node)}
+	g.state = state{schema: schema.New(), nodes: make(map[string]*Node), device: g.device}
 
 	var result error
 	for _, n := range nodes {
@@ -166,6 +169,9 @@ func (g *Graph) AddTarget(name string, w *writer.Writer, opts ...TargetOpt) (*No
 
 		// A writer whose streams aren't known yet can have any
 		n.open = len(streams) == 0
+		if n.open && g.device != nil && w.Device() == nil && usesDevice(o.profiles[schema.MediaVideo], g.device) {
+			w.SetHardware(g.device)
+		}
 		return nil
 	})
 	if err != nil {
@@ -338,6 +344,7 @@ func (g *Graph) edit(fn func(*state) error) error {
 	s := state{
 		schema: &schema.Graph{Nodes: slices.Clone(g.schema.Nodes), Links: slices.Clone(g.schema.Links)},
 		nodes:  maps.Clone(g.nodes),
+		device: g.device,
 	}
 	if err := fn(&s); err != nil {
 		return err

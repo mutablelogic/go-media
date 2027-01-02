@@ -25,8 +25,8 @@ type Validation struct {
 type TargetProfile struct {
 	Pad      Pad             `json:"pad" help:"The target's input pad." example:"out:0"`
 	Codec    string          `json:"codec" help:"The encoder." example:"libx264"`
-	Hardware string          `json:"hardware,omitempty" help:"The type of device it's on, or none for software, when the encoder was chosen." example:"vaapi"`
-	Device   string          `json:"device,omitempty" help:"Which device, when the encoder was chosen." example:"/dev/dri/renderD128"`
+	Hardware string          `json:"hardware,omitempty" help:"The type of device it's on, when it's given frames there or was chosen, or none when software was chosen." example:"vaapi"`
+	Device   string          `json:"device,omitempty" help:"Which device." example:"/dev/dri/renderD128"`
 	Bitrate  int64           `json:"bitrate,omitempty" help:"Bits a second, or left out for the encoder's default." example:"2000000"`
 	Format   Format          `json:"format" help:"The format the encoder is given."`
 	Options  json.RawMessage `json:"options,omitempty" help:"The encoder's own options."`
@@ -52,6 +52,7 @@ type Format struct {
 	Width             int       `json:"width,omitempty" help:"Width of video, in pixels." example:"1280"`
 	Height            int       `json:"height,omitempty" help:"Height of video, in pixels." example:"720"`
 	PixelFormat       string    `json:"pixel_format,omitempty" help:"Pixel format of video." example:"yuv420p"`
+	Hardware          string    `json:"hardware,omitempty" help:"The type of device which the frames of video are on, when they're not in memory. The pixel format is the device's for the pixels." example:"vaapi"`
 	SampleAspectRatio string    `json:"sample_aspect_ratio,omitempty" help:"Width of a pixel over its height, when it's known." example:"1/1"`
 	FrameRate         string    `json:"frame_rate,omitempty" help:"Frames a second, for video to a target, when it's known." example:"25/1"`
 	ColorSpace        string    `json:"color_space,omitempty" help:"Color space of video, when it's known." example:"bt709"`

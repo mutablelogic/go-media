@@ -45,10 +45,16 @@ func (s *sink) write(f frame.Frame, raw *ff.AVFrame) error {
 		}
 		return s.node.fn(f)
 	}
-	if _, ok := f.(*frame.VideoFrame); ok {
+	if video, ok := f.(*frame.VideoFrame); ok {
 		if !s.retimeVideo(raw) {
 			return nil
 		}
+		taken, closeTaken, err := s.inEncoder(video)
+		if err != nil {
+			return err
+		}
+		defer closeTaken()
+		f, raw = taken, taken.AVFrame
 
 		// The encoder chooses which are keyframes
 		raw.SetPictType(ff.AV_PICTURE_TYPE_NONE)

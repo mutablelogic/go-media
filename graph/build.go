@@ -14,6 +14,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	hardware "github.com/mutablelogic/go-media/hardware"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
 )
@@ -35,7 +36,10 @@ type build struct {
 	upright    map[schema.Pad]*ff.AVFilterContext // After those whose video is turned
 	sinks      map[schema.Pad]*ff.AVFilterContext // Each target pad's
 	targets    map[schema.Pad]*encoding           // Each target pad's, for a writer
-	choices    map[schema.Pad]*choice             // Which encoders are left, after another build
+	pools      map[schema.Pad]*ff.AVBufferRef     // For each source pad's frames which are on the device
+	hints      *hints                             // From the builds before it
+	device     *hardware.Device                   // The graph's, or nil
+	again      bool                               // It has to be built again, with its hints
 	links      []buildLink                        // For each of the graph's
 	nodes      map[unsafe.Pointer]string          // The node each context is for
 }
@@ -78,16 +82,19 @@ var fileOptions = map[string]string{
 
 // newChecked is newBuild, and opens the encoder of each target. When one of some which
 // can be chosen doesn't take the size of the graph's frames, it's built again for the next,
-// as that may have other formats.
+// as that may have other formats. It's also built again when an encoder doesn't take the
+// format which its frames have on a device.
 func newChecked(s *state, threads int, check bool, v *schema.Validation) *build {
-	choices := make(map[schema.Pad]*choice)
+	hints := newHints()
 	for {
-		b := newBuild(s, threads, check, choices, v)
+		b := newBuild(s, threads, check, hints, v)
 		if b == nil {
 			return nil
 		}
-		again := b.checkEncoders(s, v)
-		if len(v.Problems) == 0 && !again {
+		if !b.again {
+			b.again = b.checkEncoders(s, v)
+		}
+		if len(v.Problems) == 0 && !b.again {
 			return b
 		}
 		b.release()
@@ -95,6 +102,10 @@ func newChecked(s *state, threads int, check bool, v *schema.Validation) *build 
 		if len(v.Problems) > 0 {
 			return nil
 		}
+
+		// Where frames are depends on the encoders
+		clear(hints.sources)
+		clear(hints.downloads)
 	}
 }
 
@@ -102,7 +113,7 @@ func newChecked(s *state, threads int, check bool, v *schema.Validation) *build 
 // for its filters. When it's only to be checked, its filters don't write files.
 // The problems it has are added to the validation, and it's nil when there are
 // any.
-func newBuild(s *state, threads int, check bool, choices map[schema.Pad]*choice, v *schema.Validation) *build {
+func newBuild(s *state, threads int, check bool, hints *hints, v *schema.Validation) *build {
 	b := &build{
 		graph:      ff.AVFilterGraph_alloc(),
 		generators: make(map[string]*generator),
@@ -111,7 +122,9 @@ func newBuild(s *state, threads int, check bool, choices map[schema.Pad]*choice,
 		upright:    make(map[schema.Pad]*ff.AVFilterContext),
 		sinks:      make(map[schema.Pad]*ff.AVFilterContext),
 		targets:    make(map[schema.Pad]*encoding),
-		choices:    choices,
+		pools:      make(map[schema.Pad]*ff.AVBufferRef),
+		hints:      hints,
+		device:     s.device,
 		nodes:      make(map[unsafe.Pointer]string),
 	}
 	if b.graph == nil {
@@ -135,6 +148,11 @@ func newBuild(s *state, threads int, check bool, choices map[schema.Pad]*choice,
 		},
 		func() { b.addNodes(s, check, v) },
 		func() { b.addLinks(s, v) },
+		func() {
+			if s.part {
+				b.try(v, "", func() error { return b.endOutputs(s) })
+			}
+		},
 		func() { b.try(v, "", func() error { return ff.AVFilterGraph_config(b.graph) }) },
 		func() { b.addProfiles(s, v) },
 	} {
@@ -161,6 +179,9 @@ func (b *build) close() {
 			ff.AVFilterGraph_free(g.graph)
 		}
 	})
+	for _, pool := range b.pools {
+		ff.AVUtil_buffer_unref(pool)
+	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -213,7 +234,10 @@ func (b *build) addContext(node string, obj unsafe.Pointer) {
 
 // addFilter adds a filter node to a graph. When it's only to be checked, it
 // doesn't write files.
-func (b *build) addFilter(graph *ff.AVFilterGraph, n *Node, check bool) error {
+func (b *build) addFilter(s *state, graph *ff.AVFilterGraph, n *Node, check bool) error {
+	if err := s.checkDevice(n); err != nil {
+		return err
+	}
 	ctx, err := b.alloc(graph, n.node.Name, n.node.Filter, n.node.Name)
 	if err != nil {
 		return err
@@ -233,6 +257,9 @@ func (b *build) addFilter(graph *ff.AVFilterGraph, n *Node, check bool) error {
 		}
 	}
 	b.filters[n.node.Name] = ctx
+	if err := s.setDevice(ctx, n.node.Filter); err != nil {
+		return err
+	}
 	if err := ff.AVFilterContext_init_dict(ctx, nil); err != nil {
 		return err
 	}
@@ -246,7 +273,28 @@ func (b *build) addNodes(s *state, check bool, v *schema.Validation) {
 		if n.node.Type != schema.NodeFilter || b.generators[n.node.Name] != nil {
 			continue
 		}
-		b.try(v, n.node.Name, func() error { return b.addFilter(b.graph, n, check) })
+		b.try(v, n.node.Name, func() error { return b.addFilter(s, b.graph, n, check) })
+	}
+
+	// The encoders of targets, as where frames are depends on them
+	for _, link := range s.schema.Links {
+		to := s.nodes[link.To.Node]
+		if to.node.Type != schema.NodeTarget {
+			continue
+		}
+		b.try(v, link.To.Node, func() error {
+			pad, err := s.nodes[link.From.Node].output(link.From)
+			if err != nil {
+				return nil // It's reported below
+			}
+			e, err := to.encoding(link.To, pad.Type, b.hints.choices[link.To])
+			if err != nil || e == nil {
+				return err
+			}
+			e.setHardware(to, link.To, s.device)
+			b.targets[link.To] = e
+			return nil
+		})
 	}
 
 	// Buffer sources and sinks, for each pad which is linked
@@ -260,7 +308,7 @@ func (b *build) addNodes(s *state, check bool, v *schema.Validation) {
 		if from := s.nodes[link.From.Node]; from.node.Type == schema.NodeSource && !tried[link.From] {
 			tried[link.From] = true
 			b.try(v, link.From.Node, func() error {
-				ctx, err := b.source(from, pad)
+				ctx, err := b.source(s, from, pad)
 				b.sources[link.From] = ctx
 				if err != nil {
 					return err
@@ -275,10 +323,10 @@ func (b *build) addNodes(s *state, check bool, v *schema.Validation) {
 					return err
 				}
 				b.sinks[link.To] = ctx
-				if e, err := to.encoding(link.To, pad.Type, b.choices[link.To]); err != nil {
-					return err
-				} else if e != nil {
-					b.targets[link.To] = e
+				if e := b.targets[link.To]; e != nil {
+					if b.output(s, link.From) != onDevice || b.input(s, link.To) == inMemory {
+						e.device = nil
+					}
 					if err := e.limit(ctx); err != nil {
 						return err
 					}
@@ -291,7 +339,7 @@ func (b *build) addNodes(s *state, check bool, v *schema.Validation) {
 
 // source returns a buffer source for a source's pad, in the format which its
 // stream decodes to
-func (b *build) source(n *Node, pad Pad) (*ff.AVFilterContext, error) {
+func (b *build) source(s *state, n *Node, pad Pad) (*ff.AVFilterContext, error) {
 	index, _ := pad.Pad.Index()
 	stream := n.reader.Streams()[index]
 	if stream == nil {
@@ -322,6 +370,11 @@ func (b *build) source(n *Node, pad Pad) (*ff.AVFilterContext, error) {
 		params.SetFrameRate(n.reader.FrameRate(index))
 		params.SetColorSpace(par.ColorSpace())
 		params.SetColorRange(par.ColorRange())
+		if b.decodesOnDevice(s, n, pad.Pad) {
+			pool := b.pools[pad.Pad]
+			params.SetPixFmt(ff.AVUtil_hwframe_ctx(pool).Format())
+			params.SetHWFramesContext(pool)
+		}
 	} else {
 		if par.SampleFormat() == ff.AV_SAMPLE_FMT_NONE {
 			return nil, fmt.Errorf("stream %d has no sample format", index)
@@ -400,7 +453,23 @@ func (b *build) addLinks(s *state, v *schema.Validation) {
 				l.to = ctx
 			}
 			b.links = append(b.links, l)
-			return ff.AVFilterContext_link(l.from, l.fromPad, l.to, l.toPad)
+
+			// Through filters which copy its frames to the device, or from it
+			before, beforePad := l.from, l.fromPad
+			for i, filter := range b.copies(s, link, v) {
+				ctx, err := b.alloc(b.graph, link.To.Node, filter.Name, fmt.Sprintf("%v:%s:%d", link.To, filter.Name, i))
+				if err != nil {
+					return err
+				} else if err := s.setDevice(ctx, filter.Name); err != nil {
+					return err
+				} else if err := ff.AVFilterContext_init_str(ctx, filter.Value); err != nil {
+					return err
+				} else if err := ff.AVFilterContext_link(before, beforePad, ctx, 0); err != nil {
+					return err
+				}
+				before, beforePad = ctx, 0
+			}
+			return ff.AVFilterContext_link(before, beforePad, l.to, l.toPad)
 		})
 	}
 }
@@ -430,6 +499,15 @@ func (b *build) addProfiles(s *state, v *schema.Validation) {
 		add := func(err error) {
 			v.Add(pad.Node, fmt.Sprintf("%s input %s: %v", e.media, pad.Pad, err))
 		}
+		if e.device != nil {
+			if takes, err := e.takes(softwareFormat(b.sinks[pad].InputLink(0))); err != nil {
+				add(err)
+				return
+			} else if !takes {
+				b.hints.memory[pad], b.again = true, true
+				return
+			}
+		}
 		if err := e.complete(b.sinks[pad]); err != nil {
 			add(err)
 			return
@@ -456,7 +534,7 @@ func (b *build) checkEncoders(s *state, v *schema.Validation) (again bool) {
 		}
 		err = fmt.Errorf("%s: %w", e.codec().Name(), err)
 		if len(e.others) > 0 && !errors.Is(err, gomedia.ErrBadParameter) {
-			b.choices[pad] = &choice{others: e.others, failed: append(slices.Clone(e.failed), err)}
+			b.hints.choices[pad] = &choice{others: e.others, failed: append(slices.Clone(e.failed), err)}
 			again = true
 			return
 		}
@@ -526,6 +604,11 @@ func newFormat(link *ff.AVFilterLink) schema.Format {
 	}
 	f.Width, f.Height = link.Width(), link.Height()
 	f.PixelFormat = ff.AVUtil_get_pix_fmt_name(link.PixelFormat())
+	if frames := link.HWFramesContext(); frames != nil {
+		f.PixelFormat = ff.AVUtil_get_pix_fmt_name(softwareFormat(link))
+		f.Hardware = hardware.Type(ff.AVUtil_hwdevice_ctx(ff.AVUtil_hwframe_ctx(frames).Device()).Type()).String()
+		ff.AVUtil_buffer_unref(frames)
+	}
 	f.SampleAspectRatio = rational(link.SampleAspectRatio())
 	if space := link.ColorSpace(); space != ff.AVCOL_SPC_UNSPECIFIED {
 		f.ColorSpace = ff.AVUtil_color_space_name(space)

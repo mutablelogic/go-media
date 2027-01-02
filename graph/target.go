@@ -11,6 +11,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	hardware "github.com/mutablelogic/go-media/hardware"
 	types "github.com/mutablelogic/go-media/internal/types"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
@@ -33,7 +34,8 @@ type encoding struct {
 	profile profile.Profile
 	media   schema.MediaType
 	writer  *writer.Writer
-	open    bool // What the profile doesn't set comes from the graph
+	open    bool             // What the profile doesn't set comes from the graph
+	device  *hardware.Device // Whose frames its encoder is given, or nil for those in memory
 
 	// When the profile's encoder is one of some
 	choice
@@ -268,6 +270,9 @@ func (e *encoding) codec() *ff.AVCodec {
 // sample rate and channel layout aren't converted when the profile sets them.
 func (e *encoding) limit(sink *ff.AVFilterContext) error {
 	obj, par, codec := unsafe.Pointer(sink), e.profile.Par(), e.codec()
+	if e.device != nil {
+		return ff.AVUtil_opt_set_array_pixel_fmt(obj, "pixel_formats", []ff.AVPixelFormat{e.device.Encoder(codec)}, ff.AV_OPT_SEARCH_CHILDREN)
+	}
 	if e.media == schema.MediaVideo {
 		formats := []ff.AVPixelFormat{par.PixelFormat()}
 		if v, ok := e.profile.(*profile.VideoProfile); e.open && ok && v.PixelFormat == nil {
@@ -383,7 +388,7 @@ func (e *encoding) completeVideo(p *profile.VideoProfile, sink *ff.AVFilterConte
 		}
 	}
 	if p.PixelFormat == nil {
-		if err := p.Set(profile.OptionPixelFormat, ff.AVUtil_get_pix_fmt_name(ff.AVBufferSink_get_format(sink))); err != nil {
+		if err := p.Set(profile.OptionPixelFormat, ff.AVUtil_get_pix_fmt_name(softwareFormat(sink.InputLink(0)))); err != nil {
 			return err
 		}
 	}
@@ -466,6 +471,9 @@ func (e *encoding) schema(pad schema.Pad) schema.TargetProfile {
 		}
 		if v, ok := e.profile.(*profile.VideoProfile); ok {
 			p.Hardware, p.Device = v.Hardware, v.Device
+			if e.device != nil {
+				p.Hardware, p.Device = e.device.Type().String(), e.device.Info().Device
+			}
 			p.Format.MasteringDisplay = types.Value(v.MasteringDisplay)
 			p.Format.ContentLight = types.Value(v.ContentLight)
 		}
@@ -512,6 +520,17 @@ func cloneProfile(p profile.Profile) (profile.Profile, error) {
 		return p.Clone()
 	}
 	return p, nil
+}
+
+// usesDevice returns whether a writer can be given a device for a video profile, which is
+// unless its encoder is for another type
+func usesDevice(p profile.Profile, device *hardware.Device) bool {
+	v, ok := p.(*profile.VideoProfile)
+	if !ok || v.Chooses() {
+		return true
+	}
+	codec := v.Codec().Context()
+	return device.Encoder(codec) != ff.AV_PIX_FMT_NONE || len(hardware.CodecTypes(codec)) == 0
 }
 
 // releaseProfile frees what a copy of a profile holds

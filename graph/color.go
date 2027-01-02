@@ -44,8 +44,8 @@ var colorFilters = map[string][]string{
 	"libplacebo":     nil,
 	"scale":          {"in_primaries", "out_primaries", "in_transfer", "out_transfer"},
 	"scale2ref":      {"in_primaries", "out_primaries", "in_transfer", "out_transfer"},
-	"scale_vaapi":    nil,
-	"scale_vt":       nil,
+	"scale_vaapi":    {"out_color_primaries", "out_color_transfer"},
+	"scale_vt":       {"color_primaries", "color_transfer"},
 	"setparams":      {"color_primaries", "color_trc"},
 	"tonemap":        nil,
 	"tonemap_opencl": nil,
@@ -68,7 +68,8 @@ var lightFilters = []string{
 	"tinterlace", "trim", "vfrdet", "weave", "doubleweave", "zmq",
 	// Turned, moved, or another size
 	"crop", "fillborders", "hflip", "hstack", "pad", "rotate", "scale", "scale2ref", "scroll", "tile", "tpad",
-	"transpose", "untile", "vflip", "vstack", "xstack", "zoompan",
+	"scale_cuda", "scale_qsv", "scale_vaapi", "scale_vt", "scale_vulkan", "transpose_vaapi", "transpose_vt",
+	"transpose_vulkan", "transpose", "untile", "vflip", "vstack", "xstack", "zoompan",
 	// Made from the same pictures
 	"atadenoise", "bwdif", "concat", "deband", "deblock", "delogo", "deshake", "estdif", "fade", "framerate",
 	"gradfun", "hqdn3d", "minterpolate", "nlmeans", "nnedi", "vaguedenoiser", "vidstabdetect", "vidstabtransform",
@@ -89,6 +90,9 @@ var locationFilters = map[string][]string{
 	"setparams":        {"chroma_location"},
 	"shear":            nil,
 	"transpose":        nil,
+	"transpose_vaapi":  nil,
+	"transpose_vt":     nil,
+	"transpose_vulkan": nil,
 	"v360":             nil,
 	"vflip":            nil,
 	"vidstabtransform": nil,
@@ -123,7 +127,7 @@ func (s *state) completeColor(pad schema.Pad, p *profile.VideoProfile, sink *ff.
 	}
 
 	// It's only for 4:2:0
-	if desc := ff.AVUtil_get_pix_fmt_desc(link.PixelFormat()); desc != nil && desc.Log2ChromaW() == 1 && desc.Log2ChromaH() == 1 {
+	if desc := ff.AVUtil_get_pix_fmt_desc(softwareFormat(link)); desc != nil && desc.Log2ChromaW() == 1 && desc.Log2ChromaH() == 1 {
 		if err := set(p.ChromaLocation, profile.OptionChromaLocation, color.location); err != nil {
 			return err
 		}

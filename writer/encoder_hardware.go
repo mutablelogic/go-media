@@ -73,6 +73,15 @@ func (e *Encoder) Hardware(streamID int) (hardware.Info, bool) {
 	return hardware.Info{}, false
 }
 
+// Accepts returns whether Encode takes a frame which is on a device as it is, for a
+// stream. Others have to be downloaded first.
+func (e *Encoder) Accepts(streamID int, f *frame.VideoFrame) bool {
+	e.RLock()
+	defer e.RUnlock()
+	s, exists := e.surfaces[streamID]
+	return exists && f != nil && s.accepts(f)
+}
+
 // PixelFormats returns the formats of frames in memory which a profile's encoder takes, or
 // nil for any. With a device, they're those which it has too. An encoder which only takes
 // frames on a device has NV12, and 10 bits when it opens with it. The profile doesn't need a

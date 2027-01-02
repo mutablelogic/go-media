@@ -516,6 +516,14 @@ func (r *run) add(s *source, f frame.Frame) error {
 	if p == nil || p.closed || raw == nil {
 		return nil
 	}
+	if p.pool != nil {
+		video, err := p.settle(f.(*frame.VideoFrame))
+		if err != nil {
+			return nodeError(s.node.node.Name, err)
+		} else if raw = video.AVFrame; video != f {
+			defer video.Close()
+		}
+	}
 	if s.generator != nil {
 		p.generated(raw)
 	} else if err := p.prepare(raw); err != nil {
@@ -607,6 +615,10 @@ func (r *run) stopSources() {
 		}
 		for f, ok := s.take(context.Background()); ok; f, ok = s.take(context.Background()) {
 			f.Close()
+		}
+
+		for _, p := range s.pads {
+			p.close()
 		}
 
 		// It may have been read to its end before the graph stopped

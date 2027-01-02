@@ -12,8 +12,10 @@ import (
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
 	schema "github.com/mutablelogic/go-media/graph/schema"
+	hardware "github.com/mutablelogic/go-media/hardware"
 	reader "github.com/mutablelogic/go-media/reader"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
+	writer "github.com/mutablelogic/go-media/writer"
 )
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -22,6 +24,7 @@ import (
 // source reads the frames of a source's streams which are linked
 type source struct {
 	node      *Node
+	device    *hardware.Device   // Which some of its pads have frames on
 	pads      map[int]*sourcePad // By stream
 	first     int                // The stream which starts first
 	start     time.Duration      // When it starts
@@ -40,11 +43,13 @@ type source struct {
 type sourcePad struct {
 	pad      schema.Pad
 	ctx      *ff.AVFilterContext
-	timebase ff.AVRational // The buffer source's
-	rate     ff.AVRational // Of video's frames, or 0/1 when it isn't known
-	clock    *clock        // The source's
-	next     int64         // When the last frame ends, in the timebase
-	upright  bool          // The graph turns its frames, so their display matrix isn't theirs
+	timebase ff.AVRational     // The buffer source's
+	rate     ff.AVRational     // Of video's frames, or 0/1 when it isn't known
+	clock    *clock            // The source's
+	next     int64             // When the last frame ends, in the timebase
+	pool     *ff.AVBufferRef   // Of frames on a device, which the build has, or nil
+	convert  *writer.Resampler // For frames which a decoder didn't have on the device
+	upright  bool              // The graph turns its frames, so their display matrix isn't theirs
 	closed   bool
 }
 
@@ -87,7 +92,7 @@ func newSource(b *build, n *Node, shared *clock) *source {
 			continue
 		}
 		index, _ := pad.Pad.Index()
-		s.pads[index] = &sourcePad{pad: pad.Pad, ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index), clock: s.clock, upright: b.upright[pad.Pad] != nil}
+		s.pads[index] = &sourcePad{pad: pad.Pad, ctx: ctx, timebase: ctx.OutputLink(0).TimeBase(), rate: n.reader.FrameRate(index), clock: s.clock, upright: b.upright[pad.Pad] != nil, pool: b.pools[pad.Pad]}
 		if !n.reader.HasStartTime(index) {
 			unknown = true
 		} else if start := n.reader.StartTime(index); start < s.start {
@@ -96,6 +101,8 @@ func newSource(b *build, n *Node, shared *clock) *source {
 	}
 	if len(s.pads) == 0 {
 		return s
+	} else if len(s.onDevice()) > 0 {
+		s.device = b.device
 	}
 
 	// The clock begins at its earliest known start, or its first frame
@@ -219,13 +226,21 @@ func (s *source) firstTime(ctx context.Context) (time.Duration, bool) {
 // newDecoder returns a decoder for the source's pads, which calls a function
 // with each frame, which it owns
 func (s *source) newDecoder(fn reader.FrameFn) (*reader.Decoder, error) {
+	var opts []reader.DecoderOpt
+	if s.device != nil {
+		extra := extraFrames
+		if s.queue != nil {
+			extra = extraLive
+		}
+		opts = append(opts, reader.WithHardware(s.device, s.onDevice()...), reader.WithExtraFrames(extra))
+	}
 	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
 		ref, err := refFrame(f)
 		if err != nil {
 			return err
 		}
 		return fn(ref)
-	})
+	}, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -235,6 +250,17 @@ func (s *source) newDecoder(fn reader.FrameFn) (*reader.Decoder, error) {
 		}
 	}
 	return decoder, nil
+}
+
+// onDevice returns the streams whose frames are on a device
+func (s *source) onDevice() []int {
+	var result []int
+	for index, p := range s.pads {
+		if p.pool != nil {
+			result = append(result, index)
+		}
+	}
+	return result
 }
 
 // closePad stops decoding a pad's stream, as nothing takes its frames, and the

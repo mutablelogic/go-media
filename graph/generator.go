@@ -72,7 +72,7 @@ func (b *build) addGenerators(s *state, threads int, v *schema.Validation) {
 	// as one which has transparency, so find which it is in the whole graph.
 	// That's closed first, as a filter's input, such as a device, may only be
 	// opened once at a time.
-	whole := newBuild(s, 1, true, b.choices, v)
+	whole := newBuild(s, 1, true, b.hints, v)
 	if whole == nil {
 		return
 	}
@@ -92,13 +92,13 @@ func (b *build) addGenerators(s *state, threads int, v *schema.Validation) {
 		return
 	}
 	for _, n := range nodes {
-		b.try(v, n.node.Name, func() error { return b.addGenerator(n, formats, threads) })
+		b.try(v, n.node.Name, func() error { return b.addGenerator(s, n, formats, threads) })
 	}
 }
 
 // addGenerator builds a filter with no inputs, whose outputs have the formats
 // which they have in the whole graph
-func (b *build) addGenerator(n *Node, formats map[schema.Pad]sinkFormat, threads int) error {
+func (b *build) addGenerator(s *state, n *Node, formats map[schema.Pad]sinkFormat, threads int) error {
 	g := &generator{graph: ff.AVFilterGraph_alloc(), sinks: make(map[schema.Pad]*ff.AVFilterContext)}
 	if g.graph == nil {
 		return fmt.Errorf("unable to allocate a filter graph")
@@ -106,7 +106,7 @@ func (b *build) addGenerator(n *Node, formats map[schema.Pad]sinkFormat, threads
 	b.generators[n.node.Name] = g
 	if err := ff.AVUtil_opt_set(unsafe.Pointer(g.graph), "threads", strconv.Itoa(threads), 0); err != nil {
 		return err
-	} else if err := b.addFilter(g.graph, n, false); err != nil {
+	} else if err := b.addFilter(s, g.graph, n, false); err != nil {
 		return err
 	}
 	for _, pad := range n.outputs {
