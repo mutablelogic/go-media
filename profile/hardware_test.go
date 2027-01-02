@@ -162,11 +162,15 @@ func Test_Hardware_Named(t *testing.T) {
 		t.Skip("there's no hardware encoder")
 	}
 	assert.False(t, videoProfile(t, `{"codec":"`+name+`"}`).Chooses())
+
+	// FFmpeg may not be built with one in software
+	_, err := videoProfile(t, `{"codec":"h264"}`).Encoders()
+	hasSoftware := err == nil
 	for data, software := range map[string]bool{
 		`{"codec":"` + name + `","device":"1"}`:                       false,
 		`{"codec":"` + name + `","hardware":"required","device":"1"}`: false,
 		`{"codec":"` + name + `","hardware":"` + typ.String() + `"}`:  false,
-		`{"codec":"` + name + `","hardware":"auto"}`:                  true,
+		`{"codec":"` + name + `","hardware":"auto"}`:                  hasSoftware,
 	} {
 		encoders, err := videoProfile(t, data).Encoders()
 		require.NoError(t, err)
