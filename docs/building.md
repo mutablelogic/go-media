@@ -219,7 +219,7 @@ The libraries have NVIDIA, VAAPI and Vulkan acceleration. To use a GPU in a cont
 
 | GPU | `docker run` with | Drivers |
 | --- | --- | --- |
-| NVIDIA | `--gpus all` | The host's, which the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) adds |
+| NVIDIA | `--gpus all`, or `--runtime nvidia --gpus all` for Vulkan too | The host's, which the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) adds |
 | AMD, Intel | `--device /dev/dri` | In the image: Mesa's, and Intel's for VAAPI on amd64, which is MIT-licensed but has parts without source |
 
 A container which doesn't run as root also needs the group of the host's device:
