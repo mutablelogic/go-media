@@ -68,6 +68,7 @@ type videoRescaler struct {
 	par      *ff.AVCodecParameters
 	flags    ff.SWSFlag
 	timebase ff.AVRational
+	surfaces *surfaces // Frames which the encoder takes on its device, or nil
 
 	ctx      *ff.SWSContext
 	dest     *frame.VideoFrame
@@ -589,7 +590,7 @@ func newAudioFrameBuffer(stream int, format ff.AVSampleFormat, rate int, layout 
 // PRIVATE METHODS - VIDEO
 
 func (r *videoRescaler) matches(src *frame.VideoFrame) bool {
-	return src.PixFmt() == r.par.PixelFormat() &&
+	return (src.PixFmt() == r.par.PixelFormat() || (r.surfaces != nil && r.surfaces.accepts(src))) &&
 		src.Width() == r.par.Width() && src.Height() == r.par.Height() &&
 		colorOf(src) == r.targetColor(src.SoftwareFormat(), colorOf(src))
 }

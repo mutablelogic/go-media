@@ -37,6 +37,7 @@ func main() {
 | `Devices` | The devices which can be used here |
 | `Default` | Opens the first which can be used |
 | `DefaultDecoder` | Opens the first whose type FFmpeg can decode a codec with |
+| `DefaultEncoder` | Opens the first whose frames an encoder takes |
 | `Open` | Opens one by its type, and its name if there's more than one |
 
 | Platform | What `Default` tries, in order |
@@ -76,7 +77,8 @@ returns a reference to FFmpeg's device, for use with the
 [bindings](https://pkg.go.dev/github.com/mutablelogic/go-media/sys/ffmpeg80). Release it with `AVUtil_buffer_unref`.
 
 `Decoder` returns the decoder for a codec which uses the device's type. A [reader](../reader/README.md#decoding-on-a-device)
-decodes with it.
+decodes with it. `Encoder` returns the format of the device's frames when an encoder takes them, and a
+[writer](../writer/README.md#encoding-on-a-device) encodes them.
 
 `FramesContext` returns a pool of frames on the device, which [`UploadTo`](../frame/README.md#on-a-device) copies pictures to. For
 VideoToolbox, `WithColorRange(ff.AVCOL_RANGE_JPEG)` makes it one for full-range pictures.

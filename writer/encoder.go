@@ -13,6 +13,7 @@ import (
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
 	frame "github.com/mutablelogic/go-media/frame"
+	hardware "github.com/mutablelogic/go-media/hardware"
 	hdr "github.com/mutablelogic/go-media/internal/hdr"
 	profile "github.com/mutablelogic/go-media/profile"
 	ff "github.com/mutablelogic/go-media/sys/ffmpeg80"
@@ -92,6 +93,8 @@ type Encoder struct {
 	sync.RWMutex
 	codecs    map[int]*ff.AVCodecContext
 	subtitles map[int]*subtitles
+	surfaces  map[int]*surfaces // of the streams whose encoders take a device's frames
+	device    *hardware.Device  // or nil for the default one for an encoder which needs it
 	fn        PacketFn
 }
 
@@ -105,7 +108,20 @@ func NewEncoder(fn PacketFn) (*Encoder, error) {
 	if fn == nil {
 		return nil, gomedia.ErrBadParameter.With("nil callback function")
 	}
-	return &Encoder{codecs: make(map[int]*ff.AVCodecContext), subtitles: make(map[int]*subtitles), fn: fn}, nil
+	return &Encoder{codecs: make(map[int]*ff.AVCodecContext), subtitles: make(map[int]*subtitles), surfaces: make(map[int]*surfaces), fn: fn}, nil
+}
+
+// SetHardware sets the device which hardware encoders use, for the streams which are
+// added after it. Frames which are on the device are encoded without being copied to
+// memory, and others are copied to it. Software encoders don't use it.
+//
+// Without it, an encoder which only takes frames on a device, such as "h264_vaapi", uses
+// the one which hardware.DefaultEncoder opens, and others, such as "h264_nvenc", take
+// frames from memory. The caller closes the device, after the streams are added.
+func (e *Encoder) SetHardware(device *hardware.Device) {
+	e.Lock()
+	defer e.Unlock()
+	e.device = device
 }
 
 // Add opens a codec context for streamID from the given profile. Codec-
@@ -131,70 +147,47 @@ func (e *Encoder) Add(streamID int, p profile.Profile, flags ...ff.AVCodecFlag) 
 		return gomedia.ErrBadParameter.Withf("stream %d already has a codec", streamID)
 	}
 
-	ctx := ff.AVCodec_alloc_context(codec)
-	if ctx == nil {
-		return gomedia.ErrInternalError.With("failed to allocate codec context")
+	// On a device, when there's one whose frames the encoder takes
+	var ctx *ff.AVCodecContext
+	var err error
+	if codec.IsEncoder() && p.Type() == profile.CodecType(ff.AVMEDIA_TYPE_VIDEO) {
+		s, err := openSurfaces(codec, p.Par(), e.device, func(s *surfaces, format ff.AVPixelFormat, device *ff.AVBufferRef) (err error) {
+			ctx, err = openCodec(streamID, codec, p, flags, func(ctx *ff.AVCodecContext) error {
+				ctx.SetPixFmt(format)
+				return errors.Join(ctx.SetHWDeviceContext(device), ctx.SetHWFramesContext(s.pool))
+			})
+			return err
+		})
+		if err != nil {
+			return err
+		} else if s != nil {
+			e.codecs[streamID], e.surfaces[streamID] = ctx, s
+			return nil
+		}
 	}
 
-	// Copy codec parameters (bitrate, sample rate/format, channel layout, ...)
-	if err := ff.AVCodec_parameters_to_context(ctx, p.Par()); err != nil {
-		ff.AVCodec_free_context(ctx)
+	if ctx, err = openCodec(streamID, codec, p, flags, nil); err != nil {
 		return err
 	}
-
-	// Which the codec parameters of a profile don't have
-	if v, ok := p.(*profile.VideoProfile); ok {
-		if err := setHDR(ctx, v.Color); err != nil {
-			ff.AVCodec_free_context(ctx)
-			return err
-		}
-	}
-
-	// Set timebase if specified. Subtitle profiles have no natural rate to
-	// derive one from (TimeBase always returns nil), but some subtitle
-	// encoders (e.g. "ass") still refuse to open without one set.
-	if timebase := p.TimeBase(); timebase != nil {
-		ctx.SetTimeBase(*timebase)
-	} else if p.Type() == profile.CodecType(ff.AVMEDIA_TYPE_SUBTITLE) {
-		ctx.SetTimeBase(subtitleTimeBase)
-	}
-
-	// The encoders of text subtitles need a style
-	if p.Type() == profile.CodecType(ff.AVMEDIA_TYPE_SUBTITLE) {
-		if err := ctx.SetSubtitleHeader(subtitleHeader); err != nil {
-			ff.AVCodec_free_context(ctx)
-			return err
-		}
+	if ctx.CodecType() == ff.AVMEDIA_TYPE_SUBTITLE {
 		e.subtitles[streamID] = new(subtitles)
 	}
-
-	// Apply any codec flags before opening the codec context
-	for _, flag := range flags {
-		ctx.SetFlags(ctx.Flags() | flag)
-	}
-
-	// Build the codec-specific options dictionary from the profile
-	dict, err := dictFromOpts(p.Options())
-	if err != nil {
-		ff.AVCodec_free_context(ctx)
-		return err
-	}
-	defer ff.AVUtil_dict_free(dict)
-
-	// Open the codec, consuming recognized options from the dictionary
-	if err := ff.AVCodec_open(ctx, codec, dict); err != nil {
-		ff.AVCodec_free_context(ctx)
-		return err
-	}
-
-	// Any keys left in the dictionary were not recognized by the codec
-	if keys := ff.AVUtil_dict_keys(dict); len(keys) > 0 {
-		ff.AVCodec_free_context(ctx)
-		return gomedia.ErrBadParameter.Withf("invalid codec options for stream %d: %v", streamID, keys)
-	}
-
 	e.codecs[streamID] = ctx
 	return nil
+}
+
+// CheckEncoder returns an error when a profile's encoder doesn't take what the profile
+// has, such as a size which is odd. It opens the encoder, on the device of SetHardware
+// when it uses one, and closes it.
+func (e *Encoder) CheckEncoder(p profile.Profile) error {
+	check, err := NewEncoder(func(*ff.AVPacket) error { return nil })
+	if err != nil {
+		return err
+	}
+	e.RLock()
+	check.device = e.device
+	e.RUnlock()
+	return errors.Join(check.Add(0, p), check.Close())
 }
 
 // Close releases every codec context this Encoder owns, and any subtitle which
@@ -206,12 +199,15 @@ func (e *Encoder) Close() error {
 	for _, ctx := range e.codecs {
 		ff.AVCodec_free_context(ctx)
 	}
+	for _, s := range e.surfaces {
+		s.Close()
+	}
 	for _, s := range e.subtitles {
 		for _, packet := range s.held {
 			ff.AVCodec_packet_free(packet.AVPacket)
 		}
 	}
-	e.codecs, e.subtitles = nil, nil
+	e.codecs, e.subtitles, e.surfaces = nil, nil, nil
 	return nil
 }
 
@@ -228,6 +224,9 @@ func (e *Encoder) Close() error {
 // separate, legacy API with no send/receive buffering. A subtitle which has no end
 // is shown until the next one, so its packet is only passed on with that one, or by
 // Flush.
+//
+// A video frame which is on a device is only for an encoder which takes them, on the same
+// device: see SetHardware. One in memory is copied there when it's needed.
 func (e *Encoder) Encode(f frame.Frame) error {
 	if f == nil {
 		return gomedia.ErrBadParameter.With("nil frame")
@@ -241,6 +240,12 @@ func (e *Encoder) Encode(f frame.Frame) error {
 	case *frame.AudioFrame:
 		return e.encode(ctx, f.Stream(), f.AVFrame)
 	case *frame.VideoFrame:
+		e.RLock()
+		s := e.surfaces[f.Stream()]
+		e.RUnlock()
+		if s != nil {
+			return e.encodeSurface(ctx, s, f)
+		}
 		return e.encode(ctx, f.Stream(), f.AVFrame)
 	case *frame.SubtitleFrame:
 		return e.encodeSubtitle(ctx, f.Stream(), f.AVSubtitle)
@@ -301,11 +306,90 @@ func (e *Encoder) Par(streamID int) (*ff.AVCodecParameters, error) {
 		ff.AVCodec_parameters_free(par)
 		return nil, err
 	}
+	e.RLock()
+	defer e.RUnlock()
+	if s, exists := e.surfaces[streamID]; exists {
+		// What's in the file is the same as from memory
+		par.SetPixelFormat(s.format)
+	}
 	return par, nil
 }
 
 //////////////////////////////////////////////////////////////////////////////
 // PRIVATE METHODS
+
+// openCodec opens an encoder for a profile. The function, if any, is called before it's
+// opened.
+func openCodec(streamID int, codec *ff.AVCodec, p profile.Profile, flags []ff.AVCodecFlag, fn func(*ff.AVCodecContext) error) (*ff.AVCodecContext, error) {
+	ctx := ff.AVCodec_alloc_context(codec)
+	if ctx == nil {
+		return nil, gomedia.ErrInternalError.With("failed to allocate codec context")
+	}
+	if err := setCodec(ctx, streamID, codec, p, flags, fn); err != nil {
+		ff.AVCodec_free_context(ctx)
+		return nil, err
+	}
+	return ctx, nil
+}
+
+// setCodec sets up an encoder for a profile, and opens it
+func setCodec(ctx *ff.AVCodecContext, streamID int, codec *ff.AVCodec, p profile.Profile, flags []ff.AVCodecFlag, fn func(*ff.AVCodecContext) error) error {
+	// Copy codec parameters (bitrate, sample rate/format, channel layout, ...)
+	if err := ff.AVCodec_parameters_to_context(ctx, p.Par()); err != nil {
+		return err
+	}
+
+	// Which the codec parameters of a profile don't have
+	if v, ok := p.(*profile.VideoProfile); ok {
+		if err := setHDR(ctx, v.Color); err != nil {
+			return err
+		}
+	}
+
+	// Set timebase if specified. Subtitle profiles have no natural rate to
+	// derive one from (TimeBase always returns nil), but some subtitle
+	// encoders (e.g. "ass") still refuse to open without one set.
+	if timebase := p.TimeBase(); timebase != nil {
+		ctx.SetTimeBase(*timebase)
+	} else if p.Type() == profile.CodecType(ff.AVMEDIA_TYPE_SUBTITLE) {
+		ctx.SetTimeBase(subtitleTimeBase)
+	}
+
+	// The encoders of text subtitles need a style
+	if p.Type() == profile.CodecType(ff.AVMEDIA_TYPE_SUBTITLE) {
+		if err := ctx.SetSubtitleHeader(subtitleHeader); err != nil {
+			return err
+		}
+	}
+
+	// Apply any codec flags before opening the codec context
+	for _, flag := range flags {
+		ctx.SetFlags(ctx.Flags() | flag)
+	}
+	if fn != nil {
+		if err := fn(ctx); err != nil {
+			return err
+		}
+	}
+
+	// Build the codec-specific options dictionary from the profile
+	dict, err := dictFromOpts(p.Options())
+	if err != nil {
+		return err
+	}
+	defer ff.AVUtil_dict_free(dict)
+
+	// Open the codec, consuming recognized options from the dictionary
+	if err := ff.AVCodec_open(ctx, codec, dict); err != nil {
+		return err
+	}
+
+	// Any keys left in the dictionary were not recognized by the codec
+	if keys := ff.AVUtil_dict_keys(dict); len(keys) > 0 {
+		return gomedia.ErrBadParameter.Withf("invalid codec options for stream %d: %v", streamID, keys)
+	}
+	return nil
+}
 
 func (e *Encoder) contextFor(streamID int) (*ff.AVCodecContext, error) {
 	e.RLock()

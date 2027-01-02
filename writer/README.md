@@ -57,6 +57,7 @@ is also an `io.Seeker`. Both take the output's format, from `profile.OutputWithN
 | --- | --- |
 | `WithProfile(id, profile)` | Add a stream, which is encoded with a [profile](../profile/README.md), or copied when it's a reader's |
 | `WithMetadata(meta...)` | Add tags, artwork and chapters |
+| `WithHardware(device)` | The [device](#encoding-on-a-device) which hardware encoders use |
 
 A writer without any streams doesn't open its file until `Open` gives it them, as a graph does.
 
@@ -118,6 +119,56 @@ func convert(ctx context.Context, r *reader.Reader, to string) (result error) {
   brightness. [Copy](#copying) the stream to keep them
 
 The [profile](../profile/README.md) has the bitrate, and options such as `preset` and `crf`.
+
+### Encoding on a Device
+
+A profile's encoder may be a hardware one, such as `h264_nvenc`, `hevc_vaapi` or `h264_videotoolbox`. With
+`WithHardware`, video which is decoded on the same [device](../hardware/README.md) is encoded there, without being
+copied to memory:
+
+```go
+func transcode(ctx context.Context, r *reader.Reader, to string, video *profile.VideoProfile) (result error) {
+	index, exists := r.BestStream(profile.Video)
+	if !exists {
+		return errors.New("there's no video")
+	}
+	device, err := hardware.Default()
+	if err != nil {
+		return err
+	}
+	defer device.Close()
+	w, err := writer.Create(ctx, to, profile.OutputWithName("mp4"), writer.WithProfile(0, video), writer.WithHardware(device))
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, w.Close()) }()
+
+	// The encoder keeps some of the decoder's frames
+	decoder, err := reader.NewDecoder(func(f frame.Frame) error {
+		f.(*frame.VideoFrame).SetStream(0)
+		return w.Encode(f)
+	}, reader.WithHardware(device), reader.WithExtraFrames(16))
+	if err != nil {
+		return err
+	}
+	if err := decoder.Add(index); err != nil {
+		return err
+	}
+	return r.Decode(ctx, nil, decoder)
+}
+```
+
+- Frames which aren't on the device, or are of another size, pixel format or color range than the profile's, are
+  converted in memory and copied to it
+- Without `WithHardware`, an encoder which only takes frames on a device, such as those of VAAPI, Vulkan and Direct3D 12,
+  uses the first device of its type. Others take them from memory
+- Software encoders don't use the device, and it's an error when it isn't of a type which the encoder needs
+- The profile's pixel format is that of the pixels, such as `nv12`, or `p010le` for 10-bit, and is `nv12` in place of
+  `yuv420p`
+- A graph's target gives an encoder which only takes frames on a device `nv12`, or `p010le` for 10-bit if it can encode
+  it, and FFV1 some others. To keep more color, such as 4:4:4, set the profile's pixel format
+- The writer's `Hardware(stream)` returns the device whose frames an encoder takes
+- `Codecs` of a device lists the encoders which work with it
 
 ### Subtitles
 

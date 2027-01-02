@@ -93,6 +93,7 @@ func Create(ctx context.Context, url string, output *profile.Output, opts ...Opt
 		return nil, err
 	} else {
 		self.Encoder = encoder
+		self.Encoder.SetHardware(self.opts.device)
 	}
 
 	// Check URL and output
@@ -146,6 +147,7 @@ func NewWriter(w io.Writer, output *profile.Output, opts ...Opt) (*Writer, error
 		return nil, err
 	} else {
 		self.Encoder = encoder
+		self.Encoder.SetHardware(self.opts.device)
 	}
 
 	// Check writer and output
@@ -542,11 +544,17 @@ func (writer *Writer) open() (*Writer, error) {
 			}
 			writer.resamplers[id] = r
 		case ff.AVMEDIA_TYPE_VIDEO:
-			r, err := newVideoRescaler(profile.Par(), types.Value(profile.TimeBase()))
+			par := profile.Par()
+			s := writer.Encoder.surfaces[id]
+			if s != nil {
+				par.SetPixelFormat(s.format)
+			}
+			r, err := newVideoRescaler(par, types.Value(profile.TimeBase()))
 			if err != nil {
 				result = errors.Join(result, err)
 				continue
 			}
+			r.video.surfaces = s
 			writer.resamplers[id] = r
 		}
 

@@ -5,6 +5,7 @@ import (
 
 	// Packages
 	gomedia "github.com/mutablelogic/go-media"
+	hardware "github.com/mutablelogic/go-media/hardware"
 	profile "github.com/mutablelogic/go-media/profile"
 )
 
@@ -14,6 +15,7 @@ import (
 type opts struct {
 	streams  map[int]profile.Profile
 	metadata []gomedia.Metadata
+	device   *hardware.Device
 }
 
 type Opt func(o *opts) error
@@ -65,6 +67,18 @@ func WithProfile(stream int, profile profile.Profile) Opt {
 			return gomedia.ErrBadParameter.Withf("stream %d already has a profile", stream)
 		}
 		o.streams[stream] = profile
+		return nil
+	}
+}
+
+// WithHardware sets the device which hardware encoders use, as the writer's SetHardware
+// does: video which is decoded on the same device isn't copied to memory to be encoded.
+func WithHardware(device *hardware.Device) Opt {
+	return func(o *opts) error {
+		if device == nil {
+			return gomedia.ErrBadParameter.With("missing device")
+		}
+		o.device = device
 		return nil
 	}
 }
